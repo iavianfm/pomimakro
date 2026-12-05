@@ -32,7 +32,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 1     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 2     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -594,7 +594,10 @@ ApplyBinds() {
     }
     HotIf
     regKeys := []
-    trigDown.Clear()
+    ; хоткеи пересоздаются - отпускание кнопки, которую держали в этот момент, уже не поймаем.
+    ; Раньше тут чистился только trigDown, а "зажато" (held и т.п.) оставалось - и следующее нажатие
+    ; этой кнопки молча игнорировалось (спам/автоклик не включались с первого раза)
+    ReleaseHolds()
     Loop COMBOS
         if (B["m" A_Index "t"] != "" && !OFF["m" A_Index])
             RegTrig(B["m" A_Index "t"], ComboFire.Bind(A_Index), ComboUp.Bind(A_Index))
@@ -603,7 +606,7 @@ ApplyBinds() {
     if (B["ct"] != "" && !OFF["c"])
         RegTrig(B["ct"], ClickDown, ClickUp)
     if (B["ht"] != "")
-        RegTrig(B["ht"], ToggleHide)
+        RegTrig(B["ht"], ToggleHide, HideUp)
     if (B["xt"] != "")
         RegTrig(B["xt"], (*) => ExitApp())
 }
@@ -655,7 +658,7 @@ Reg(name, fn, cond := false) {
 ; отпускание кнопки, которую держали, могли не поймать (назначение клавиш ставит хоткеи на паузу,
 ; отключение строки снимает хоткей) - сбрасываем "зажато" и останавливаем то, что идёт только пока держишь
 ReleaseHolds() {
-    global held := false, clickHeld := false
+    global held := false, clickHeld := false, hideHeld := false
     comboHeld.Clear()
     trigDown.Clear()
     if (B["sm"] = "hold")
@@ -964,12 +967,21 @@ RefreshBtns() {
     }
 }
 
-; кнопка "спрятать": спрятать панель, если уже спрятана - показать
+; кнопка "спрятать": спрятать панель, если уже спрятана - показать.
+; Зажатая клавиша повторяет нажатия - без hideHeld панель мигала (пряталась/показывалась), пока держишь F7.
+global hideHeld := false
 ToggleHide(*) {
+    global hideHeld
+    if hideHeld
+        return
+    hideHeld := true
     if DllCall("user32\IsWindowVisible", "Ptr", g.Hwnd)
         g.Hide()
     else
         ShowPanel()
+}
+HideUp(*) {
+    global hideHeld := false
 }
 
 ; " (F7)" для подписи на кнопке панели; мышь - коротким названием, не назначено - пусто
@@ -1745,6 +1757,10 @@ CapKey(hook, vk, sc) {
         name := Chr(vk)                                   ; буквы/цифры - латиницей на любой раскладке
     else
         name := GetKeyName(Format("vk{:X}", vk))
+    if (name = "" && sc)                                  ; у части клавиш имени по vk нет - тогда по скан-коду
+        name := GetKeyName(Format("sc{:03X}", sc))
+    if (name = "")                                        ; совсем без имени - хоть код, а не пустая кнопка
+        name := sc ? Format("sc{:03X}", sc) : Format("vk{:02X}", vk)
     ; у некоторых клавиш (мультимедиа и т.п.) скан-кода нет - тогда по коду клавиши, иначе хоткей не создастся
     FinishCapture(sc ? Format("sc{:03X}", sc) : Format("vk{:02X}", vk), name)
 }
@@ -2017,7 +2033,10 @@ UpdAfterStart() {
             try FileDelete f
     IniDelete INI, "Update"
     UpdBanner("Обновление установлено", "Версия " APP_VER ". Ключ и настройки на месте", "Ок")
-    SetTimer CloseUpdBanner, -6000
+    ; закрыть через 6 с только эту плашку: если за это время всплыла другая ("Доступно новое обновление"
+    ; или ответ на "Проверить обновления") - её не трогаем, раньше она пропадала сама
+    mine := updGui ? updGui.Hwnd : 0
+    SetTimer () => ((updGui && updGui.Hwnd = mine) ? CloseUpdBanner() : 0), -6000
 }
 
 ; ---------- запуск ----------
