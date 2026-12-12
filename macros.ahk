@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 21     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 22     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -995,38 +995,51 @@ Snd(kind) {
     try SoundPlay f
 }
 SndFile(kind) {
-    static tones := Map("on", [[659, 70], [988, 110]], "off", [[784, 70], [523, 120]], "prof", [[880, 60], [880, 60]]
-        , "combo", [[1175, 45]])
-    f := A_Temp "\pomimakro-snd2-" kind ".wav"
+    ; «бульк» - пузырьки [частота, затухание мс, длина мс, громкость, начало мс]:
+    ; вкл - два пузырька вверх, выкл - вниз, профиль - три подряд, комбо - один тихий маленький
+    static notes := Map(
+        "on",    [[420, 60, 200, 1, 0], [630, 70, 240, 1, 90]],
+        "off",   [[630, 60, 200, 1, 0], [420, 70, 240, 1, 90]],
+        "prof",  [[480, 45, 160, 0.9, 0], [640, 45, 160, 0.9, 70], [860, 55, 200, 0.9, 140]],
+        "combo", [[800, 25, 90, 0.6, 0]])
+    f := A_Temp "\pomimakro-snd4-" kind ".wav"
     if !FileExist(f)
-        try MakeChime(f, tones[kind])
+        try MakeChime(f, notes[kind])
     return FileExist(f) ? f : A_WinDir "\Media\" Map("on", "Speech On.wav", "off", "Speech Off.wav", "prof", "Windows Navigation Start.wav").Get(kind, "Windows Navigation Start.wav")
 }
-; WAV 22050 Гц, 16 бит, моно: тоны [частота, мс] с плавным началом/концом и паузой 25 мс между ними
-MakeChime(path, tones) {
-    rate := 22050, lead := Round(rate * 0.02), gap := Round(rate * 0.025)
-    n := lead
-    for tn in tones
-        n += Round(rate * tn[2] / 1000) + gap
+; WAV 44100 Гц, 16 бит, моно. Пузырёк: синус, частота за ~20 мс плавно уходит вверх (+70%), быстро гаснет
+MakeChime(path, notes) {
+    rate := 44100, total := 0
+    for nt in notes
+        total := Max(total, nt[5] + nt[3])
+    n := Round(rate * (total + 20) / 1000)
+    mix := []
+    mix.Length := n
+    Loop n
+        mix[A_Index] := 0.0
+    for nt in notes {
+        st := Round(rate * nt[5] / 1000), len := Round(rate * nt[3] / 1000), tau := nt[2] / 1000, ph := 0
+        Loop len {
+            i := A_Index - 1, tt := i / rate
+            ph += 2 * 3.14159265 * nt[1] * (1 + 0.7 * (1 - Exp(-tt / 0.018))) / rate
+            j := st + A_Index
+            if (j <= n)
+                mix[j] += Sin(ph) * Exp(-tt / tau) * Min(1, i / 60, (len - i) / 200) * nt[4]
+        }
+    }
+    peak := 0.0001
+    for v in mix
+        peak := Max(peak, Abs(v))
+    k := 0.7 * 32767 / Max(peak, 1)                ; не громче 70%, без перегруза
     buf := Buffer(44 + n * 2, 0)
     StrPut("RIFF", buf.Ptr, 4, "CP0"), NumPut("UInt", 36 + n * 2, buf, 4), StrPut("WAVE", buf.Ptr + 8, 4, "CP0")
     StrPut("fmt ", buf.Ptr + 12, 4, "CP0"), NumPut("UInt", 16, "UShort", 1, "UShort", 1, "UInt", rate, "UInt", rate * 2
         , "UShort", 2, "UShort", 16, buf, 16)
     StrPut("data", buf.Ptr + 36, 4, "CP0"), NumPut("UInt", n * 2, buf, 40)
-    pos := lead
-    for tn in tones {
-        len := Round(rate * tn[2] / 1000), fade := Round(rate * 0.008), w := 2 * 3.14159265 * tn[1] / rate
-        Loop len {
-            i := A_Index - 1
-            env := Min(1, i / fade, (len - i) / fade) * (1 - 0.45 * i / len)   ; мягко, с затуханием
-            s := Sin(w * i) * 0.75 + Sin(2 * w * i) * 0.12                    ; чуть «колокольчика»
-            NumPut("Short", Round(s * env * 26000), buf, 44 + (pos + i) * 2)
-        }
-        pos += len + gap
-    }
+    for i, v in mix
+        NumPut("Short", Round(Max(-32767, Min(32767, v * k))), buf, 44 + (i - 1) * 2)
     FileOpen(path, "w").RawWrite(buf, buf.Size)
 }
-
 ; окно Roblox активно (или наша панель - чтобы "Старт" на панели не гас сразу)
 RbOk() => WinActive("ahk_exe " RB_EXE) || WinActive("ahk_id " g.Hwnd)
 
@@ -4024,6 +4037,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [22, "Звуки стали приятнее — мягкий «бульк» пузырьками"],
     [21, "Щелчок на каждое комбо (боковушки) — можно выключить в настройках"],
     [20, "Свои громкие звуки вкл/выкл вместо тихих стандартных Windows — теперь их слышно в игре"],
     [19, "Звук слышно и при включении/выключении бинда в строке; тихие уровни громкости стали громче"],
@@ -4233,6 +4247,7 @@ HotIf
 
 UpdAfterStart()
 SetTimer () => CheckUpdate(), -2000
+SetTimer () => (SndFile("on"), SndFile("off"), SndFile("prof"), SndFile("combo")), -3000   ; звуки готовы заранее
 SetTimer () => CheckUpdate(), 300000                   ; и каждые 5 минут: новая версия, отзыв или отключение ключа
 if (LIC != "owner" && LatestSeen() > APP_VER)
     SetOutdated()
