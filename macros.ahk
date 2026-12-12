@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 10     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 11     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -285,6 +285,13 @@ global SND_VOL := IniInt("Main", "SoundVol", 50)                ; громкос
 if !InList(SND_VOLS, SND_VOL)
     SND_VOL := 50
 global TOASTS := (IniRead(INI, "Main", "Toasts", 1) != "0")     ; плашки вверху экрана вместо подсказки у курсора
+; пауза в чате: в Roblox нажал "/" - строки молчат (иначе Tab/комбо срабатывают посреди текста), Enter/Esc/клик - снова
+global CHATP := (IniRead(INI, "Main", "ChatPause", 1) != "0"), inChat := false
+; анти-АФК: Roblox кикает через 20 мин без движения - после AFK_SEC секунд простоя макрос прыгает (пробел)
+global AFK := (IniRead(INI, "Main", "AntiAfk", 0) = "1"), afkLast := 0, afkCount := 0
+global AFK_SEC := IniInt("Main", "AfkSec", 900)                ; скрытая настройка (для проверки), по умолчанию 15 мин
+global RB_EXE := IniRead(INI, "Main", "RbExe", "RobloxPlayerBeta.exe")   ; скрытая настройка (для проверки на другом окне)
+global STARTUP_LNK := A_Startup "\pomimakro.lnk"
 global PROF_NAMES := []                                          ; названия профилей (ПКМ по профилю - переименовать)
 Loop 3
     PROF_NAMES.Push(IniRead(INI, "Main", "ProfName" A_Index, "Профиль " A_Index))
@@ -753,6 +760,8 @@ TrigOk(hk) {
     ok := (SubStr(hk, 1, 1) = "*") || !(GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin"))
     if (ok && ONLY_RB && rowHk.Has(hk) && !RbOk())   ; не в игре - клавиша работает как обычно
         ok := false
+    if (ok && inChat && rowHk.Has(hk))                 ; пишешь в чат - клавиша идёт в чат, а не в бинд
+        ok := false
     if ok
         trigDown[hk] := true
     return ok
@@ -763,7 +772,7 @@ RegTrig(code, downFn, upFn := 0, row := false) {
     name := HkName(code)
     if row
         rowHk[name] := true
-    if (MOUSE_NAMES.Has(code) && !(row && ONLY_RB)) {   ; мышь - как раньше, без условия
+    if (MOUSE_NAMES.Has(code) && !(row && (ONLY_RB || CHATP))) {   ; мышь - как раньше, без условия
         Reg(name, downFn)
         if upFn
             Reg(name " up", upFn)
@@ -1678,7 +1687,8 @@ DrawMonitor(y) {
         , ["Кликов", FmtNum(statClick), TEXT1]
         , ["Комбо 1 · 2 · 3", combos, TEXT1]
         , ["Всего за всё время", FmtNum(AllStat("Spam") + AllStat("Click") + AllStat("Combo")) " нажатий", ACC_L]
-        , ["С макросом", FmtHours(AllStat("Sec")), TEXT1]]
+        , ["С макросом", FmtHours(AllStat("Sec")), TEXT1]
+        , ["Анти-АФК", !AFK ? "выключен" : afkCount ? "прыгал " afkCount " раз" : "ждёт", AFK ? OK_CLR : TEXT3]]
     ch := rows.Length * 32 + 10
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
     TyanUnder(x, y, w, ch, 9)
@@ -1834,7 +1844,7 @@ DrawSettings(y) {
     y += ch + 18
 
     y := Section("РАБОТА", y)
-    ch := 3 * 52 + 46 + 4
+    ch := 6 * 52 + 46 + 4
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
     TyanUnder(x, y, w, ch, 13)
     ry := y + 2
@@ -1842,6 +1852,24 @@ DrawSettings(y) {
     Txt("вне игры клавиши работают как обычно", x + 16, ry + 27, 250, 16, ARGB(TEXT3), 10.5)
     Toggle("onlyrb", x + w - 14 - 40, ry + 15, ONLY_RB, () => ToggleOnlyRb()
         , "Бинды срабатывают, только когда открыт Roblox; спам и автоклик сами встают, если переключишься")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Пауза в чате", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
+    Txt("нажал / — бинды молчат, Enter или Esc — снова", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
+    Toggle("chatp", x + w - 14 - 40, ry + 15, CHATP, () => ToggleChatPause()
+        , "Пока пишешь в чат Roblox, Tab, комбо и автоклик не срабатывают")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Анти-АФК", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
+    Txt("отошёл на 15 мин — прыгну, чтобы не кикнуло", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
+    Toggle("afk", x + w - 14 - 40, ry + 15, AFK, () => ToggleAfk()
+        , "Roblox кикает через 20 мин без движения. Если ты не трогал мышь и клавиатуру 15 мин — на миг открою Roblox, прыгну и верну окно")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Запуск вместе с Windows", x + 16, ry + 8, 250, 20, ARGB(TEXT1), 12.5)
+    Txt("pomimakro сам откроется после включения ПК", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
+    Toggle("autorun", x + w - 14 - 40, ry + 15, FileExist(STARTUP_LNK) != "", () => ToggleAutostart()
+        , "Ярлык в папке «Автозагрузка» Windows")
     ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Плашки на экране", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
@@ -2699,6 +2727,76 @@ B64Dec(s) {
     return StrGet(buf, sz, "UTF-8")
 }
 
+; ---------- пауза в чате ----------
+ChatCond(*) => CHATP && WinActive("ahk_exe " RB_EXE)
+ChatOpen(*) {
+    global inChat
+    if inChat
+        return
+    inChat := true
+    StopSpam()
+    StopClick()
+    StopCombos()
+    Tip("Чат — бинды на паузе")
+}
+ChatClose(*) {
+    global inChat
+    if !inChat
+        return
+    inChat := false
+    Tip("Бинды снова работают")
+}
+ToggleChatPause() {
+    global CHATP := !CHATP, inChat := false
+    IniWrite CHATP ? 1 : 0, INI, "Main", "ChatPause"
+    ApplyBinds()                                  ; мышь строк переходит под проверку (или обратно)
+    Invalidate()
+}
+
+; ---------- анти-АФК ----------
+; Раз в 20 с: Roblox запущен, ты не трогал мышь/клавиатуру AFK_SEC секунд и с прошлого прыжка прошло столько же -
+; на миг переключаемся в Roblox, жмём пробел (прыжок) и возвращаем окно, которое было.
+AfkTick() {
+    global afkLast, afkCount
+    if (!AFK || !MASTER || !(rb := WinExist("ahk_exe " RB_EXE)))
+        return
+    if (A_TimeIdlePhysical < AFK_SEC * 1000 || (afkLast && A_TickCount - afkLast < AFK_SEC * 1000))
+        return
+    afkLast := A_TickCount
+    prev := WinExist("A")
+    if (prev != rb) {
+        try WinActivate rb
+        if !WinWaitActive(rb, , 2)
+            return
+    }
+    Send "{Blind}{Space down}"
+    Sleep 60
+    Send "{Blind}{Space up}"
+    afkCount += 1
+    if (prev && prev != rb) {
+        Sleep 100
+        try WinActivate prev
+    }
+}
+ToggleAfk() {
+    global AFK := !AFK, afkLast := 0
+    IniWrite AFK ? 1 : 0, INI, "Main", "AntiAfk"
+    Tip(AFK ? "Анти-АФК: прыгну, если отойдёшь на 15 мин" : "Анти-АФК выключен")
+    Invalidate()
+}
+
+; ---------- запуск вместе с Windows (ярлык в папке "Автозагрузка") ----------
+ToggleAutostart() {
+    if FileExist(STARTUP_LNK) {
+        try FileDelete STARTUP_LNK
+        Tip("Не запускать с Windows")
+    } else {
+        try FileCreateShortcut A_AhkPath, STARTUP_LNK, A_ScriptDir, Chr(34) A_ScriptFullPath Chr(34), "pomimakro", A_ScriptDir "\pomimakro.ico"
+        Tip(FileExist(STARTUP_LNK) ? "Буду запускаться вместе с Windows" : "Не вышло создать ярлык автозапуска")
+    }
+    Invalidate()
+}
+
 ToggleToasts() {
     global TOASTS := !TOASTS
     IniWrite TOASTS ? 1 : 0, INI, "Main", "Toasts"
@@ -3245,6 +3343,13 @@ ApplyBinds()
 UiInit()                                  ; панель - на прежнее место (если монитор на месте), иначе по центру
 UpdateLabels()
 SetTimer StatTick, 1000                   ; история нажатий для вкладки "Монитор"
+SetTimer AfkTick, 20000                   ; анти-АФК (сам ничего не делает, пока выключен)
+HotIf ChatCond                            ; пауза в чате - только в окне Roblox; ~ - клавиши идут в игру как обычно
+for hk in ["~sc035", "~NumpadDiv"]        ; "/" (и на цифровом блоке) открывает чат
+    Hotkey hk, ChatOpen
+for hk in ["~*Enter", "~*NumpadEnter", "~*Escape", "~*LButton"]
+    Hotkey hk, ChatClose
+HotIf
 
 UpdAfterStart()
 SetTimer () => CheckUpdate(), -2000

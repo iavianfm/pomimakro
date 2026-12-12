@@ -1,6 +1,6 @@
-version=10
-notes=Плашки-уведомления вверху экрана, названия профилей (ПКМ по профилю), «Поделиться биндами» кодом, статистика за всё время, вкл/выкл в трее
-file=macros.ahk 028C6327F85E250979C8E037312C161BF25D40A78C9A8B40F72B985C8267B189
+version=11
+notes=Пауза в чате (нажал / — бинды молчат, Enter/Esc — снова), Анти-АФК (не кикнет через 20 мин), запуск вместе с Windows
+file=macros.ahk 01CA32808306A6AEB740B6DDE189E06A4B2567600A054AD6194A9391CDB18930
 file=pomimakro.ico 8CD92D34C1448B0B86DD7C6E4DB030D93D91ABD091170E5F303B3FC553A96FB0
 file=macros-bg.png 775B015FD44A523A4415BEAE9ED45D7F47295E78F3D43B6BC5DB306481DDB3FC
 file=settings-bg.png F83329731F8BB443900A2F5343D281D71755C09B3015A0E8822BF91238564F47
