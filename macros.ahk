@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 4     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 5     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -743,7 +743,11 @@ MixColor(c1, c2, t) {
 global DIM := IniInt("Main", "Dim", 2)                          ; затемнение фона 1-3
 if (DIM < 1 || DIM > 3)
     DIM := 2
-global FESTIVE := (IniRead(INI, "Main", "Festive", 1) != "0")    ; снег, снежные шапки, колпак
+; время года (см. "времена года"): по умолчанию авто; кто раньше выключил новогоднее оформление - без него
+global SEASON := IniInt("Main", "Season", (IniRead(INI, "Main", "Festive", 1) = "0") ? 0 : 5)
+if (SEASON < 0 || SEASON > 5)
+    SEASON := 5
+global partsSea := -1                                            ; для какого сезона сейчас частицы
 global PIN := (IniRead(INI, "Main", "Pin", 0) = "1")             ; поверх всех окон
 global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки
 if (curTab < 1 || curTab > 3)
@@ -831,7 +835,7 @@ MakeSurface() {
         DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gg, "Int", 4)
         DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", gg, "Int", (gg = FR_G) ? 5 : 7)
     }
-    InitSnow()
+    InitParts()
     BuildBg()
 }
 
@@ -876,6 +880,13 @@ BuildBg() {
     dm := [[0.40, 0.78], [0.62, 0.90], [0.80, 0.96]][DIM]
     Box(0, 0, UI_W, UI_H, 0, [ARGB(BG_DARK, 255 * dm[1]), ARGB(BG_DARK, 255 * dm[2]), 1])
     Box(0, 0, UI_W, 210, 0, [ARGB(ACCENT, 56), ARGB(ACCENT, 0), 1])
+    if (sn := Sea()) {                            ; оттенок времени года сверху
+        tint := ["A5D8FF", "F9A8D4", "FFD166", "F97316"][sn]
+        Box(0, 0, UI_W, 170, 0, [ARGB(tint, 38), ARGB(tint, 0), 1])
+        if (sn = 3)                               ; летом - солнце из правого верхнего угла
+            Loop 7
+                Ellipse(UI_W - 30 - A_Index * 22, -30 - A_Index * 22, A_Index * 44, A_Index * 44, ARGB("FFD166", 9))
+    }
     DllCall("gdiplus\GdipDeleteGraphics", "Ptr", tg)
     ; на окно - скруглённым прямоугольником со сглаживанием (обрезка по контуру дала бы "лесенку")
     DG := BGC_G
@@ -1141,7 +1152,7 @@ EnsureFrame() {
 }
 
 ; анимации, которые идут сами (снег, пульс кнопки, идущий спам/клик)
-LiveFx() => FESTIVE || MASTER || spamming || clicking
+LiveFx() => Sea() || MASTER || spamming || clicking
 
 FxActive() {
     for row, t0 in fxT
@@ -1165,6 +1176,10 @@ Frame() {
     }
     t := A_TickCount, dt := lastFrame ? Min(t - lastFrame, 100) : 16
     lastFrame := t
+    if (Sea() != partsSea) {                     ; сменили время года (или наступил новый месяц при "авто")
+        InitParts()
+        needBg := true
+    }
     if needSurface {
         needSurface := false, needBg := false
         MakeSurface()
@@ -1181,8 +1196,8 @@ Frame() {
         baseDirty := false, animBusy := false
         RenderBase()
     }
-    if FESTIVE
-        StepSnow(dt)
+    if partsSea
+        StepParts(dt)
     Compose()
     ; переходы - 60 кадров/с, остальное (снег, пульс) - 25, а когда активен Roblox - 15
     period := (animBusy || baseDirty || needSurface || FxActive()) ? 15
@@ -1300,11 +1315,7 @@ Avatar(x, y, d) {
     } else
         Ellipse(x, y, d, d, ARGB(ACCENT))
     EllipseLine(x, y, d, d, ARGB(ACC_L, 230), 1.5)
-    if FESTIVE {                                 ; новогодний колпак
-        FillCurve([[x + 2, y + 6], [x + d * 0.42, y - 5], [x + d * 0.8, y - 7], [x + d + 5, y + 1], [x + d - 3, y + 5]], ARGB("E23B3B"))
-        Box(x + 1, y + 3, d - 2, 5.5, 2.75, ARGB("FFFFFF", 250))
-        Ellipse(x + d + 1.5, y - 2.5, 7, 7, ARGB("FFFFFF", 250))
-    }
+    AvatarDecor(x, y, d)
 }
 
 ; ---------- большая кнопка вкл/выкл ----------
@@ -1324,8 +1335,7 @@ DrawMaster() {
     AddHit(x, y, w, h, "master", () => ToggleMaster(), "Включить / выключить все бинды сразу")
     Txt("клавиша", 284, 59, 62, 14, ARGB(TEXT3), 10, 0, 1)
     KeyChip("mt", 286, 75, 60, 30)
-    if FESTIVE
-        SnowCap(x, y, w, 7)
+    Decor(x, y, w, 7)
 }
 
 ; ---------- вкладки ----------
@@ -1455,8 +1465,7 @@ CardBox(row, x, y, w, h, title, status, scol, seed) {
     Txt(title, x + 16, y + 10, 200, 18, ARGB(TEXT3), 10.5, 1)
     Ellipse(x + w - 22, y + 16, 6, 6, ARGB(scol))
     Txt(status, x + w - 230, y + 10, 204, 18, ARGB(scol), 11, 0, 2)
-    if FESTIVE
-        SnowCap(x, y, w, seed)
+    Decor(x, y, w, seed)
     cardR[row] := [x, y - scrollNow, w, h]
 }
 
@@ -1570,8 +1579,7 @@ DrawMonitor(y) {
             Line(x + 16, ry + 32, x + w - 16, ry + 32, ARGB("FFFFFF", 14))
         ry += 32
     }
-    if FESTIVE
-        SnowCap(x, y, w, 9)
+    Decor(x, y, w, 9)
     return y + ch
 }
 
@@ -1700,12 +1708,11 @@ DrawSettings(y) {
             Line(x + 16, ry + 44, x + w - 16, ry + 44, ARGB("FFFFFF", 14))
         ry += 44
     }
-    if FESTIVE
-        SnowCap(x, y, w, 11)
+    Decor(x, y, w, 11)
     y += ch + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
-    ch := 72 + 46 + 46 + 44 + 44 + 4
+    ch := 72 + 46 + 46 + 74 + 44 + 4
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
     ry := y + 4
     Txt("Цвет", x + 16, ry + 2, 200, 26, ARGB(TEXT1), 12.5)
@@ -1726,9 +1733,12 @@ DrawSettings(y) {
     Seg("dim", x + w - 14 - 196, ry + 9, 196, 28, ["Светлее", "Средне", "Темнее"], DIM, (j) => SetDim(j), "Насколько затемнять картинку фона")
     ry += 46
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Новогоднее оформление", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
-    Toggle("festive", x + w - 14 - 40, ry + 11, FESTIVE, () => ToggleFestive(), "Снег, снежные шапки на карточках и колпак")
-    ry += 44
+    Txt("Время года", x + 16, ry + 4, 120, 28, ARGB(TEXT1), 12.5)
+    Txt(SEASON = 5 ? "сейчас " SeasonName(Sea()) : "", x + 140, ry + 4, w - 156, 28, ARGB(TEXT3), 11, 0, 2)
+    Seg("season", x + 14, ry + 36, w - 28, 28, ["Авто", "Зима", "Весна", "Лето", "Осень", "Нет"]
+        , (SEASON = 5) ? 1 : (SEASON = 0) ? 6 : SEASON + 1, (j) => SetSeason([5, 1, 2, 3, 4, 0][j])
+        , "Оформление: зима — снег, весна — сакура, лето — искорки, осень — листья; авто — по месяцу")
+    ry += 74
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Поверх всех окон", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
     Toggle("pin2", x + w - 14 - 40, ry + 11, PIN, () => TogglePin(), "Панель всегда сверху (то же, что булавка в шапке)")
@@ -1840,36 +1850,167 @@ DrawOverlay() {
         }
         DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     }
-    if FESTIVE {
-        st := 0
-        DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
-        path := RRPath(1, 1, UI_W - 2, UI_H - 2, 15)
-        DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 0)
-        DllCall("gdiplus\GdipDeletePath", "Ptr", path)
-        for fl in FLAKES
-            Ellipse(fl.x + Sin(fl.ph) * fl.sw, fl.y, fl.r * 2, fl.r * 2, ARGB("FFFFFF", 60 + 90 * fl.r / 2.4))
-        DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    if (partsSea && FLAKES.Length)
+        DrawParts()
+}
+
+; ---------- времена года ----------
+; Оформление: 0 нет, 1 зима, 2 весна, 3 лето, 4 осень, 5 авто (по месяцу). Main/Season в macros.ini.
+; Зима - снег, снежные шапки, колпак; весна - лепестки сакуры, цветочки, венок; лето - тёплые искорки,
+; солнышки, соломенная шляпа; осень - падающие листья, листья на карточках, берет.
+Sea() => (SEASON = 5) ? [1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 1][Integer(A_MM)] : SEASON
+SeasonName(s) => s ? ["зима", "весна", "лето", "осень"][s] : "нет"
+
+; частица текущего сезона; top - появляется у края (сверху, а искорки лета - снизу)
+NewPart(top := false) {
+    s := partsSea, p := {ph: Random(0.0, 6.28), sp: Random(0.5, 1.5), rot: Random(0.0, 360.0)}
+    p.x := Random(0.0, UI_W), p.y := Random(0.0, UI_H)
+    if (s = 1) {                                       ; снежинка
+        p.r := Random(0.7, 2.4), p.v := 9 + p.r * 10, p.sw := Random(3.0, 9.0)
+    } else if (s = 2) {                                ; лепесток сакуры
+        p.r := Random(2.5, 5.0), p.v := Random(14.0, 30.0), p.sw := Random(6.0, 14.0)
+        p.vr := Random(40.0, 120.0) * (Random(0, 1) ? 1 : -1)
+        p.c := ["FBCFE8", "F9A8D4", "FFE4F1", "F472B6"][Random(1, 4)]
+    } else if (s = 3) {                                ; тёплая искорка - летит вверх и мерцает
+        p.r := Random(0.8, 2.2), p.v := -Random(6.0, 16.0), p.sw := Random(4.0, 12.0)
+        p.c := ["FFE08A", "FFD166", "FFF3C4"][Random(1, 3)]
+    } else {                                           ; осенний лист
+        p.r := Random(4.0, 7.5), p.v := Random(16.0, 32.0), p.sw := Random(10.0, 20.0)
+        p.vr := Random(60.0, 160.0) * (Random(0, 1) ? 1 : -1)
+        p.c := ["F97316", "EA580C", "DC2626", "EAB308", "B45309"][Random(1, 5)]
+    }
+    if top
+        p.y := (p.v > 0) ? Random(-16.0, -6.0) : UI_H + Random(4.0, 14.0)
+    return p
+}
+
+InitParts() {
+    global FLAKES := [], partsSea := Sea()
+    if partsSea
+        Loop [44, 26, 34, 18][partsSea]
+            FLAKES.Push(NewPart())
+}
+
+StepParts(dt) {
+    for i, p in FLAKES {
+        p.y += p.v * dt / 1000
+        p.ph += p.sp * dt / 1000
+        if p.HasOwnProp("vr")
+            p.rot += p.vr * dt / 1000
+        if ((p.v > 0 && p.y > UI_H + 12) || (p.v < 0 && p.y < -12))
+            FLAKES[i] := NewPart(true)
     }
 }
 
-NewFlake(top := false) {
-    r := Random(0.7, 2.4)
-    return {x: Random(0.0, UI_W), y: top ? Random(-16.0, -4.0) : Random(0.0, UI_H), r: r, v: 9 + r * 10
-        , ph: Random(0.0, 6.28), sp: Random(0.5, 1.5), sw: Random(3.0, 9.0)}
+DrawParts() {
+    st := 0
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+    path := RRPath(1, 1, UI_W - 2, UI_H - 2, 15)
+    DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 0)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    for p in FLAKES {
+        px := p.x + Sin(p.ph) * p.sw
+        if (partsSea = 1)
+            Ellipse(px, p.y, p.r * 2, p.r * 2, ARGB("FFFFFF", 60 + 90 * p.r / 2.4))
+        else if (partsSea = 2) {
+            rs := RotBegin(px, p.y, p.rot, 0.55 + 0.45 * Abs(Cos(p.ph * 1.3)))
+            Ellipse(-p.r, -p.r * 0.55, p.r * 2, p.r * 1.1, ARGB(p.c, 215))
+            RotEnd(rs)
+        } else if (partsSea = 3) {
+            a := 0.35 + 0.65 * (0.5 + 0.5 * Sin(p.ph * 3))
+            Ellipse(px - p.r * 2.2, p.y - p.r * 2.2, p.r * 4.4, p.r * 4.4, ARGB(p.c, 45 * a))
+            Ellipse(px - p.r, p.y - p.r, p.r * 2, p.r * 2, ARGB(p.c, 230 * a))
+        } else
+            Leaf(px, p.y, p.r, p.rot, p.c, Cos(p.ph * 1.7))   ; переворачивается, пока падает
+    }
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
 }
 
-InitSnow() {
-    global FLAKES := []
-    Loop 44
-        FLAKES.Push(NewFlake())
+; повернуть (и сжать по x) всё, что рисуется дальше, вокруг точки x, y; потом RotEnd
+RotBegin(x, y, ang, sx := 1) {
+    st := 0
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", x, "Float", y, "Int", 0)
+    DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", DG, "Float", ang, "Int", 0)
+    if (sx != 1)
+        DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", (Abs(sx) < 0.15) ? 0.15 : sx, "Float", 1, "Int", 0)
+    return st
+}
+RotEnd(st) => DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+
+; лист: вытянутый с острыми концами, черенок и прожилка
+Leaf(x, y, r, ang, col, sx := 1) {
+    rs := RotBegin(x, y, ang, sx)
+    FillCurve([[-r, 0], [-r * 0.15, -r * 0.55], [r, 0], [-r * 0.15, r * 0.55]], ARGB(col, 235))
+    Line(-r * 0.85, 0, r * 0.8, 0, ARGB(MixColor(col, "000000", 0.35), 160), 0.7)
+    Line(-r * 1.45, 0.3, -r * 0.9, 0, ARGB("7C4A1E", 220), 0.9)
+    RotEnd(rs)
 }
 
-StepSnow(dt) {
-    for i, fl in FLAKES {
-        fl.y += fl.v * dt / 1000
-        fl.ph += fl.sp * dt / 1000
-        if (fl.y > UI_H + 6)
-            FLAKES[i] := NewFlake(true)
+; цветочек из пяти лепестков
+Flower(cx, cy, r, col) {
+    Loop 5 {
+        an := (A_Index * 72 - 90) * 0.0174533
+        Ellipse(cx + Cos(an) * r * 0.72 - r * 0.62, cy + Sin(an) * r * 0.72 - r * 0.62, r * 1.24, r * 1.24, ARGB(col, 245))
+    }
+    Ellipse(cx - r * 0.38, cy - r * 0.38, r * 0.76, r * 0.76, ARGB("FDE68A"))
+}
+
+; украшение верхнего края карточки по сезону
+Decor(x, y, w, seed) {
+    switch Sea() {
+        case 1: SnowCap(x, y, w, seed)
+        case 2:                                       ; веточки с цветами сакуры
+            Loop 2 {
+                i := A_Index
+                cx := x + 30 + Mod(seed * 97 + i * 151, Round(w - 90))
+                Leaf(cx - 4, y + 1, 4.2, 200 + Mod(seed * 13, 30), "4ADE80")
+                Leaf(cx + 22, y - 1, 3.8, -20 - Mod(seed * 7, 25), "22C55E")
+                Flower(cx, y - 1, 3.6, "F9A8D4")
+                Flower(cx + 9, y - 3.5, 3.2, "FFE4F1")
+                Flower(cx + 17, y, 3.4, "F472B6")
+            }
+        case 3:                                       ; солнечный блик по краю и солнышко
+            Box(x + 24, y - 0.8, (w - 48) / 2, 1.8, 0.9, [ARGB("FFD166", 0), ARGB("FFD166", 200), 0])
+            Box(x + w / 2, y - 0.8, (w - 48) / 2, 1.8, 0.9, [ARGB("FFD166", 200), ARGB("FFD166", 0), 0])
+            sx := x + 50 + Mod(seed * 67, Round(w - 140)), r0 := 4.6
+            Loop 8 {
+                an := A_Index * 45 * 0.0174533
+                Line(sx + Cos(an) * (r0 + 1.6), y + Sin(an) * (r0 + 1.6), sx + Cos(an) * (r0 + 4.2), y + Sin(an) * (r0 + 4.2), ARGB("FFD166", 230), 1.3)
+            }
+            Ellipse(sx - r0, y - r0, r0 * 2, r0 * 2, [ARGB("FFF3C4"), ARGB("F59E0B"), 2])
+        case 4:                                       ; опавшие листья на краю
+            Loop 3 {
+                i := A_Index
+                cx := x + 22 + Mod(seed * 89 + i * 113, Round(w - 60))
+                Leaf(cx, y - 1, 5 + Mod(seed + i, 3), Mod(seed * 41 + i * 77, 360)
+                    , ["F97316", "DC2626", "EAB308", "EA580C", "B45309"][Mod(seed + i, 5) + 1])
+            }
+    }
+}
+
+; шапка на аватарке по сезону
+AvatarDecor(x, y, d) {
+    switch Sea() {
+        case 1:                                       ; новогодний колпак
+            FillCurve([[x + 2, y + 6], [x + d * 0.42, y - 5], [x + d * 0.8, y - 7], [x + d + 5, y + 1], [x + d - 3, y + 5]], ARGB("E23B3B"))
+            Box(x + 1, y + 3, d - 2, 5.5, 2.75, ARGB("FFFFFF", 250))
+            Ellipse(x + d + 1.5, y - 2.5, 7, 7, ARGB("FFFFFF", 250))
+        case 2:                                       ; венок из цветов
+            Leaf(x + 2, y + 5, 3.6, 220, "4ADE80")
+            Leaf(x + d - 2, y + 5, 3.6, -40, "4ADE80")
+            for i, f in [[0.12, 0.30, "F9A8D4"], [0.32, 0.08, "FFFFFF"], [0.55, 0.02, "F472B6"], [0.78, 0.10, "FFE4F1"], [0.94, 0.32, "F9A8D4"]]
+                Flower(x + d * f[1], y + d * f[2], 3.1, f[3])
+        case 3:                                       ; соломенная шляпа
+            Ellipse(x + 5, y - 6, d - 10, 13, [ARGB("F4D58D"), ARGB("D4A24C"), 1])
+            Box(x + 5.5, y + 0.5, d - 11, 2.8, 1.4, ARGB("E63946"))
+            Ellipse(x - 4, y + 2, d + 8, 7, [ARGB("F4D58D"), ARGB("C8933F"), 1])
+        case 4:                                       ; берет и листик
+            rs := RotBegin(x + d / 2, y + 2, -12)
+            Ellipse(-d * 0.5, -5, d, 10, [ARGB("B23A1E"), ARGB("7F1D1D"), 1])
+            Box(-1, -8, 2, 4, 1, ARGB("7F1D1D"))
+            RotEnd(rs)
+            Leaf(x + d - 1, y + 4, 4.6, 35, "EAB308")
     }
 }
 
@@ -2023,9 +2164,10 @@ TogglePin(*) {
     Invalidate()
 }
 
-ToggleFestive() {
-    global FESTIVE := !FESTIVE
-    IniWrite FESTIVE ? 1 : 0, INI, "Main", "Festive"
+SetSeason(v) {
+    global SEASON := v                           ; частицы и фон Frame пересоздаст сам (видит, что сезон другой)
+    IniWrite v, INI, "Main", "Season"
+    try IniDelete INI, "Main", "Festive"
     Invalidate()
 }
 
