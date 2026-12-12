@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 8     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 9     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -280,6 +280,10 @@ InList(arr, val) {
 
 if (PROF < 1 || PROF > 3)
     PROF := 1
+global SND_VOLS := [10, 25, 50, 75, 100]
+global SND_VOL := IniInt("Main", "SoundVol", 50)                ; громкость звуков, % (только у макроса, не всей Windows)
+if !InList(SND_VOLS, SND_VOL)
+    SND_VOL := 50
 global SCALES := [100, 125, 150, 175, 200]
 ; число из macros.ini; если там мусор (правили руками) - значение по умолчанию, а не ошибка при запуске
 IniInt(sec, key, def) {
@@ -633,6 +637,8 @@ Snd(kind) {
     if !SOUNDS
         return
     f := Map("on", "Speech On.wav", "off", "Speech Off.wav", "prof", "Windows Navigation Start.wav")[kind]
+    v := Round(0xFFFF * SND_VOL / 100)            ; громкость только нашего процесса (общий звук Windows не трогаем)
+    DllCall("winmm\waveOutSetVolume", "Ptr", 0, "UInt", v | (v << 16))
     try SoundPlay A_WinDir "\Media\" f
 }
 
@@ -1765,7 +1771,7 @@ DrawSettings(y) {
     y += ch + 18
 
     y := Section("РАБОТА", y)
-    ch := 2 * 52 + 4
+    ch := 2 * 52 + 46 + 4
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
     TyanUnder(x, y, w, ch, 13)
     ry := y + 2
@@ -1778,6 +1784,14 @@ DrawSettings(y) {
     Txt("Звуки", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
     Txt("вкл/выкл макроса, спама, автоклика, профиль", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
     Toggle("snd", x + w - 14 - 40, ry + 15, SOUNDS, () => ToggleSounds(), "Тихий звук Windows при включении и выключении")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Громкость", x + 16, ry, 100, 46, ARGB(SOUNDS ? TEXT1 : TEXT3), 12.5)
+    cur := 0
+    for j, v in SND_VOLS
+        cur := (v = SND_VOL) ? j : cur
+    Seg("sndvol", x + w - 14 - 226, ry + 9, 226, 28, ["10%", "25%", "50%", "75%", "100%"], cur
+        , (j) => SetSndVol(SND_VOLS[j]), "Громкость звуков макроса (общая громкость Windows не меняется)")
     y += ch + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
@@ -2529,6 +2543,14 @@ ToggleOnlyRb() {
     global ONLY_RB := !ONLY_RB
     IniWrite ONLY_RB ? 1 : 0, INI, "Main", "OnlyRoblox"
     ApplyBinds()
+    Invalidate()
+}
+
+SetSndVol(v) {
+    global SND_VOL := v, SOUNDS := true            ; выбрал громкость - значит, звуки нужны
+    IniWrite v, INI, "Main", "SoundVol"
+    IniWrite 1, INI, "Main", "Sounds"
+    Snd("on")                                       ; сразу слышно, как громко
     Invalidate()
 }
 

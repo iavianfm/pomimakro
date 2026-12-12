@@ -1,6 +1,6 @@
-version=8
-notes=Профили биндов 1/2/3 (под каждый фрукт, клавиша смены — в Настройках), режим «Только в Roblox» (спам и автоклик сами встают, если ушёл из игры), звуки вкл/выкл
-file=macros.ahk 1A93818025C6222AA6955C6705F5936442B4891591E3248E930948820EB079A7
+version=9
+notes=Громкость звуков: 10–100% в Настройках → Работа (общий звук Windows не меняется)
+file=macros.ahk BD8D7D2F75196D2889BE688861A674B961BFE6C00912064A3BE958925988D832
 file=pomimakro.ico 8CD92D34C1448B0B86DD7C6E4DB030D93D91ABD091170E5F303B3FC553A96FB0
 file=macros-bg.png 775B015FD44A523A4415BEAE9ED45D7F47295E78F3D43B6BC5DB306481DDB3FC
 file=settings-bg.png F83329731F8BB443900A2F5343D281D71755C09B3015A0E8822BF91238564F47
