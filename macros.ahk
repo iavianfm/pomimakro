@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 15     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 16     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -748,13 +748,14 @@ ClickUp(*) {
 ; (один таймер на все подсказки: иначе таймер старой подсказки гасил новую раньше времени).
 global toastG := 0, toastA := 0, TST := {dc: 0, bm: 0, old: 0, w: 0, h: 0, x: 0, y: 0, tx: 0, ty: 0, dx: 0, dy: 0, phase: 0, step: 0}
 ; настройки плашек: вид, где, размер, сколько висит, цветные значки
-global TOAST_STYLE := IniInt("Main", "ToastStyle", 1)       ; 1 стекло, 2 неон, 3 светлая, 4 тянка
+global TOAST_SEA := IniInt("Main", "ToastSea", 5)            ; вид плашки по временам года: 5 тянки, 1 зима, 2 весна, 3 лето, 4 осень
 global TOAST_POS := IniInt("Main", "ToastPos", 1)           ; 1 сверху, 2 снизу, 3 слева вверху, 4 справа вверху
 global TOAST_SIZE := IniInt("Main", "ToastSize", 2)         ; 1 мелкие, 2 обычные, 3 крупные
 global TOAST_MS := IniInt("Main", "ToastTime", 1000)
 global TOAST_COLOR := (IniRead(INI, "Main", "ToastColor", 1) != "0")
 global TOAST_TIMES := [500, 1000, 2000, 3000]
-TOAST_STYLE := (TOAST_STYLE >= 1 && TOAST_STYLE <= 4) ? TOAST_STYLE : 1
+TOAST_SEA := (TOAST_SEA >= 1 && TOAST_SEA <= 5) ? TOAST_SEA : 5
+try IniDelete INI, "Main", "ToastStyle"                       ; старая настройка (стекло/неон/светлая) больше не нужна
 TOAST_POS := (TOAST_POS >= 1 && TOAST_POS <= 4) ? TOAST_POS : 1
 TOAST_SIZE := (TOAST_SIZE >= 1 && TOAST_SIZE <= 3) ? TOAST_SIZE : 2
 TOAST_MS := Min(Max(TOAST_MS, 300), 5000)
@@ -789,15 +790,14 @@ Tip(text, kind := "") {
     }
     if !toastG
         toastG := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08080020 -DPIScale")   ; layered, не активируется, мышь насквозь
-    kd := ToastKind(text, kind), st := TOAST_STYLE
-    if (st = 4 && !TyanPool().Length)            ; нет картинок тянок - обычное стекло
-        st := 1
+    kd := ToastKind(text, kind), st := TOAST_SEA
+    hasTy := (st = 5 && TyanPool().Length)         ; нет картинок тянок - без наклейки
     sv := DG, DG := mg
     tw := TxtW(text, 11.5, 1)
     DG := sv
     k := A_ScreenDPI / 96 * [0.85, 1, 1.25][TOAST_SIZE]
-    lead := (st = 4) ? 58 : 40                   ; место слева под значок / тянку
-    lw := Ceil(tw) + lead + 22, lh := 40, pad := 14, top := (st = 4) ? 24 : pad
+    lead := hasTy ? 58 : 40                       ; место слева под значок / тянку
+    lw := Max(170, Ceil(tw) + lead + 22), lh := 40, pad := 14, top := hasTy ? 24 : 20   ; сверху - место под украшения
     W := Ceil((lw + 2 * pad) * k), H := Ceil((lh + top + pad) * k)
     ToastFree()
     bi := Buffer(40, 0), bits := 0, bmp := 0, gg := 0
@@ -814,38 +814,43 @@ Tip(text, kind := "") {
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", gg, "Float", k, "Float", k, "Int", 0)
     sv := DG, DG := gg
     x0 := pad, y0 := top - 3, r := lh / 2, c := kd.col
-    tcol := ARGB(TEXT1)
-    if (st = 2) {                                ; НЕОН: чёрная, светится цветом типа
-        Loop 5
-            Box(x0 - A_Index * 1.6, y0 - A_Index * 1.6, lw + A_Index * 3.2, lh + A_Index * 3.2, r + A_Index * 1.6, 0, ARGB(c, 70 - A_Index * 12), 1.6)
-        Box(x0, y0, lw, lh, r, ARGB("0B0812", 245), ARGB(c, 255), 1.8)
-        Box(x0 + 4, y0 + 4, lw - 8, lh - 8, r - 4, 0, ARGB(c, 50), 1)
-        Ellipse(x0 + 8, y0 + r - 13, 26, 26, ARGB(c, 40))
-        Icon(kd.glyph, x0 + 8, y0, 26, lh, ARGB(c), 12)
-        tcol := ARGB(MixColor(c, "FFFFFF", 0.75))
-    } else if (st = 3) {                         ; СВЕТЛАЯ
-        Loop 5
-            Box(x0 - A_Index, y0 - A_Index + 5, lw + 2 * A_Index, lh + 2 * A_Index, r + A_Index, ARGB("000000", 22))
-        Box(x0, y0, lw, lh, r, [ARGB("FFFFFF", 250), ARGB("F1ECFA", 250), 1], ARGB(MixColor(c, "FFFFFF", 0.3), 200), 1.2)
-        Ellipse(x0 + 8, y0 + r - 12, 24, 24, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
-        Icon(kd.glyph, x0 + 8, y0, 24, lh, ARGB("FFFFFF"), 11)
-        tcol := ARGB("231B33")
-    } else {                                     ; СТЕКЛО (и тянка)
-        Loop 4
-            Box(x0 - A_Index, y0 - A_Index + 4, lw + 2 * A_Index, lh + 2 * A_Index, r + A_Index, ARGB("000000", 16))
-        Box(x0, y0, lw, lh, r, [ARGB("251D35", 250), ARGB("130F1C", 250), 1], [ARGB(MixColor(c, "FFFFFF", 0.25), 235), ARGB(c, 110), 0], 1.3)
-        Box(x0 + r, y0 + 1, lw - 2 * r, 1, 0.5, [ARGB("FFFFFF", 0), ARGB("FFFFFF", 60), 0])          ; блик сверху
-        if (st = 4) {                            ; тянка выглядывает слева сверху + значок-бейджик
-            Tyan(Mod(A_TickCount // 97, 50), x0 + 24, y0 + 8, 58, -8)
-            Ellipse(x0 + 34, y0 + lh - 19, 17, 17, ARGB("130F1C"))
-            Ellipse(x0 + 35.5, y0 + lh - 17.5, 14, 14, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
-            Icon(kd.glyph, x0 + 35.5, y0 + lh - 17.5, 14, 14, ARGB("FFFFFF"), 6.5)
-        } else {
-            Ellipse(x0 + 7, y0 + r - 13, 26, 26, ARGB(c, 55))                                    ; свечение значка
-            Ellipse(x0 + 9, y0 + r - 11, 22, 22, [ARGB(MixColor(c, "FFFFFF", 0.25)), ARGB(c), 2])
-            Icon(kd.glyph, x0 + 9, y0, 22, lh, ARGB("FFFFFF"), 10.5)
-        }
+    ; цвета сезона: фон сверху, фон снизу, светлый акцент, акцент
+    pal := Map(1, ["1C2A45", "0D1528", "BFDBFE", "60A5FA"], 2, ["3A1B33", "1C0D1A", "FBCFE8", "F472B6"]
+        , 3, ["3A2A10", "1B1407", "FDE68A", "F59E0B"], 4, ["3B1D10", "1C0D07", "FDBA74", "EA580C"]
+        , 5, ["251D35", "130F1C", ACC_L, ACCENT])[st]
+    if (!TOAST_COLOR || kind = "info" || kd.col = ACC_L)   ; значок без своего цвета - в цвет сезона
+        c := pal[4]
+    tcol := ARGB(MixColor(pal[3], "FFFFFF", 0.75))
+    seed := Mod(A_TickCount // 37, 997)
+    Loop 4                                       ; мягкая тень
+        Box(x0 - A_Index, y0 - A_Index + 4, lw + 2 * A_Index, lh + 2 * A_Index, r + A_Index, ARGB("000000", 16))
+    Box(x0, y0, lw, lh, r, [ARGB(pal[1], 250), ARGB(pal[2], 250), 1], [ARGB(pal[3], 235), ARGB(pal[4], 120), 0], 1.3)
+    Box(x0 + r, y0 + 1, lw - 2 * r, 1, 0.5, [ARGB("FFFFFF", 0), ARGB("FFFFFF", 60), 0])          ; блик сверху
+    switch st {                                  ; немного сезона внутри плашки, справа
+        case 1:
+            Loop 3
+                Star4(x0 + lw - 18 - A_Index * 11, y0 + 11 + Mod(seed * A_Index, 19), 2.2 + Mod(A_Index, 2), ARGB("FFFFFF", 150))
+        case 2:
+            Loop 3
+                Ellipse(x0 + lw - 22 - A_Index * 12, y0 + 9 + Mod(seed * A_Index, 21), 4.5, 3.2, ARGB(["F9A8D4", "FFE4F1", "F472B6"][A_Index], 170))
+        case 3:
+            Loop 3
+                Star4(x0 + lw - 18 - A_Index * 11, y0 + 11 + Mod(seed * A_Index, 19), 2.2 + Mod(A_Index, 2), ARGB("FDE68A", 170))
+        case 4:
+            Leaf(x0 + lw - 22, y0 + lh - 9, 4.5, Mod(seed * 7, 360), "F97316")
+            Leaf(x0 + lw - 36, y0 + lh - 7, 3.6, Mod(seed * 13, 360), "EAB308")
     }
+    if hasTy {                                    ; тянка выглядывает слева сверху + значок-бейджик
+        Tyan(Mod(A_TickCount // 97, 50), x0 + 24, y0 + 8, 58, -8)
+        Ellipse(x0 + 34, y0 + lh - 19, 17, 17, ARGB(pal[2]))
+        Ellipse(x0 + 35.5, y0 + lh - 17.5, 14, 14, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
+        Icon(kd.glyph, x0 + 35.5, y0 + lh - 17.5, 14, 14, ARGB("FFFFFF"), 6.5)
+    } else {
+        Ellipse(x0 + 7, y0 + r - 13, 26, 26, ARGB(c, 55))                                    ; свечение значка
+        Ellipse(x0 + 9, y0 + r - 11, 22, 22, [ARGB(MixColor(c, "FFFFFF", 0.25)), ARGB(c), 2])
+        Icon(kd.glyph, x0 + 9, y0, 22, lh, ARGB("FFFFFF"), 10.5)
+    }
+    Decor(x0 + 6, y0, lw - 12, seed, st)         ; по верхнему краю - как на карточках панели: снег, сакура, солнце, листья
     Txt(text, x0 + lead, y0, tw + 10, lh, tcol, 11.5, 1)
     DG := sv
     DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gg)
@@ -931,9 +936,9 @@ ToastDemo() {
     Tip(demos[i][1], demos[i][2])
 }
 SetToastOpt(key, v) {
-    global TOAST_STYLE, TOAST_POS, TOAST_SIZE, TOAST_MS
+    global TOAST_SEA, TOAST_POS, TOAST_SIZE, TOAST_MS
     switch key {
-        case "ToastStyle": TOAST_STYLE := v
+        case "ToastSea": TOAST_SEA := v
         case "ToastPos": TOAST_POS := v
         case "ToastSize": TOAST_SIZE := v
         case "ToastTime": TOAST_MS := v
@@ -2217,8 +2222,8 @@ DrawSettings(y) {
     ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Вид", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
-    Seg("tstyle", x + 14, ry + 30, w - 28, 28, ["Стекло", "Неон", "Светлая", "Тянка"], TOAST_STYLE
-        , (j) => SetToastOpt("ToastStyle", j), "Как выглядит плашка (тянка — с наклейкой из папки tyans)")
+        Seg("tstyle", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень"], (TOAST_SEA = 5) ? 1 : TOAST_SEA + 1
+        , (j) => SetToastOpt("ToastSea", [5, 1, 2, 3, 4][j]), "Плашки по временам года: тянка, снег, сакура, солнце, листья")
     ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Где", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
@@ -2630,8 +2635,8 @@ Flower(cx, cy, r, col) {
 }
 
 ; украшение верхнего края карточки по сезону
-Decor(x, y, w, seed) {
-    switch Sea() {
+Decor(x, y, w, seed, which := "") {          ; which - сезон (для плашек), иначе как у панели
+    switch (which != "") ? which : Sea() {
         case 1: SnowCap(x, y, w, seed)
         case 2:                                       ; веточки с цветами сакуры
             Loop 2 {
@@ -3828,6 +3833,7 @@ KeyRevoked() {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [16, "Плашки по временам года: тянки, зима, весна, лето, осень — со снегом, сакурой, солнцем и листьями"],
     [15, "Окно входа в стиле панели, пробные 15 минут без ключа, «Что нового», знакомство для новичков, карточка «О pomimakro»"],
     [14, "Плашки настраиваются: вид (стекло, неон, светлая, тянка), место на экране, размер, сколько висят, значки и цвета по типам"],
     [13, "Стеклянные карточки, свечение переключателей, новая плавная плашка; исправлено много багов"],

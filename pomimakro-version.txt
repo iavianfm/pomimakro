@@ -1,6 +1,6 @@
-version=15
-notes=Новое окно входа, пробные 15 минут без ключа, знакомство для новичков, «Что нового» прямо в панели, карточка «О pomimakro»
-file=macros.ahk 23A2D18CB8DE5C9B7C99EC6AC0B18A2F910ADD0AE3EA3836EBAE9E84E9A61040
+version=16
+notes=Плашки по временам года: тянки, зима, весна, лето, осень — со снегом, сакурой, солнцем и листьями
+file=macros.ahk AF04DBA4660A92C3C7D1F1BC680426212444C374F56ACC52511BF4B65AF641EF
 file=pomimakro.ico 8CD92D34C1448B0B86DD7C6E4DB030D93D91ABD091170E5F303B3FC553A96FB0
 file=macros-bg.png 775B015FD44A523A4415BEAE9ED45D7F47295E78F3D43B6BC5DB306481DDB3FC
 file=settings-bg.png F83329731F8BB443900A2F5343D281D71755C09B3015A0E8822BF91238564F47
