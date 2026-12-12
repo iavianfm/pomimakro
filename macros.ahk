@@ -3,16 +3,17 @@
 #MaxThreadsPerHotkey 2      ; чтобы вторым нажатием можно было выключить спам/автоклик
 
 ; pomimakro: три комбо скиллов + спам клавиши + автокликер.
-; Какие кнопки что жмут - меняется в окне "Настройки" (кнопка внизу на панели),
-; там же размер панели и скорость автоклика. Всё сохраняется в macros.ini рядом со скриптом.
+; Панель (с 12 дек новая, тёмная): вкладки "Бинды" (карточки строк: тумблер, клавиши, скорости, режим),
+; "Монитор" (нажатия в секунду, график за минуту, счётчики) и "Настройки" (размер, клавиши, цвет, фон, снег).
+; Большая кнопка вверху (и клавиша F4) - включить/выключить весь макрос. Всё сохраняется в macros.ini рядом со скриптом.
 ; По умолчанию:
 ;   передняя боковушка (XButton2) -> Z, потом X
 ;   задняя боковушка  (XButton1) -> X, потом Z
 ;   3 комбо (C+V)               -> кнопка не назначена
 ;   Tab                         -> вкл/выкл спам R
 ;   колёсико (держать)          -> автоклик ПКМ 120 раз в секунду
-; В настройках правый клик по кнопке запуска - убрать бинд.
-; На панели у каждой строки третья кнопка "Отключить": строка перестаёт срабатывать, пока не нажмёшь её ещё раз.
+; Клик по клавише в карточке - назначить, правый клик по кнопке запуска - убрать бинд.
+; Тумблер в карточке выключает строку: её клавиша работает как обычно, пока не включишь обратно.
 ; Крестик панели только прячет её, скрипт продолжает работать. Открыть снова: клик по иконке в трее.
 ; F7 - спрятать/показать панель, F8 - закрыть всё (обе меняются в настройках). Ctrl+Alt+X - закрыть всё всегда.
 
@@ -32,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 3     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 4     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -155,15 +156,16 @@ CheckAccess() {
 
 AskKey() {
     kg := Gui("-MinimizeBox -MaximizeBox", "pomimakro — вход")
-    kg.BackColor := "F4EEFC"
+    kg.BackColor := "15111D"                     ; в тон тёмной панели
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", kg.Hwnd, "UInt", 20, "Int*", 1, "UInt", 4)   ; тёмный заголовок окна
     kg.MarginX := 18, kg.MarginY := 14
-    kg.SetFont("s12 bold c6A4BB8", "Segoe UI")
+    kg.SetFont("s12 bold cC4B5FD", "Segoe UI")
     kg.AddText("w300", "Нужен ключ доступа")
-    kg.SetFont("s9 norm c202020")
+    kg.SetFont("s9 norm cB3ABC6")
     kg.AddText("w300 y+4", "Вводится один раз — дальше макрос запускается сам.`nКлюч дают у автора: длинный, с PM- в начале.`nСкопируй и вставь его целиком (Ctrl+V).")
     kg.SetFont("s10 norm c202020", "Consolas")
     ed := kg.AddEdit("w300 y+12 r1 Limit300")
-    kg.SetFont("s9 norm cC0392B", "Segoe UI")
+    kg.SetFont("s9 norm cFF8A8D", "Segoe UI")
     err := kg.AddText("w300 y+6 h16", "")
     kg.SetFont("s10 norm c202020")
     btn := kg.AddButton("w300 h32 y+2 Default", "Войти")
@@ -208,6 +210,7 @@ global DEFAULTS := Map(
     "st",  "sc00F",    "stn",  "Tab",
     "ht",  "sc041",    "htn",  "F7",         ; спрятать/показать панель
     "xt",  "sc042",    "xtn",  "F8",         ; закрыть всё
+    "mt",  "sc03E",    "mtn",  "F4",         ; вкл/выкл весь макрос (большая кнопка вверху панели)
     "sk",  "sc013",    "skn",  "R",
     "m1h", "30", "m2h", "30", "m3h", "30",   ; комбо: держать 1-й скилл, мс (у каждого бинда своё)
     "sps", "50",                         ; спам: нажатий в секунду
@@ -218,7 +221,7 @@ global DEFAULTS := Map(
     "cps", "120",                        ; кликов в секунду
     "cm",  "hold")                       ; hold - кликает, пока держишь; toggle - нажал вкл, нажал выкл
 global MOUSE_NAMES := Map("XButton2", "Передняя боковушка", "XButton1", "Задняя боковушка", "MButton", "Колёсико")
-global TRIGGERS := ["m1t", "m2t", "m3t", "st", "ct", "ht", "xt"]
+global TRIGGERS := ["m1t", "m2t", "m3t", "st", "ct", "ht", "xt", "mt"]
 global MOUSE_SHORT := Map("XButton2", "перед. бок.", "XButton1", "задн. бок.", "MButton", "колёсико")   ; для подписей на кнопках
 
 global B := Map()
@@ -247,6 +250,13 @@ Loop COMBOS
     OFF["m" A_Index] := (IniRead(INI, "Off", "m" A_Index, 0) = "1")
 for r in ["s", "c"]
     OFF[r] := (IniRead(INI, "Off", r, 0) = "1")
+
+; большая кнопка вверху панели: выключено - ни одна строка не срабатывает (кроме спрятать/закрыть/самой кнопки)
+global MASTER := (IniRead(INI, "Main", "Master", 1) != "0")
+; для вкладки "Монитор": сколько всего нажато за сеанс и по секундам за последнюю минуту
+global statSpam := 0, statClick := 0, statCombo := []
+Loop COMBOS
+    statCombo.Push(0)
 
 InList(arr, val) {
     for v in arr
@@ -331,10 +341,11 @@ ClickName() => (B["cb"] = "LButton") ? "ЛКМ" : "ПКМ"
 ; (10, 20 и 30 мс выходили одинаково ~31). Поэтому таймер будит FirstUp чуть раньше,
 ; а остаток до firstUpAt докручивается высокоточным WaitUntil (поток стоит максимум ~35 мс).
 global comboFirst := "", tapDownKey := "", firstUpAt := 0
-PressCombo(first, second, onB, offB, hold) {
+PressCombo(first, second, row, hold) {
     global tapKey, comboFirst, firstUpAt
-    Flash(onB, offB)
-    ; Critical - после Flash (SetLook внутри снимает Critical). Иначе второе комбо, нажатое через пару мс,
+    Fx(row)                              ; карточка комбо на панели вспыхивает
+    statCombo[Integer(SubStr(row, 2))] += 1
+    ; Critical - после вспышки. Иначе второе комбо, нажатое через пару мс,
     ; влезало посреди ожидания первого: потом первое отпускало "пустую" клавишу и второй скилл
     ; прожимался вдвое меньше (проверено: 15 нажатий вместо 33). Теперь второе ждёт максимум ~35 мс.
     Critical
@@ -372,10 +383,9 @@ ComboFire(i, *) {
         return
     if !MOUSE_NAMES.Has(B["m" i "t"])
         comboHeld[i] := true
-    PressCombo(B["m" i "a"], B["m" i "b"], comboOn[i], comboOff[i], B["m" i "h"])
+    PressCombo(B["m" i "a"], B["m" i "b"], "m" i, B["m" i "h"])
 }
 ComboUp(i, *) => comboHeld[i] := false
-ComboFlash(i, *) => OFF["m" i] ? 0 : Flash(comboOn[i], comboOff[i])   ; отключённая строка не мигает
 
 TapSecond() {
     global tapDownKey
@@ -406,16 +416,6 @@ StopCombos() {
         Send "{Blind}{" comboFirst " up}"
     comboFirst := ""
     TapUp()
-}
-
-; на панели на миг загорается "Включить", потом обратно "Выключить"
-; (у каждой строки один таймер "погасить": частые нажатия продлевают вспышку, а не гасят её раньше времени)
-Flash(onB, offB) {
-    static offFns := Map()
-    SetLook(onB, true), SetLook(offB, false)
-    if !offFns.Has(onB.Hwnd)
-        offFns[onB.Hwnd] := () => (SetLook(onB, false), SetLook(offB, true))
-    SetTimer offFns[onB.Hwnd], -200
 }
 
 ; ---------- общий цикл для спама и автоклика ----------
@@ -455,7 +455,7 @@ StartWorker() {
 }
 
 Worker() {
-    global workerOn, clickDownNow
+    global workerOn, clickDownNow, statSpam, statClick
     if workerOn
         return
     workerOn := true
@@ -475,6 +475,7 @@ Worker() {
                 } else {
                     Send "{Blind}{" B["sk"] "}"
                 }
+                statSpam += 1                     ; для вкладки "Монитор"
                 nextSpam := t + 1000.0 / B["sps"]
             }
         }
@@ -491,6 +492,7 @@ Worker() {
             iv := 1000.0 / B["cps"]
             clickDownNow := btn
             Send "{Blind}{" btn " down}"
+            statClick += 1
             upAt := t + iv / 2
             nextClick += iv
             if (t - nextClick > 50)         ; не догонять после лагов
@@ -516,6 +518,8 @@ StartSpam() {
     global spamming, spamStopAt
     if (spamming || OFF["s"] || B["sk"] = "")    ; клавиша спама не назначена - слать нечего
         return
+    if !MASTER                                    ; весь макрос выключен большой кнопкой
+        return Tip("Макрос выключен")
     spamming := true
     spamStopAt := B["sx"] ? A_TickCount + B["sx"] * 1000 : 0   ; 0 = не выключать самим
     UpdateUI()
@@ -558,6 +562,8 @@ StartClick() {
     global clicking
     if (clicking || OFF["c"])
         return
+    if !MASTER
+        return Tip("Макрос выключен")
     clicking := true
     UpdateUI()
     if (B["cm"] = "toggle")
@@ -618,13 +624,17 @@ ApplyBinds() {
     ; Раньше тут чистился только trigDown, а "зажато" (held и т.п.) оставалось - и следующее нажатие
     ; этой кнопки молча игнорировалось (спам/автоклик не включались с первого раза)
     ReleaseHolds()
-    Loop COMBOS
-        if (B["m" A_Index "t"] != "" && !OFF["m" A_Index])
-            RegTrig(B["m" A_Index "t"], ComboFire.Bind(A_Index), ComboUp.Bind(A_Index))
-    if (B["st"] != "" && !OFF["s"])
-        RegTrig(B["st"], SpamDown, SpamUp)
-    if (B["ct"] != "" && !OFF["c"])
-        RegTrig(B["ct"], ClickDown, ClickUp)
+    if MASTER {                           ; макрос выключен - клавиши строк идут в игру как обычно
+        Loop COMBOS
+            if (B["m" A_Index "t"] != "" && !OFF["m" A_Index])
+                RegTrig(B["m" A_Index "t"], ComboFire.Bind(A_Index), ComboUp.Bind(A_Index))
+        if (B["st"] != "" && !OFF["s"])
+            RegTrig(B["st"], SpamDown, SpamUp)
+        if (B["ct"] != "" && !OFF["c"])
+            RegTrig(B["ct"], ClickDown, ClickUp)
+    }
+    if (B["mt"] != "")
+        RegTrig(B["mt"], MasterDown)
     if (B["ht"] != "")
         RegTrig(B["ht"], ToggleHide, HideUp)
     if (B["xt"] != "")
@@ -693,13 +703,74 @@ SaveBinds() {
 }
 
 ; ---------- панель ----------
-g := Gui("+Resize -MaximizeBox", "pomimakro")   ; +Resize - окно можно растягивать (см. "растягивание окон")
-g.BackColor := "FFFFFF"
-g.MarginX := P(20)
-g.MarginY := 0
-g.SetFont(, "Segoe UI")
+; С 12 дек панель новая (как у макро из TikTok, только лучше): одно тёмное окно с вкладками
+; "Бинды / Монитор / Настройки", большая кнопка вкл/выкл всего макроса, карточки с переключателями,
+; живой график нажатий, снег. Старая панель + окно настроек - в macros.ahk.bak-before-redesign.
+; Панель рисуется целиком сама (GDI+) в полупрозрачное окно без рамки (layered, UpdateLayeredWindow).
+; Кнопки - не контролы Windows, а прямоугольники, которые запоминаются при рисовании (HITS); мышь сверяется с ними.
+; Рисует ТОЛЬКО таймер Frame: хоткеи и клики лишь ставят флаги "перерисовать" - так рисование
+; не прерывается посередине чужим потоком, а хоткеи не ждут, пока дорисуется окно.
+g := Gui("-Caption +E0x80000 -DPIScale", "pomimakro")
+g.OnEvent("Close", HidePanel)                 ; Alt+F4 - прячет, как раньше крестик
+g.OnEvent("Size", (gui, mm, *) => (mm != -1) ? Invalidate() : 0)   ; развернули из панели задач - дорисовать
 
-; ---------- картинки через GDI+ (плавное масштабирование; фон и логотипы) ----------
+; ---------- цвета ----------
+global BG_DARK := "0E0A18", CARD := "17121F", TEXT1 := "F4F1FA", TEXT2 := "B3ABC6", TEXT3 := "7D7590"
+global OK_CLR := "7EE2A8", WARN_CLR := "F5B455", PINK := "F472B6", CYAN := "22D3EE", RED := "E5484D"
+global SWATCHES := ["8B5CF6", "A855F7", "D946EF", "EC4899", "F43F5E", "F97316", "EAB308", "22C55E", "06B6D4", "3B82F6"]
+global DEF_ACCENT := "8B5CF6"                 ; фиолетовый
+global ACCENT := IniRead(INI, "Main", "Accent", DEF_ACCENT)
+if !RegExMatch(ACCENT, "^[0-9A-Fa-f]{6}$")
+    ACCENT := DEF_ACCENT
+global ACC_L := "", ACC_HI := "", TXT_ACCENT := ""
+AccentDerive()
+AccentDerive() {                              ; светлый оттенок (текст) и чуть светлее (верх градиента)
+    global ACC_L := MixColor(ACCENT, "FFFFFF", 0.45), ACC_HI := MixColor(ACCENT, "FFFFFF", 0.2)
+    global TXT_ACCENT := ACC_L
+}
+
+; смесь двух цветов RRGGBB: t=0 - первый, t=1 - второй
+MixColor(c1, c2, t) {
+    res := ""
+    Loop 3 {
+        v1 := Integer("0x" SubStr(c1, 2 * A_Index - 1, 2)), v2 := Integer("0x" SubStr(c2, 2 * A_Index - 1, 2))
+        res .= Format("{:02X}", Round(v1 + (v2 - v1) * t))
+    }
+    return res
+}
+
+; ---------- что запоминается в macros.ini ----------
+global DIM := IniInt("Main", "Dim", 2)                          ; затемнение фона 1-3
+if (DIM < 1 || DIM > 3)
+    DIM := 2
+global FESTIVE := (IniRead(INI, "Main", "Festive", 1) != "0")    ; снег, снежные шапки, колпак
+global PIN := (IniRead(INI, "Main", "Pin", 0) = "1")             ; поверх всех окон
+global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки
+if (curTab < 1 || curTab > 3)
+    curTab := 1
+global PANEL_H := IniInt("Main", "PanelH", 690)                  ; высота панели (тянется за уголок)
+
+; ---------- размеры (в "единицах" макета; на экране x ZK) ----------
+global UI_W := 372, HDR_H := 48, VIEW_Y := 176, FOOT_H := 32
+global UI_H := PANEL_H, ZK := 1.0, PX_W := 0, PX_H := 0
+ViewH() => UI_H - VIEW_Y - FOOT_H
+
+global SURF_DC := 0, SURF_BM := 0, SURF_OLD := 0, FR_BMP := 0, FR_G := 0
+global BASE_BMP := 0, BASE_G := 0, BGC_BMP := 0, BGC_G := 0
+global DG := 0                                ; на чём сейчас рисуют функции ниже
+
+global uiReady := false, frameOn := false, lastFrame := 0
+global baseDirty := true, animBusy := false, needSurface := false, needBg := false
+global HITS := [], HITS_NEW := [], inContent := false, scrollNow := 0, contentH := 0
+global scrollTo := [0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
+global mouseIn := false, mouseX := 0, mouseY := 0, hoverId := "", hoverHint := "", pressId := ""
+global gripY := "", gripH0 := 0
+global histSpam := [], histClick := [], histCombo := [], lastSpam := 0, lastClick := 0, lastCombo := 0
+global startTick := A_TickCount
+Loop 60
+    histSpam.Push(0), histClick.Push(0), histCombo.Push(0)
+
+; ---------- GDI+ ----------
 global gdipToken := 0
 GdipStart() {
     global gdipToken
@@ -711,190 +782,1364 @@ GdipStart() {
     DllCall("gdiplus\GdiplusStartup", "Ptr*", &gdipToken, "Ptr", si, "Ptr", 0)
 }
 
-; картинка w x h: залита цветом fill (RRGGBB, "" = прозрачно), поверх file "обложкой"
-; (пропорции сохраняются, лишнее обрезается поровну). Возвращает HBITMAP для Picture.
-RenderPic(w, h, file := "", fill := "") {
-    GdipStart()
-    bmp := 0, gr := 0, img := 0, attr := 0, hbm := 0
-    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", w, "Int", h, "Int", 0, "Int", 0x26200A, "Ptr", 0, "Ptr*", &bmp)
-    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &gr)
-    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", gr, "Int", 7)   ; HighQualityBicubic
-    DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gr, "Int", 4)     ; Half - 1:1 без размытия
-    DllCall("gdiplus\GdipGraphicsClear", "Ptr", gr, "UInt", (fill = "") ? 0 : 0xFF000000 | Integer("0x" fill))
-    if (file != "" && !DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", file, "Ptr*", &img) && img) {
-        iw := 0, ih := 0
-        DllCall("gdiplus\GdipGetImageWidth", "Ptr", img, "UInt*", &iw)
-        DllCall("gdiplus\GdipGetImageHeight", "Ptr", img, "UInt*", &ih)
-        k := Max(w / iw, h / ih)
-        dw := iw * k, dh := ih * k
-        DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &attr)
-        DllCall("gdiplus\GdipSetImageAttributesWrapMode", "Ptr", attr, "Int", 3, "UInt", 0, "Int", 0)   ; без тёмной каймы по краям
-        DllCall("gdiplus\GdipDrawImageRectRect", "Ptr", gr, "Ptr", img
-            , "Float", (w - dw) / 2, "Float", (h - dh) / 2, "Float", dw, "Float", dh
-            , "Float", 0, "Float", 0, "Float", iw, "Float", ih, "Int", 2, "Ptr", attr, "Ptr", 0, "Ptr", 0)
-        DllCall("gdiplus\GdipDisposeImageAttributes", "Ptr", attr)
-        DllCall("gdiplus\GdipDisposeImage", "Ptr", img)
+ComputeSize() {
+    global ZK, UI_H, PX_W, PX_H
+    ZK := SCALE / 100 * A_ScreenDPI / 96
+    UI_H := Round(Min(Max(PANEL_H, 440), MaxUiH()))
+    PX_W := Round(UI_W * ZK), PX_H := Round(UI_H * ZK)
+}
+
+; не выше рабочей области монитора, на котором стоит панель
+MaxUiH() {
+    mon := MonitorGetPrimary()
+    if uiReady {
+        WinGetPos(&wx, , &ww, , "ahk_id " g.Hwnd)
+        cx := wx + ww // 2
+        Loop MonitorGetCount() {
+            MonitorGetWorkArea(A_Index, &monL, , &monR)
+            if (cx >= monL && cx < monR) {
+                mon := A_Index
+                break
+            }
+        }
     }
-    DllCall("gdiplus\GdipCreateHBITMAPFromBitmap", "Ptr", bmp, "Ptr*", &hbm, "UInt", 0xFFFFFFFF)
-    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
-    DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
-    return hbm
+    MonitorGetWorkArea(mon, , &monT, , &monB)
+    return Max(440, Floor((monB - monT) / ZK) - 8)
 }
 
-; ---------- вид: цвет кнопок и фон (меняются в настройках -> Редактор) ----------
-global DEF_BTN := "CDB8F0"   ; мягкий фиолетовый
-BTN_COLOR := IniRead(INI, "Main", "BtnColor", DEF_BTN)
-if !RegExMatch(BTN_COLOR, "^[0-9A-Fa-f]{6}$")
-    BTN_COLOR := DEF_BTN
-if (BTN_COLOR = DEF_BTN)
-    BTN_PRESSED := "B49CE6", SET_COLOR := "E3D6F7"   ; родные оттенки
-else    ; у очень тёмного цвета "темнее" не видно (у чёрного нажатая = обычная) - тогда нажатая светлее
-    BTN_PRESSED := MixColor(BTN_COLOR, Luma(BTN_COLOR) < 50 ? "FFFFFF" : "000000", Luma(BTN_COLOR) < 50 ? 0.22 : 0.14)
-    , SET_COLOR := MixColor(BTN_COLOR, "FFFFFF", 0.5)
-SET_ACTIVE := BTN_PRESSED                  ; в настройках: та, на которую назначаем / выбранная
-TXT_COLOR := (Luma(BTN_COLOR) < 128) ? "FFFFFF" : "202020"   ; на тёмных кнопках - белый текст
-; цветной текст (подписи строк на панели, всё в настройках) - тёмный оттенок цвета кнопок; у родного - родной фиолетовый
-TXT_ACCENT := (BTN_COLOR = DEF_BTN) ? "6A4BB8" : AccentColor(BTN_COLOR)
-
-; тот же оттенок, но насыщенный и темнее (как 6A4BB8 у фиолетовых кнопок); серые остаются серыми
-AccentColor(c) {
-    rr := Integer("0x" SubStr(c, 1, 2)) / 255, gg := Integer("0x" SubStr(c, 3, 2)) / 255, bb := Integer("0x" SubStr(c, 5, 2)) / 255
-    mx := Max(rr, gg, bb), mn := Min(rr, gg, bb), d := mx - mn
-    lig := (mx + mn) / 2
-    hue := 0, sat := 0
-    if (d > 0) {
-        sat := d / (1 - Abs(2 * lig - 1))
-        hue := (mx = rr) ? 60 * Mod((gg - bb) / d + 6, 6)
-             : (mx = gg) ? 60 * ((bb - rr) / d + 2)
-             :             60 * ((rr - gg) / d + 4)
+; три картинки размером с окно: кадр (из него - на экран), основа (всё, кроме анимации) и фон
+MakeSurface() {
+    global SURF_DC, SURF_BM, SURF_OLD, FR_BMP, FR_G, BASE_BMP, BASE_G, BGC_BMP, BGC_G
+    ComputeSize()
+    FreeSurface()
+    bi := Buffer(40, 0)
+    NumPut("UInt", 40, "Int", PX_W, "Int", -PX_H, "UShort", 1, "UShort", 32, bi)
+    bits := 0
+    SURF_DC := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
+    SURF_BM := DllCall("CreateDIBSection", "Ptr", SURF_DC, "Ptr", bi, "UInt", 0, "Ptr*", &bits, "Ptr", 0, "UInt", 0, "Ptr")
+    SURF_OLD := DllCall("SelectObject", "Ptr", SURF_DC, "Ptr", SURF_BM, "Ptr")
+    ; кадр рисуется прямо в память DIB (PARGB - как и ждёт UpdateLayeredWindow)
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", PX_W, "Int", PX_H, "Int", PX_W * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &FR_BMP)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", FR_BMP, "Ptr*", &FR_G)
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", PX_W, "Int", PX_H, "Int", 0, "Int", 0xE200B, "Ptr", 0, "Ptr*", &BASE_BMP)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", BASE_BMP, "Ptr*", &BASE_G)
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", PX_W, "Int", PX_H, "Int", 0, "Int", 0xE200B, "Ptr", 0, "Ptr*", &BGC_BMP)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", BGC_BMP, "Ptr*", &BGC_G)
+    for gg in [FR_G, BASE_G, BGC_G] {
+        DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gg, "Int", 4)        ; сглаживание
+        DllCall("gdiplus\GdipSetTextRenderingHint", "Ptr", gg, "Int", 4)    ; сглаженный текст (ClearType на прозрачном не годится)
+        DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gg, "Int", 4)
+        DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", gg, "Int", (gg = FR_G) ? 5 : 7)
     }
-    if (sat >= 0.08)
-        sat := Min(Max(sat, 0.4), 0.5)          ; не блёкло и не кислотно
-    lig := 0.45
-    ch := (1 - Abs(2 * lig - 1)) * sat
-    xx := ch * (1 - Abs(Mod(hue / 60, 2) - 1))
-    mm := lig - ch / 2
-    seg := Floor(hue / 60)
-    rgb := (seg = 0) ? [ch, xx, 0] : (seg = 1) ? [xx, ch, 0] : (seg = 2) ? [0, ch, xx]
-         : (seg = 3) ? [0, xx, ch] : (seg = 4) ? [xx, 0, ch] : [ch, 0, xx]
-    return Format("{:02X}{:02X}{:02X}", Round((rgb[1] + mm) * 255), Round((rgb[2] + mm) * 255), Round((rgb[3] + mm) * 255))
+    InitSnow()
+    BuildBg()
 }
-BTN_ALPHA   := 230        ; непрозрачность 0-255 (230 = прозрачные на 10%)
 
-; мини-обводка по периметру окна - цвет рамки Windows 11 (DWMWA_BORDER_COLOR), в тон тексту/кнопкам;
-; идёт по скруглённым углам вместе с заголовком. На Windows 10 вызов просто ничего не делает.
-SetBorder(hwnd) {
-    c := Integer("0x" TXT_ACCENT)
-    clr := ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)   ; RRGGBB -> COLORREF (00BBGGRR)
-    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 34, "UInt*", clr, "UInt", 4)
-}
-SetBorder(g.Hwnd)
-
-; смесь двух цветов RRGGBB: t=0 - первый, t=1 - второй
-MixColor(c1, c2, t) {
-    res := ""
-    Loop 3 {
-        v1 := Integer("0x" SubStr(c1, 2 * A_Index - 1, 2)), v2 := Integer("0x" SubStr(c2, 2 * A_Index - 1, 2))
-        res .= Format("{:02X}", Round(v1 + (v2 - v1) * t))
+FreeSurface() {
+    global SURF_DC, SURF_BM, SURF_OLD, FR_BMP, FR_G, BASE_BMP, BASE_G, BGC_BMP, BGC_G
+    for gg in [FR_G, BASE_G, BGC_G]
+        if gg
+            DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gg)
+    for bm in [FR_BMP, BASE_BMP, BGC_BMP]
+        if bm
+            DllCall("gdiplus\GdipDisposeImage", "Ptr", bm)
+    if SURF_DC {
+        DllCall("SelectObject", "Ptr", SURF_DC, "Ptr", SURF_OLD)
+        DllCall("DeleteObject", "Ptr", SURF_BM)
+        DllCall("DeleteDC", "Ptr", SURF_DC)
     }
-    return res
+    FR_G := BASE_G := BGC_G := FR_BMP := BASE_BMP := BGC_BMP := SURF_DC := SURF_BM := SURF_OLD := 0
 }
-Luma(c) => 0.299 * Integer("0x" SubStr(c, 1, 2)) + 0.587 * Integer("0x" SubStr(c, 3, 2)) + 0.114 * Integer("0x" SubStr(c, 5, 2))
 
-; фон панели: свой (custom-bg.* из редактора) или родной
+; фон панели: свой (custom-bg.* из настроек) или родной
 BgFile() {
     f := IniRead(INI, "Main", "Bg", "")
     return (f != "" && FileExist(A_ScriptDir "\" f)) ? A_ScriptDir "\" f : A_ScriptDir "\macros-bg.png"
 }
 
-; фон - картинка (добавляется первой, остальное рисуется поверх; нарисуем ниже, когда известна высота окна)
-BG_W := P(316)   ; ширина панели
-bg := g.AddPicture("x0 y0 w" BG_W " h" P(10), "HBITMAP:" RenderPic(1, 1, "", "FFFFFF"))
-; картинку - в самый низ, чтобы при перерисовке она не закрывала кнопки (HWND_BOTTOM, без сдвига/размера)
-DllCall("user32\SetWindowPos", "Ptr", bg.Hwnd, "Ptr", 1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
-
-global allBtns := []
-
-; самодельные кнопки: мягко-фиолетовые, нажатая темнее, все кликабельные
-MakeBtn(opts, text, fn) {
-    ; 0x200 - текст по центру по вертикали, E0x80000 - слой, чтобы кнопку можно было сделать полупрозрачной
-    b := g.AddText(opts " Center 0x200 +E0x80000 Background" BTN_COLOR, text)
-    MakeSemiTransparent(b)
-    b.OnEvent("Click", fn)
-    b.OnEvent("DoubleClick", fn)   ; чтобы быстрые клики не терялись
-    allBtns.Push(b)
-    return b
+; фон: картинка "обложкой" + тёмный градиент + свечение цвета сверху, скруглённые углы, тонкая обводка
+BuildBg() {
+    global DG
+    tb := 0, tg := 0
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", PX_W, "Int", PX_H, "Int", 0, "Int", 0xE200B, "Ptr", 0, "Ptr*", &tb)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", tb, "Ptr*", &tg)
+    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", tg, "Int", 4)
+    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", tg, "Int", 7)
+    DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", tg, "Int", 4)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", tg, "Float", ZK, "Float", ZK, "Int", 0)
+    DG := tg
+    Box(0, 0, UI_W, UI_H, 0, ARGB(BG_DARK))
+    if (im := LoadImg(BgFile())) {
+        DrawCover(im, 0, 0, UI_W, UI_H)
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", im)
+    }
+    dm := [[0.40, 0.78], [0.62, 0.90], [0.80, 0.96]][DIM]
+    Box(0, 0, UI_W, UI_H, 0, [ARGB(BG_DARK, 255 * dm[1]), ARGB(BG_DARK, 255 * dm[2]), 1])
+    Box(0, 0, UI_W, 210, 0, [ARGB(ACCENT, 56), ARGB(ACCENT, 0), 1])
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", tg)
+    ; на окно - скруглённым прямоугольником со сглаживанием (обрезка по контуру дала бы "лесенку")
+    DG := BGC_G
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
+    DllCall("gdiplus\GdipGraphicsClear", "Ptr", DG, "UInt", 0)
+    tex := 0
+    DllCall("gdiplus\GdipCreateTexture", "Ptr", tb, "Int", 0, "Ptr*", &tex)
+    path := RRPath(0, 0, PX_W, PX_H, 16 * ZK)
+    DllCall("gdiplus\GdipFillPath", "Ptr", DG, "Ptr", tex, "Ptr", path)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", tex)
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", tb)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", ZK, "Float", ZK, "Int", 0)
+    Box(0.5, 0.5, UI_W - 1, UI_H - 1, 15.5, 0, ARGB(ACCENT, 140), 1)
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
 }
 
-MakeSemiTransparent(b) {
-    b.Opt("+E0x80000")
-    DllCall("user32\SetLayeredWindowAttributes", "Ptr", b.Hwnd, "UInt", 0, "UChar", BTN_ALPHA, "UInt", 2)
+; картинка из файла без блокировки файла (через память) - фон можно сменить/удалить, пока панель работает
+LoadImg(path) {
+    try buf := FileRead(path, "RAW")
+    catch
+        return 0
+    stm := DllCall("shlwapi\SHCreateMemStream", "Ptr", buf, "UInt", buf.Size, "Ptr")
+    if !stm
+        return 0
+    im := 0, cp := 0, iw := 0, ih := 0
+    DllCall("gdiplus\GdipCreateBitmapFromStream", "Ptr", stm, "Ptr*", &im)
+    if im {
+        DllCall("gdiplus\GdipGetImageWidth", "Ptr", im, "UInt*", &iw)
+        DllCall("gdiplus\GdipGetImageHeight", "Ptr", im, "UInt*", &ih)
+        DllCall("gdiplus\GdipCloneBitmapAreaI", "Int", 0, "Int", 0, "Int", iw, "Int", ih, "Int", 0xE200B, "Ptr", im, "Ptr*", &cp)
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", im)
+    }
+    ObjRelease(stm)
+    return cp
 }
 
-; закруглённые края: обрезаем кнопку по скруглённому прямоугольнику
-RoundBtn(b) => RoundCtl(b, P(18))
-
-RoundCtl(b, r) {
-    rc := Buffer(16)
-    DllCall("GetWindowRect", "Ptr", b.Hwnd, "Ptr", rc)
-    w := NumGet(rc, 8, "Int") - NumGet(rc, 0, "Int")
-    h := NumGet(rc, 12, "Int") - NumGet(rc, 4, "Int")
-    r := Round(r * A_ScreenDPI / 96)          ; окно в настоящих пикселях - и радиус тоже (при 150% углы были почти прямые)
-    rgn := DllCall("gdi32\CreateRoundRectRgn", "Int", 0, "Int", 0, "Int", w + 1, "Int", h + 1
-        , "Int", r, "Int", r, "Ptr")
-    DllCall("user32\SetWindowRgn", "Ptr", b.Hwnd, "Ptr", rgn, "Int", true)
+Img(path) {                                    ; логотипы и т.п. - грузятся один раз
+    static cache := Map()
+    if !cache.Has(path)
+        cache[path] := LoadImg(path)
+    return cache[path]
 }
 
-RoundAll() {
-    for b in allBtns
-        RoundBtn(b)
+; ---------- рисование (всё в единицах макета; масштаб - через преобразование) ----------
+ARGB(rgb, a := 255) => ((Min(255, Max(0, Round(a))) << 24) | Integer("0x" rgb))
+
+MixARGB(c1, c2, t) {
+    t := Min(1, Max(0, t)), res := 0
+    Loop 4 {
+        sh := (A_Index - 1) * 8
+        v1 := (c1 >> sh) & 0xFF, v2 := (c2 >> sh) & 0xFF
+        res |= Round(v1 + (v2 - v1) * t) << sh
+    }
+    return res
 }
 
-SetLook(b, active) {
-    Critical   ; не даём таймеру мигания влезть посередине - иначе кнопка может пропасть
-    b.Opt("Background" (active ? BTN_PRESSED : BTN_COLOR))   ; нажатая - чуть темнее
-    MakeSemiTransparent(b)   ; смена цвета сбивает прозрачность - включаем заново
-    b.Redraw()
-    ; ещё раз после перерисовки: без этого полупрозрачная кнопка иногда становится невидимой
-    DllCall("user32\SetLayeredWindowAttributes", "Ptr", b.Hwnd, "UInt", 0, "UChar", BTN_ALPHA, "UInt", 2)
-    DllCall("user32\InvalidateRect", "Ptr", b.Hwnd, "Ptr", 0, "Int", true)
-    Critical "Off"   ; обязательно снять, иначе спам нельзя будет выключить
+RRPath(x, y, w, h, r) {
+    path := 0
+    DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path)
+    r := Min(r, w / 2, h / 2)
+    if (r <= 0) {
+        DllCall("gdiplus\GdipAddPathRectangle", "Ptr", path, "Float", x, "Float", y, "Float", w, "Float", h)
+        return path
+    }
+    d := 2 * r
+    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x, "Float", y, "Float", d, "Float", d, "Float", 180, "Float", 90)
+    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x + w - d, "Float", y, "Float", d, "Float", d, "Float", 270, "Float", 90)
+    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x + w - d, "Float", y + h - d, "Float", d, "Float", d, "Float", 0, "Float", 90)
+    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x, "Float", y + h - d, "Float", d, "Float", d, "Float", 90, "Float", 90)
+    DllCall("gdiplus\GdipClosePathFigure", "Ptr", path)
+    return path
 }
 
-SH := P(27), BW := P(124), BH := SH, GAP := P(12), TW := 2 * BW + GAP, ROW_GAP := P(14), VG := P(9)   ; все кнопки высотой как "Настройки"; VG - отступ между кнопками по вертикали
-g.MarginX := (BG_W - TW) // 2   ; кнопки по центру окна
-
-; подпись строки (тёмно-фиолетовая, в тон кнопкам)
-RowLabel(first := false) {
-    g.SetFont(FS(10) " bold c" TXT_ACCENT)
-    l := g.AddText("xm y" (first ? P(10) : "+" ROW_GAP) " w" TW " BackgroundTrans")
-    g.SetFont(FS(10) " norm c" TXT_COLOR)
-    return l
+; заливка: цвет ARGB или градиент [цвет1, цвет2, направление: 0 слева направо, 1 сверху вниз, 2 по диагонали]
+MakeBrush(fill, x, y, w, h) {
+    br := 0
+    if IsObject(fill) {
+        rc := Buffer(16)
+        NumPut("Float", x - 1, "Float", y - 1, "Float", w + 2, "Float", h + 2, rc)
+        DllCall("gdiplus\GdipCreateLineBrushFromRect", "Ptr", rc, "UInt", fill[1], "UInt", fill[2], "Int", fill[3], "Int", 3, "Ptr*", &br)
+    } else
+        DllCall("gdiplus\GdipCreateSolidFill", "UInt", fill, "Ptr*", &br)
+    return br
 }
 
-; в строке три кнопки: Включить / Выключить / Отключить, вместе - той же ширины, что и раньше две
-GAP3 := P(8), BW3 := (TW - 2 * GAP3) // 3, BW3L := TW - 2 * BW3 - 2 * GAP3   ; последняя добирает остаток до края
-
-global comboLbl := [], comboOn := [], comboOff := [], comboDis := []
-Loop COMBOS {
-    comboLbl.Push(RowLabel(A_Index = 1))
-    comboOn.Push(MakeBtn("xm y+" P(6) " w" BW3 " h" BH, "Включить",  ComboFlash.Bind(A_Index)))
-    comboOff.Push(MakeBtn("x+" GAP3 " w" BW3 " h" BH,   "Выключить", ComboFlash.Bind(A_Index)))
-    comboDis.Push(MakeBtn("x+" GAP3 " w" BW3L " h" BH,  "Отключить", ToggleOff.Bind("m" A_Index)))
+; скруглённый прямоугольник: заливка fill (0 - без) и обводка line толщиной lw (0 - без)
+Box(x, y, w, h, r, fill, stroke := 0, lw := 1) {
+    path := RRPath(x, y, w, h, r)
+    if fill {
+        br := MakeBrush(fill, x, y, w, h)
+        DllCall("gdiplus\GdipFillPath", "Ptr", DG, "Ptr", br, "Ptr", path)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    }
+    if stroke {
+        pen := 0
+        DllCall("gdiplus\GdipCreatePen1", "UInt", stroke, "Float", lw, "Int", 0, "Ptr*", &pen)
+        DllCall("gdiplus\GdipDrawPath", "Ptr", DG, "Ptr", pen, "Ptr", path)
+        DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+    }
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
 }
 
-spamLbl := RowLabel()
-; строка отключена - "Включить" молчал; теперь подсказка, почему не включается
-onSpam  := MakeBtn("xm y+" P(6) " w" BW3 " h" BH, "Включить",  (*) => OFF["s"] ? Tip("Строка отключена") : StartSpam())
-offSpam := MakeBtn("x+" GAP3 " w" BW3 " h" BH,    "Выключить", (*) => StopSpam())
-disSpam := MakeBtn("x+" GAP3 " w" BW3L " h" BH,   "Отключить", ToggleOff.Bind("s"))
+Ellipse(x, y, w, h, fill) {
+    br := MakeBrush(fill, x, y, w, h)
+    DllCall("gdiplus\GdipFillEllipse", "Ptr", DG, "Ptr", br, "Float", x, "Float", y, "Float", w, "Float", h)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+}
 
-clickLbl := RowLabel()
-onClick  := MakeBtn("xm y+" P(6) " w" BW3 " h" BH, "Включить",  (*) => OFF["c"] ? Tip("Строка отключена") : StartClick())
-offClick := MakeBtn("x+" GAP3 " w" BW3 " h" BH,    "Выключить", (*) => StopClick())
-disClick := MakeBtn("x+" GAP3 " w" BW3L " h" BH,   "Отключить", ToggleOff.Bind("c"))
+EllipseLine(x, y, w, h, col, lw := 1) {
+    pen := 0
+    DllCall("gdiplus\GdipCreatePen1", "UInt", col, "Float", lw, "Int", 0, "Ptr*", &pen)
+    DllCall("gdiplus\GdipDrawEllipse", "Ptr", DG, "Ptr", pen, "Float", x, "Float", y, "Float", w, "Float", h)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
 
-; третья кнопка: отключить строку целиком (кнопка запуска перестаёт срабатывать) / нажать ещё раз - вернуть
+Line(x1, y1, x2, y2, col, lw := 1) {
+    pen := 0
+    DllCall("gdiplus\GdipCreatePen1", "UInt", col, "Float", lw, "Int", 0, "Ptr*", &pen)
+    DllCall("gdiplus\GdipDrawLine", "Ptr", DG, "Ptr", pen, "Float", x1, "Float", y1, "Float", x2, "Float", y2)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+
+; многоугольник с плавными углами (колпак)
+FillCurve(pts, col) {
+    buf := Buffer(8 * pts.Length)
+    for i, pt in pts
+        NumPut("Float", pt[1], "Float", pt[2], buf, (i - 1) * 8)
+    br := 0
+    DllCall("gdiplus\GdipCreateSolidFill", "UInt", col, "Ptr*", &br)
+    DllCall("gdiplus\GdipFillClosedCurve2", "Ptr", DG, "Ptr", br, "Ptr", buf, "Int", pts.Length, "Float", 0.35, "Int", 0)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+}
+
+DrawImg(im, x, y, w, h) => DllCall("gdiplus\GdipDrawImageRect", "Ptr", DG, "Ptr", im, "Float", x, "Float", y, "Float", w, "Float", h)
+
+; картинка "обложкой": пропорции сохраняются, лишнее за краем - поровну
+DrawCover(im, x, y, w, h) {
+    iw := 0, ih := 0, attr := 0
+    DllCall("gdiplus\GdipGetImageWidth", "Ptr", im, "UInt*", &iw)
+    DllCall("gdiplus\GdipGetImageHeight", "Ptr", im, "UInt*", &ih)
+    sc := Max(w / iw, h / ih), dw := iw * sc, dh := ih * sc
+    DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &attr)
+    DllCall("gdiplus\GdipSetImageAttributesWrapMode", "Ptr", attr, "Int", 3, "UInt", 0, "Int", 0)   ; без тёмной каймы по краям
+    DllCall("gdiplus\GdipDrawImageRectRect", "Ptr", DG, "Ptr", im, "Float", x + (w - dw) / 2, "Float", y + (h - dh) / 2
+        , "Float", dw, "Float", dh, "Float", 0, "Float", 0, "Float", iw, "Float", ih, "Int", 2, "Ptr", attr, "Ptr", 0, "Ptr", 0)
+    DllCall("gdiplus\GdipDisposeImageAttributes", "Ptr", attr)
+}
+
+; шрифты: wt 0 - обычный, 1 - полужирный (Segoe UI Semibold), 2 - жирный
+Font(size, wt := 0, fam := "") {
+    static fonts := Map(), fams := Map()
+    if (fam = "")
+        fam := (wt = 1) ? "Segoe UI Semibold" : "Segoe UI"
+    key := fam "|" size "|" wt
+    if fonts.Has(key)
+        return fonts[key]
+    if !fams.Has(fam) {
+        ff := 0
+        DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", fam, "Ptr", 0, "Ptr*", &ff)
+        if (!ff && fam = "Segoe UI Semibold")
+            DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", "Segoe UI", "Ptr", 0, "Ptr*", &ff)
+        if !ff
+            DllCall("gdiplus\GdipGetGenericFontFamilySansSerif", "Ptr*", &ff)
+        fams[fam] := ff
+    }
+    f := 0
+    DllCall("gdiplus\GdipCreateFont", "Ptr", fams[fam], "Float", size, "Int", (wt = 2) ? 1 : 0, "Int", 2, "Ptr*", &f)
+    fonts[key] := f
+    return f
+}
+
+; align: 0 слева, 1 по центру, 2 справа; по высоте всегда по центру; не влезло - многоточие
+TxtFmt(align) {
+    static fmts := Map()
+    if !fmts.Has(align) {
+        f := 0
+        DllCall("gdiplus\GdipCreateStringFormat", "Int", 0x1000, "Int", 0, "Ptr*", &f)   ; без переноса строк
+        DllCall("gdiplus\GdipSetStringFormatAlign", "Ptr", f, "Int", align)
+        DllCall("gdiplus\GdipSetStringFormatLineAlign", "Ptr", f, "Int", 1)
+        DllCall("gdiplus\GdipSetStringFormatTrimming", "Ptr", f, "Int", 3)
+        fmts[align] := f
+    }
+    return fmts[align]
+}
+
+Txt(str, x, y, w, h, col, size, wt := 0, align := 0, fam := "") {
+    rc := Buffer(16), br := 0
+    NumPut("Float", x, "Float", y, "Float", w, "Float", h, rc)
+    DllCall("gdiplus\GdipCreateSolidFill", "UInt", col, "Ptr*", &br)
+    DllCall("gdiplus\GdipDrawString", "Ptr", DG, "WStr", String(str), "Int", -1, "Ptr", Font(size, wt, fam), "Ptr", rc, "Ptr", TxtFmt(align), "Ptr", br)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+}
+
+TxtW(str, size, wt := 0, fam := "") {
+    rc := Buffer(16, 0), out := Buffer(16, 0)
+    NumPut("Float", 0, "Float", 0, "Float", 2000, "Float", 200, rc)
+    DllCall("gdiplus\GdipMeasureString", "Ptr", DG, "WStr", String(str), "Int", -1, "Ptr", Font(size, wt, fam)
+        , "Ptr", rc, "Ptr", TxtFmt(0), "Ptr", out, "Ptr", 0, "Ptr", 0)
+    return NumGet(out, 8, "Float")
+}
+
+; значок из шрифта Windows (Segoe MDL2 Assets есть и на 10, и на 11)
+Icon(code, x, y, w, h, col, size) => Txt(Chr(code), x, y, w, h, col, size, 0, 1, "Segoe MDL2 Assets")
+
+; ---------- плавные переходы ----------
+; Anim(ключ, куда) - текущее значение, которое само плавно едет к цели (наведение, переключатели, вкладки, прокрутка)
+global AN := Map()
+Anim(key, target) {
+    global animBusy
+    if !AN.Has(key)
+        AN[key] := [target, target]
+    a := AN[key]
+    a[2] := target
+    if (Abs(a[1] - target) > 0.002)
+        animBusy := true
+    return a[1]
+}
+StepAnims(dt) {
+    f := 1 - Exp(-dt / 65)
+    for key, a in AN
+        a[1] := (Abs(a[2] - a[1]) < 0.002) ? a[2] : a[1] + (a[2] - a[1]) * f
+}
+
+; ---------- кликабельные места ----------
+; x, y, w, h - в единицах окна; внутри вкладки - с учётом прокрутки и только видимая часть
+AddHit(x, y, w, h, id, fn := 0, hint := "", rfn := 0) {
+    if inContent {
+        y -= scrollNow
+        y1 := Max(y, VIEW_Y), y2 := Min(y + h, VIEW_Y + ViewH())
+        if (y2 <= y1)
+            return
+        y := y1, h := y2 - y1
+    }
+    HITS_NEW.Push({x: x, y: y, w: w, h: h, id: id, fn: fn, hint: hint, rfn: rfn})
+}
+
+HitAt(ux, uy) {
+    hs := HITS, i := hs.Length
+    while (i >= 1) {
+        ht := hs[i]
+        if (ux >= ht.x && ux < ht.x + ht.w && uy >= ht.y && uy < ht.y + ht.h)
+            return ht
+        i--
+    }
+    return 0
+}
+
+HoverT(id) => Anim("h:" id, (hoverId = id) ? 1 : 0)   ; 0..1 - насколько "наведено"
+
+; ---------- перерисовка ----------
+Invalidate() {
+    global baseDirty := true
+    EnsureFrame()
+}
+
+EnsureFrame() {
+    global frameOn
+    if (!uiReady || frameOn)
+        return
+    frameOn := true
+    SetTimer Frame, 15
+}
+
+; анимации, которые идут сами (снег, пульс кнопки, идущий спам/клик)
+LiveFx() => FESTIVE || MASTER || spamming || clicking
+
+FxActive() {
+    for row, t0 in fxT
+        if (A_TickCount - t0 < 450)
+            return true
+    return false
+}
+
+; карточка комбо вспыхивает при нажатии (как раньше мигали кнопки панели)
+Fx(row) {
+    fxT[row] := A_TickCount
+    EnsureFrame()
+}
+
+Frame() {
+    global frameOn, lastFrame, baseDirty, animBusy, needSurface, needBg
+    if !PanelShown() {
+        SetTimer Frame, 0
+        frameOn := false, lastFrame := 0
+        return
+    }
+    t := A_TickCount, dt := lastFrame ? Min(t - lastFrame, 100) : 16
+    lastFrame := t
+    if needSurface {
+        needSurface := false, needBg := false
+        MakeSurface()
+        baseDirty := true
+    }
+    if needBg {
+        needBg := false
+        BuildBg()
+        baseDirty := true
+    }
+    if animBusy
+        StepAnims(dt)
+    if (baseDirty || animBusy) {
+        baseDirty := false, animBusy := false
+        RenderBase()
+    }
+    if FESTIVE
+        StepSnow(dt)
+    Compose()
+    ; переходы - 60 кадров/с, остальное (снег, пульс) - 25, а когда активен Roblox - 15
+    period := (animBusy || baseDirty || needSurface || FxActive()) ? 15
+        : LiveFx() ? (WinActive("ahk_exe RobloxPlayerBeta.exe") ? 66 : 40) : 0
+    if !period {
+        SetTimer Frame, 0
+        frameOn := false, lastFrame := 0
+    } else
+        SetTimer Frame, period
+}
+
+; кадр = основа + анимация поверх -> на экран
+Compose() {
+    global DG
+    DllCall("gdiplus\GdipSetCompositingMode", "Ptr", FR_G, "Int", 1)
+    DllCall("gdiplus\GdipDrawImageRectI", "Ptr", FR_G, "Ptr", BASE_BMP, "Int", 0, "Int", 0, "Int", PX_W, "Int", PX_H)
+    DllCall("gdiplus\GdipSetCompositingMode", "Ptr", FR_G, "Int", 0)
+    DG := FR_G
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", ZK, "Float", ZK, "Int", 0)
+    DrawOverlay()
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
+    sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4)
+    NumPut("Int", PX_W, "Int", PX_H, sz)
+    NumPut("UChar", 0, "UChar", 0, "UChar", 255, "UChar", 1, bl)   ; AC_SRC_OVER, прозрачность из картинки
+    DllCall("UpdateLayeredWindow", "Ptr", g.Hwnd, "Ptr", 0, "Ptr", 0, "Ptr", sz, "Ptr", SURF_DC, "Ptr", src
+        , "UInt", 0, "Ptr", bl, "UInt", 2)
+}
+
+RenderBase() {
+    global DG, HITS, HITS_NEW, inContent, scrollNow, contentH, cardR, chipR, hoverId, hoverHint, baseDirty, animBusy
+    DG := BASE_G
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
+    DllCall("gdiplus\GdipSetCompositingMode", "Ptr", DG, "Int", 1)
+    DllCall("gdiplus\GdipDrawImageRectI", "Ptr", DG, "Ptr", BGC_BMP, "Int", 0, "Int", 0, "Int", PX_W, "Int", PX_H)
+    DllCall("gdiplus\GdipSetCompositingMode", "Ptr", DG, "Int", 0)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", ZK, "Float", ZK, "Int", 0)
+    HITS_NEW := [], cardR := Map(), chipR := Map()
+    AddHit(0, 0, UI_W, HDR_H, "drag")
+    DrawHeader()
+    DrawMaster()
+    DrawTabs()
+    ; вкладка - со сдвигом прокрутки и обрезкой по окну просмотра
+    scrollNow := Anim("sc" curTab, scrollTo[curTab])
+    st := 0
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+    DllCall("gdiplus\GdipSetClipRect", "Ptr", DG, "Float", 0, "Float", VIEW_Y, "Float", UI_W, "Float", ViewH(), "Int", 0)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -scrollNow, "Int", 0)
+    inContent := true
+    y0 := VIEW_Y + 4
+    yEnd := (curTab = 1) ? DrawBinds(y0) : (curTab = 2) ? DrawMonitor(y0) : DrawSettings(y0)
+    inContent := false
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    contentH := yEnd - VIEW_Y + 12
+    mxs := Max(0, contentH - ViewH())
+    if (scrollTo[curTab] > mxs) {                  ; панель стала выше / вкладка короче
+        scrollTo[curTab] := mxs
+        animBusy := true
+    }
+    DrawScrollbar()
+    DrawFooter()
+    HITS := HITS_NEW
+    if mouseIn {                                   ; под мышью теперь другое (прокрутили, сменили вкладку)
+        ht := HitAt(mouseX, mouseY), nid := ht ? ht.id : ""
+        if (nid != hoverId)
+            hoverId := nid, hoverHint := ht ? ht.hint : "", baseDirty := true
+    }
+}
+
+; ---------- шапка ----------
+DrawHeader() {
+    Avatar(14, 11, 26)
+    Txt("pomimakro", 48, 9, 160, 30, ARGB(TEXT1), 16, 1)
+    tw := TxtW("pomimakro", 16, 1)
+    Box(48 + tw + 6, 17, 28, 15, 7.5, ARGB(ACCENT, 70), ARGB(ACCENT, 170), 1)
+    Txt("v" APP_VER, 48 + tw + 6, 17, 28, 15, ARGB(ACC_L), 9.5, 1, 1)
+    HdrBtn("pin", 266, PIN ? 0xE840 : 0xE718, () => TogglePin()
+        , PIN ? "Открепить: обычное окно" : "Закрепить поверх всех окон (и поверх игры в окне)", PIN)
+    HdrBtn("min", 298, 0xE921, () => g.Minimize(), "Свернуть в панель задач")
+    HdrBtn("close", 330, 0xE8BB, () => HidePanel()
+        , "Спрятать в трей" ShortKey("ht") " — макрос продолжит работать")
+}
+
+HdrBtn(id, x, glyph, fn, hint, active := false) {
+    hv := HoverT(id)
+    if (id = "close")
+        Box(x, 10, 28, 28, 8, ARGB(RED, 230 * hv))
+    else
+        Box(x, 10, 28, 28, 8, ARGB("FFFFFF", 24 * hv + (active ? 22 : 0)), active ? ARGB(ACCENT, 160) : 0, 1)
+    col := active ? ARGB(ACC_L) : MixARGB(ARGB(TEXT2), ARGB("FFFFFF"), hv)
+    Icon(glyph, x, 10, 28, 28, col, 11)
+    AddHit(x, 10, 28, 28, id, fn, hint)
+}
+
+; аватарка - картинка из иконки pomimakro в круге
+Avatar(x, y, d) {
+    static av := 0, aw := 0, ah := 0, tried := false
+    if !tried {
+        tried := true
+        hi := DllCall("LoadImage", "Ptr", 0, "Str", A_ScriptDir "\pomimakro.ico", "UInt", 1, "Int", 64, "Int", 64, "UInt", 0x10, "Ptr")
+        if hi {
+            DllCall("gdiplus\GdipCreateBitmapFromHICON", "Ptr", hi, "Ptr*", &av)
+            DllCall("DestroyIcon", "Ptr", hi)
+            DllCall("gdiplus\GdipGetImageWidth", "Ptr", av, "UInt*", &aw)
+            DllCall("gdiplus\GdipGetImageHeight", "Ptr", av, "UInt*", &ah)
+        }
+    }
+    if (av && aw && ah) {
+        br := 0
+        DllCall("gdiplus\GdipCreateTexture", "Ptr", av, "Int", 0, "Ptr*", &br)
+        DllCall("gdiplus\GdipTranslateTextureTransform", "Ptr", br, "Float", x, "Float", y, "Int", 0)
+        DllCall("gdiplus\GdipScaleTextureTransform", "Ptr", br, "Float", d / aw, "Float", d / ah, "Int", 0)
+        DllCall("gdiplus\GdipFillEllipse", "Ptr", DG, "Ptr", br, "Float", x, "Float", y, "Float", d, "Float", d)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    } else
+        Ellipse(x, y, d, d, ARGB(ACCENT))
+    EllipseLine(x, y, d, d, ARGB(ACC_L, 230), 1.5)
+    if FESTIVE {                                 ; новогодний колпак
+        FillCurve([[x + 2, y + 6], [x + d * 0.42, y - 5], [x + d * 0.8, y - 7], [x + d + 5, y + 1], [x + d - 3, y + 5]], ARGB("E23B3B"))
+        Box(x + 1, y + 3, d - 2, 5.5, 2.75, ARGB("FFFFFF", 250))
+        Ellipse(x + d + 1.5, y - 2.5, 7, 7, ARGB("FFFFFF", 250))
+    }
+}
+
+; ---------- большая кнопка вкл/выкл ----------
+DrawMaster() {
+    x := 14, y := 54, w := 344, h := 66
+    hv := HoverT("master"), on := Anim("master", MASTER ? 1 : 0)
+    Box(x, y, w, h, 16, ARGB(CARD, 205), MixARGB(ARGB("FFFFFF", 26 + 30 * hv), ARGB(ACCENT, 150 + 70 * hv), on), 1.2)
+    ox := 26, oy := 65, d := 44                    ; шар-кнопка (центр 48, 87 - там же пульс в DrawOverlay)
+    if (on > 0.01)
+        Ellipse(ox - 5, oy - 5, d + 10, d + 10, ARGB(ACCENT, 55 * on))
+    Ellipse(ox, oy, d, d, [MixARGB(ARGB("3A3348"), ARGB(ACC_HI), on), MixARGB(ARGB("1E1928"), ARGB(ACCENT), on), 2])
+    EllipseLine(ox, oy, d, d, MixARGB(ARGB("FFFFFF", 40), ARGB(ACC_L, 220), on), 1.2)
+    Ellipse(ox + 9, oy + 4, d - 18, d / 2 - 6, ARGB("FFFFFF", 18 + 22 * on))   ; блик
+    Icon(0xE7E8, ox, oy + 1, d, d, MixARGB(ARGB(TEXT3), ARGB("FFFFFF"), on), 17)
+    Txt(MASTER ? "Макрос включён" : "Макрос выключен", 82, 62, 196, 24, ARGB(TEXT1), 15.5, 1)
+    Txt(MASTER ? "Все бинды работают" : "Бинды не срабатывают", 82, 86, 196, 18, ARGB(MASTER ? ACC_L : TEXT3), 11.5)
+    AddHit(x, y, w, h, "master", () => ToggleMaster(), "Включить / выключить все бинды сразу")
+    Txt("клавиша", 284, 59, 62, 14, ARGB(TEXT3), 10, 0, 1)
+    KeyChip("mt", 286, 75, 60, 30)
+    if FESTIVE
+        SnowCap(x, y, w, 7)
+}
+
+; ---------- вкладки ----------
+DrawTabs() {
+    x := 14, y := 128, w := 344, h := 38
+    Box(x, y, w, h, 12, ARGB(CARD, 190), ARGB("FFFFFF", 20), 1)
+    tw := w / 3
+    px := Anim("tab", (curTab - 1) * tw)
+    Box(x + px + 3, y + 3, tw - 6, h - 6, 9, [ARGB(ACCENT, 80), ARGB(ACCENT, 40), 1], ARGB(ACCENT, 170), 1)
+    for i, t in [["Бинды", 0xE765], ["Монитор", 0xE9D9], ["Настройки", 0xE713]] {
+        id := "tab" i, hv := HoverT(id), act := (curTab = i)
+        col := act ? ARGB("FFFFFF") : MixARGB(ARGB(TEXT2), ARGB(TEXT1), hv)
+        lw := TxtW(t[1], 12.5, 1) + 20
+        cx := x + (i - 1) * tw + (tw - lw) / 2
+        Icon(t[2], cx - 2, y, 16, h, act ? ARGB(ACC_L) : col, 11.5)
+        Txt(t[1], cx + 20, y, lw, h, col, 12.5, 1)
+        AddHit(x + (i - 1) * tw, y, tw, h, id, SetTab.Bind(i)
+            , ["Кнопки, комбо, спам и автокликер", "Что сейчас происходит: скорость, график, счётчики", "Размер, цвет, фон, клавиши, обновления"][i])
+    }
+}
+
+; ---------- элементы ----------
+; клавиша-"чип": кнопка запуска (цветная), скилл/клавиша (тёмная), не назначено, "жми…"
+KeyChip(slot, x, y, w, h) {
+    trig := IsTrigger(slot)
+    lbl := (slot = capturing) ? "жми…" : (B[slot] = "") ? "нет" : MOUSE_SHORT.Has(B[slot]) ? MOUSE_SHORT[B[slot]] : B[slot "n"]
+    kind := (slot = capturing) ? "cap" : (B[slot] = "") ? "empty" : trig ? "acc" : "key"
+    hint := trig ? "Кнопка запуска · клик — назначить (клавиша или боковушка мыши), ПКМ — убрать"
+        : (slot = "sk") ? "Какую клавишу спамить · клик — назначить"
+        : (SubStr(slot, -1) = "a") ? "Первый скилл · клик — назначить клавишу"
+        : "Второй скилл (тыкается 1,5 с, пока игра не примет) · клик — назначить"
+    Chip(slot, x, y, w, h, lbl, kind, () => StartCapture(slot), hint, trig ? () => ClearBind(slot) : 0)
+    chipR[slot] := [x, y - (inContent ? scrollNow : 0), w, h]
+}
+
+Chip(id, x, y, w, h, lbl, kind, fn, hint, rfn := 0) {
+    hv := HoverT(id)
+    if (kind = "cap") {
+        Box(x, y, w, h, 9, [ARGB(ACC_HI), ARGB(ACCENT), 1], ARGB(ACC_L), 1.2)
+        Txt(lbl, x, y, w, h, ARGB("FFFFFF"), 12.5, 1, 1)
+    } else if (kind = "acc") {
+        Box(x, y, w, h, 9, ARGB(ACCENT, 50 + 40 * hv), ARGB(ACCENT, 180 + 75 * hv), 1.2)
+        Txt(lbl, x + 4, y, w - 8, h, MixARGB(ARGB(ACC_L), ARGB("FFFFFF"), hv), 12.5, 1, 1)
+    } else if (kind = "empty") {
+        Box(x, y, w, h, 9, ARGB("FFFFFF", 6 + 12 * hv), ARGB("FFFFFF", 40 + 40 * hv), 1)
+        Txt(lbl, x, y, w, h, ARGB(TEXT3), 12, 0, 1)
+    } else {
+        Box(x, y, w, h, 9, MixARGB(ARGB("2A2338", 235), ARGB("3A3150", 245), hv), ARGB("FFFFFF", 30 + 40 * hv), 1)
+        Txt(lbl, x + 3, y, w - 6, h, ARGB(TEXT1), 13, 1, 1)
+    }
+    AddHit(x, y, w, h, id, fn, hint, rfn)
+}
+
+; переключатель (тумблер)
+Toggle(id, x, y, on, fn, hint) {
+    t := Anim("tg:" id, on ? 1 : 0), hv := HoverT(id)
+    Box(x, y, 40, 22, 11, MixARGB(ARGB("3A3448"), ARGB(ACCENT), t), MixARGB(ARGB("FFFFFF", 24 + 30 * hv), ARGB(ACC_L, 200), t), 1)
+    Ellipse(x + 3 + 18 * t, y + 3, 16, 16, MixARGB(ARGB("C8C2D6"), ARGB("FFFFFF"), Max(t, hv)))
+    AddHit(x - 4, y - 5, 48, 32, id, fn, hint)
+}
+
+; ряд из нескольких вариантов (выбранный - цветной, плашка плавно переезжает)
+Seg(id, x, y, w, h, labels, cur, onPick, hint) {
+    n := labels.Length, sw := w / n
+    Box(x, y, w, h, 9, ARGB("FFFFFF", 12), ARGB("FFFFFF", 20), 1)
+    if cur {
+        px := Anim("seg:" id, (cur - 1) * sw)
+        Box(x + px + 2, y + 2, sw - 4, h - 4, 7, [ARGB(ACC_HI), ARGB(ACCENT), 1])
+    }
+    Loop n {
+        i := A_Index, sid := id ":" i, hv := HoverT(sid)
+        if (i != cur && hv > 0.01)
+            Box(x + (i - 1) * sw + 2, y + 2, sw - 4, h - 4, 7, ARGB("FFFFFF", 26 * hv))
+        Txt(labels[i], x + (i - 1) * sw, y, sw, h, ARGB((i = cur) ? "FFFFFF" : TEXT2), 11.5, (i = cur) ? 1 : 0, 1)
+        AddHit(x + (i - 1) * sw, y, sw, h, sid, onPick.Bind(i), hint)
+    }
+}
+
+; подпись слева + ряд вариантов справа (внутри карточки x..x+w)
+SegRow(label, id, x, y, w, labels, cur, onPick, hint) {
+    Txt(label, x + 14, y, 106, 26, ARGB(TEXT2), 11.5)
+    Seg(id, x + 120, y, w - 134, 26, labels, cur, onPick, hint)
+}
+
+; кнопка "Старт/Стоп" у спама и автоклика
+RunBtn(id, x, y, w, h, running, enabled, fn, hint) {
+    hv := HoverT(id)
+    if running
+        Box(x, y, w, h, 9, [ARGB(ACC_HI), ARGB(ACCENT), 1], ARGB(ACC_L, 220), 1.2)
+    else
+        Box(x, y, w, h, 9, ARGB("FFFFFF", (enabled ? 14 : 6) + 18 * hv), ARGB("FFFFFF", 32 + 34 * hv), 1)
+    col := running ? ARGB("FFFFFF") : enabled ? MixARGB(ARGB(TEXT1), ARGB("FFFFFF"), hv) : ARGB(TEXT3)
+    Icon(running ? 0xE71A : 0xE768, x + 8, y, 18, h, col, 10.5)
+    Txt(running ? "Стоп" : "Старт", x + 26, y, w - 30, h, col, 12, 1, 1)
+    AddHit(x, y, w, h, id, fn, hint)
+}
+
+Btn(id, x, y, w, h, label, fn, hint, kind := "") {
+    hv := HoverT(id)
+    if (kind = "danger") {
+        Box(x, y, w, h, 10, ARGB(RED, 36 + 70 * hv), ARGB(RED, 150 + 90 * hv), 1)
+        col := MixARGB(ARGB("FFB4B6"), ARGB("FFFFFF"), hv)
+    } else {
+        Box(x, y, w, h, 10, ARGB("FFFFFF", 14 + 18 * hv), ARGB("FFFFFF", 32 + 36 * hv), 1)
+        col := MixARGB(ARGB(TEXT1), ARGB("FFFFFF"), hv)
+    }
+    Txt(label, x, y, w, h, col, 12, 1, 1)
+    AddHit(x, y, w, h, id, fn, hint)
+}
+
+; снежная шапка на верхнем крае карточки (как у того макро, только пушистее)
+SnowCap(x, y, w, seed) {
+    Loop 3 {
+        i := A_Index
+        cw := 30 + Mod(seed * 31 + i * 17, 26)
+        cx := x + 18 + Mod(seed * 97 + i * 131, Round(w - cw - 36))
+        Ellipse(cx, y - 3, cw, 7.5, ARGB("DCE6F7", 235))
+        Ellipse(cx + cw * 0.12, y - 5.5, cw * 0.5, 8, ARGB("FFFFFF", 250))
+        Ellipse(cx + cw * 0.5, y - 4.5, cw * 0.38, 7, ARGB("FFFFFF", 245))
+    }
+}
+
+; карточка строки: фон, заголовок, состояние справа
+CardBox(row, x, y, w, h, title, status, scol, seed) {
+    active := (row = "s" && spamming) || (row = "c" && clicking)
+    Box(x, y, w, h, 14, ARGB(CARD, 205), ARGB(active ? ACCENT : "FFFFFF", active ? 160 : 22), 1)
+    Txt(title, x + 16, y + 10, 200, 18, ARGB(TEXT3), 10.5, 1)
+    Ellipse(x + w - 22, y + 16, 6, 6, ARGB(scol))
+    Txt(status, x + w - 230, y + 10, 204, 18, ARGB(scol), 11, 0, 2)
+    if FESTIVE
+        SnowCap(x, y, w, seed)
+    cardR[row] := [x, y - scrollNow, w, h]
+}
+
+; ---------- вкладка "Бинды" ----------
+DrawBinds(y) {
+    Loop COMBOS
+        y := ComboCard(A_Index, y) + 10
+    y := SpamCard(y) + 10
+    return ClickCard(y)
+}
+
+RowStatus(row, trig) {
+    if !MASTER
+        return ["макрос выключен", TEXT3]
+    if OFF[row]
+        return ["отключено", TEXT3]
+    return (B[trig] = "") ? ["кнопка не назначена", WARN_CLR] : ["готово", OK_CLR]
+}
+
+ComboCard(i, y) {
+    x := 14, w := 344, h := 114, row := "m" i
+    st := RowStatus(row, row "t")
+    CardBox(row, x, y, w, h, "КОМБО " i, st[1], st[2], i)
+    ry := y + 34
+    Toggle("tg" row, x + 14, ry + 5, !OFF[row], ToggleOff.Bind(row), "Включить / отключить это комбо (клавиша будет работать как обычно)")
+    KeyChip(row "t", x + 64, ry, 104, 32)
+    Txt("→", x + 170, ry, 18, 32, ARGB(TEXT3), 14, 0, 1)
+    KeyChip(row "a", x + 190, ry, 44, 32)
+    Txt("+", x + 236, ry, 16, 32, ARGB(TEXT3), 14, 0, 1)
+    KeyChip(row "b", x + 254, ry, 44, 32)
+    labels := [], cur := 0
+    for j, v in XH_LIST
+        labels.Push(String(v)), cur := (String(v) = String(B[row "h"])) ? j : cur
+    SegRow("Держать 1-й, мс", "xh" i, x, y + 76, w, labels, cur, (j) => XhClick(i, XH_LIST[j])
+        , "Сколько держать первый скилл, мс (если игра не ловит — больше)")
+    return y + h
+}
+
+SpamCard(y) {
+    x := 14, w := 344, h := 178
+    st := spamming ? ["идёт · " B["sps"] "/с", ACC_L] : RowStatus("s", "st")
+    CardBox("s", x, y, w, h, "СПАМ КЛАВИШИ", st[1], st[2], 4)
+    ry := y + 34
+    Toggle("tgs", x + 14, ry + 5, !OFF["s"], ToggleOff.Bind("s"), "Включить / отключить спам (клавиша будет работать как обычно)")
+    KeyChip("st", x + 64, ry, 104, 32)
+    Txt("→", x + 170, ry, 18, 32, ARGB(TEXT3), 14, 0, 1)
+    KeyChip("sk", x + 190, ry, 44, 32)
+    RunBtn("runs", x + w - 96, ry, 82, 32, spamming, MASTER && !OFF["s"]
+        , () => spamming ? StopSpam() : OFF["s"] ? Tip("Строка отключена") : StartSpam(), "Запустить / остановить спам вручную")
+    labels := [], cur := 0
+    for j, v in SPS_LIST
+        labels.Push(String(v)), cur := (String(v) = String(B["sps"])) ? j : cur
+    SegRow("Скорость, /с", "sps", x, y + 76, w, labels, cur, (j) => SpsClick(SPS_LIST[j]), "Сколько нажатий в секунду")
+    labels := [], cur := 0
+    for j, v in SX_LIST
+        labels.Push(v ? String(v) : "∞"), cur := (String(v) = String(B["sx"])) ? j : cur
+    SegRow("Авто-стоп, с", "sx", x, y + 108, w, labels, cur, (j) => SxClick(SX_LIST[j]), "Через сколько секунд спам выключится сам (∞ — не выключать)")
+    SegRow("Режим", "sm", x, y + 140, w, ["Вкл / выкл", "Держать"], (B["sm"] = "hold") ? 2 : 1
+        , (j) => SetSpamMode(j = 2 ? "hold" : "toggle"), "Вкл/выкл — нажал и спамит; держать — спамит, пока держишь")
+    return y + h
+}
+
+ClickCard(y) {
+    x := 14, w := 344, h := 146
+    st := clicking ? ["кликает · " B["cps"] "/с", ACC_L] : RowStatus("c", "ct")
+    CardBox("c", x, y, w, h, "АВТОКЛИКЕР", st[1], st[2], 5)
+    ry := y + 34
+    Toggle("tgc", x + 14, ry + 5, !OFF["c"], ToggleOff.Bind("c"), "Включить / отключить автокликер (клавиша будет работать как обычно)")
+    KeyChip("ct", x + 64, ry, 104, 32)
+    Txt("→", x + 170, ry, 18, 32, ARGB(TEXT3), 14, 0, 1)
+    Chip("cb", x + 190, ry, 50, 32, ClickName(), "key", () => ToggleClickBtn(), "Чем кликать: левой или правой кнопкой мыши")
+    RunBtn("runc", x + w - 96, ry, 82, 32, clicking, MASTER && !OFF["c"]
+        , () => clicking ? StopClick() : OFF["c"] ? Tip("Строка отключена") : StartClick(), "Запустить / остановить автоклик вручную")
+    labels := [], cur := 0
+    for j, v in CPS_LIST
+        labels.Push(String(v)), cur := (String(v) = String(B["cps"])) ? j : cur
+    SegRow("Кликов, /с", "cps", x, y + 76, w, labels, cur, (j) => CpsClick(CPS_LIST[j]), "Сколько кликов в секунду")
+    SegRow("Режим", "cm", x, y + 108, w, ["Держать", "Вкл / выкл"], (B["cm"] = "hold") ? 1 : 2
+        , (j) => SetClickMode(j = 1 ? "hold" : "toggle"), "Держать — кликает, пока держишь; вкл/выкл — нажал и кликает")
+    return y + h
+}
+
+; ---------- вкладка "Монитор" ----------
+DrawMonitor(y) {
+    x := 14, w := 344, tw := (w - 16) / 3
+    Tile(x, y, tw, 78, "Спам", histSpam[histSpam.Length], "/с", ACCENT)
+    Tile(x + tw + 8, y, tw, 78, "Клики", histClick[histClick.Length], "/с", PINK)
+    Tile(x + 2 * (tw + 8), y, tw, 78, "Комбо", SumCombo(), "раз", CYAN)
+    y += 88
+    Graph(x, y, w, 170)
+    y += 180
+    rb := ProcessExist("RobloxPlayerBeta.exe")
+    now := (spamming && clicking) ? "спам + автоклик" : spamming ? "спам " B["skn"] : clicking ? "автоклик" : "ничего"
+    combos := ""
+    for c in statCombo
+        combos .= (combos = "" ? "" : "  ·  ") FmtNum(c)
+    rows := [["Roblox", rb ? "запущен" : "не запущен", rb ? OK_CLR : TEXT3]
+        , ["Макрос", MASTER ? "включён" : "выключен", MASTER ? ACC_L : TEXT3]
+        , ["Сейчас работает", now, (spamming || clicking) ? ACC_L : TEXT3]
+        , ["Время работы", Uptime(), TEXT1]
+        , ["Нажатий спама", FmtNum(statSpam), TEXT1]
+        , ["Кликов", FmtNum(statClick), TEXT1]
+        , ["Комбо 1 · 2 · 3", combos, TEXT1]]
+    ch := rows.Length * 32 + 10
+    Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
+    ry := y + 5
+    for i, r in rows {
+        Txt(r[1], x + 16, ry, 160, 32, ARGB(TEXT2), 12)
+        Txt(r[2], x + 150, ry, w - 166, 32, ARGB(r[3]), 12.5, 1, 2)
+        if (i < rows.Length)
+            Line(x + 16, ry + 32, x + w - 16, ry + 32, ARGB("FFFFFF", 14))
+        ry += 32
+    }
+    if FESTIVE
+        SnowCap(x, y, w, 9)
+    return y + ch
+}
+
+Tile(x, y, w, h, cap, val, unit, col) {
+    Box(x, y, w, h, 14, ARGB(CARD, 205), ARGB(col, 90), 1)
+    Ellipse(x + 13, y + 15, 7, 7, ARGB(col))
+    Txt(cap, x + 25, y + 8, w - 30, 20, ARGB(TEXT2), 11.5)
+    vs := FmtNum(val)
+    Txt(vs, x + 12, y + 30, w - 20, 36, ARGB(TEXT1), 25, 1)
+    vw := TxtW(vs, 25, 1)
+    Txt(unit, x + 12 + vw + 3, y + 40, 40, 22, ARGB(TEXT3), 11)
+}
+
+Graph(x, y, w, h) {
+    Box(x, y, w, h, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
+    Txt("Активность за минуту", x + 16, y + 10, 200, 20, ARGB(TEXT1), 12.5, 1)
+    lx := x + w - 16
+    for L in [["комбо", CYAN], ["клики", PINK], ["спам", ACCENT]] {
+        tw := TxtW(L[1], 11)
+        lx -= tw
+        Txt(L[1], lx, y + 10, tw + 6, 20, ARGB(TEXT2), 11)
+        lx -= 11
+        Ellipse(lx, y + 17, 7, 7, ARGB(L[2]))
+        lx -= 12
+    }
+    gx := x + 16, gy := y + 42, gw := w - 32, gh := h - 62
+    mx := 5
+    for v in histSpam
+        mx := Max(mx, v)
+    for v in histClick
+        mx := Max(mx, v)
+    mx *= 1.15
+    Loop 4
+        Line(gx, gy + gh * (A_Index - 1) / 3, gx + gw, gy + gh * (A_Index - 1) / 3, ARGB("FFFFFF", (A_Index = 4) ? 30 : 12))
+    n := histCombo.Length, stp := gw / (n - 1)
+    for i, v in histCombo
+        if v {
+            bh := Min(gh * 0.6, 10 + v * 8)
+            Box(gx + (i - 1) * stp - 1.5, gy + gh - bh, 3, bh, 1.5, [ARGB(CYAN, 230), ARGB(CYAN, 60), 1])
+        }
+    Area(histClick, PINK, gx, gy, gw, gh, mx)
+    Area(histSpam, ACCENT, gx, gy, gw, gh, mx)
+    Txt(Round(mx / 1.15) "/с", gx + 2, gy - 1, 80, 14, ARGB(TEXT3), 9.5)
+    Txt("минуту назад", gx, gy + gh + 3, 120, 14, ARGB(TEXT3), 9.5)
+    Txt("сейчас", gx + gw - 80, gy + gh + 3, 80, 14, ARGB(TEXT3), 9.5, 0, 2)
+}
+
+; линия с заливкой под ней
+Area(arr, col, gx, gy, gw, gh, mx) {
+    n := arr.Length, stp := gw / (n - 1)
+    pts := Buffer(8 * (n + 2))
+    for i, v in arr
+        NumPut("Float", gx + (i - 1) * stp, "Float", gy + gh - v / mx * gh, pts, (i - 1) * 8)
+    NumPut("Float", gx + gw, "Float", gy + gh, "Float", gx, "Float", gy + gh, pts, n * 8)
+    path := 0, pen := 0
+    DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path)
+    DllCall("gdiplus\GdipAddPathLine2", "Ptr", path, "Ptr", pts, "Int", n + 2)
+    DllCall("gdiplus\GdipClosePathFigure", "Ptr", path)
+    br := MakeBrush([ARGB(col, 120), ARGB(col, 0), 1], gx, gy, gw, gh)
+    DllCall("gdiplus\GdipFillPath", "Ptr", DG, "Ptr", br, "Ptr", path)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    DllCall("gdiplus\GdipCreatePen1", "UInt", ARGB(col), "Float", 1.8, "Int", 0, "Ptr*", &pen)
+    DllCall("gdiplus\GdipSetPenLineJoin", "Ptr", pen, "Int", 2)
+    DllCall("gdiplus\GdipDrawLines", "Ptr", DG, "Ptr", pen, "Ptr", pts, "Int", n)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+
+SumCombo() {
+    t := 0
+    for c in statCombo
+        t += c
+    return t
+}
+
+FmtNum(n) {                                    ; 12345 -> "12 345"
+    str := String(n), out := ""
+    while (StrLen(str) > 3)
+        out := " " SubStr(str, -3) out, str := SubStr(str, 1, -3)
+    return str out
+}
+
+Uptime() {
+    sec := (A_TickCount - startTick) // 1000
+    return Format("{:02}:{:02}:{:02}", sec // 3600, Mod(sec // 60, 60), Mod(sec, 60))
+}
+
+; раз в секунду: сколько нажато за секунду - в историю для графика
+StatTick() {
+    global lastSpam, lastClick, lastCombo
+    tc := SumCombo()
+    histSpam.Push(statSpam - lastSpam), histClick.Push(statClick - lastClick), histCombo.Push(tc - lastCombo)
+    for arr in [histSpam, histClick, histCombo]
+        while (arr.Length > 60)
+            arr.RemoveAt(1)
+    lastSpam := statSpam, lastClick := statClick, lastCombo := tc
+    if (curTab = 2 && uiReady && PanelShown())
+        Invalidate()
+}
+
+; ---------- вкладка "Настройки" ----------
+Section(title, y) {
+    Txt(title, 22, y, 300, 18, ARGB(TEXT3), 10.5, 1)
+    return y + 24
+}
+
+DrawSettings(y) {
+    x := 14, w := 344
+    y := Section("РАЗМЕР ПАНЕЛИ", y)
+    cur := 0
+    for j, v in SCALES
+        cur := (v = SCALE) ? j : cur
+    Seg("scale", x, y, w, 30, ["100%", "125%", "150%", "175%", "200%"], cur, (j) => SetScale(SCALES[j])
+        , "Размер панели · Ctrl + колесо мыши — плавно, за уголок справа внизу — высота")
+    y += 30 + 18
+
+    y := Section("ГОРЯЧИЕ КЛАВИШИ", y)
+    rows := [["Вкл / выкл макрос", "mt"], ["Спрятать / показать панель", "ht"], ["Закрыть pomimakro", "xt"]]
+    ch := rows.Length * 44 + 4
+    Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
+    ry := y + 2
+    for i, r in rows {
+        Txt(r[1], x + 16, ry, 200, 44, ARGB(TEXT1), 12.5)
+        KeyChip(r[2], x + w - 14 - 112, ry + 7, 112, 30)
+        if (i < rows.Length)
+            Line(x + 16, ry + 44, x + w - 16, ry + 44, ARGB("FFFFFF", 14))
+        ry += 44
+    }
+    if FESTIVE
+        SnowCap(x, y, w, 11)
+    y += ch + 18
+
+    y := Section("ОФОРМЛЕНИЕ", y)
+    ch := 72 + 46 + 46 + 44 + 44 + 4
+    Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
+    ry := y + 4
+    Txt("Цвет", x + 16, ry + 2, 200, 26, ARGB(TEXT1), 12.5)
+    custom := true
+    for j, c in SWATCHES {
+        Swatch("sw" j, x + 18 + (j - 1) * 29, ry + 34, 22, c, c = ACCENT, SetAccent.Bind(c))
+        custom := custom && (c != ACCENT)
+    }
+    Swatch("swc", x + 18 + 10 * 29, ry + 34, 22, "", custom, () => PickAccentCustom(), "Свой цвет")
+    ry += 72
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Фон", x + 16, ry, 120, 46, ARGB(TEXT1), 12.5)
+    Btn("bgpick", x + w - 14 - 196, ry + 9, 96, 28, "Сменить", () => PickBg(), "Своя картинка на фон панели")
+    Btn("bgreset", x + w - 14 - 96, ry + 9, 96, 28, "Как было", () => ResetLook(), "Родной фон и фиолетовый цвет")
+    ry += 46
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Затемнение", x + 16, ry, 120, 46, ARGB(TEXT1), 12.5)
+    Seg("dim", x + w - 14 - 196, ry + 9, 196, 28, ["Светлее", "Средне", "Темнее"], DIM, (j) => SetDim(j), "Насколько затемнять картинку фона")
+    ry += 46
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Новогоднее оформление", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
+    Toggle("festive", x + w - 14 - 40, ry + 11, FESTIVE, () => ToggleFestive(), "Снег, снежные шапки на карточках и колпак")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Поверх всех окон", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
+    Toggle("pin2", x + w - 14 - 40, ry + 11, PIN, () => TogglePin(), "Панель всегда сверху (то же, что булавка в шапке)")
+    y += ch + 18
+
+    y := Section("ССЫЛКИ", y)
+    lw := (w - 3 * 8) / 4
+    links := [["tiktok", "https://www.tiktok.com", "TikTok"], ["youtube", "https://www.youtube.com", "YouTube"]
+        , ["chatgpt", "https://chatgpt.com", "ChatGPT"], ["discord", DISCORD_RUN, "Discord"]]
+    for j, L in links
+        LogoChip("lg" j, x + (j - 1) * (lw + 8), y, lw, 40, L[1], L[2], L[3])
+    y += 40 + 18
+
+    y := Section("ОБНОВЛЕНИЯ", y)
+    Box(x, y, w, 54, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
+    Txt("pomimakro", x + 16, y + 8, 200, 20, ARGB(TEXT1), 12.5, 1)
+    Txt("версия " APP_VER, x + 16, y + 27, 200, 18, ARGB(TEXT3), 11)
+    Btn("upd", x + w - 14 - 128, y + 13, 128, 28, "Проверить", () => CheckUpdate(true), "Проверить, нет ли новой версии")
+    y += 54 + 18
+
+    hw := (w - 8) / 2
+    Btn("reset", x, y, hw, 36, "Сбросить бинды", () => ResetBinds(), "Вернуть все клавиши и скорости как были по умолчанию")
+    Btn("quit", x + hw + 8, y, hw, 36, "Выйти из pomimakro", () => ExitApp(), "Закрыть макрос совсем" ShortKey("xt"), "danger")
+    return y + 36
+}
+
+Swatch(id, x, y, d, c, sel, fn, hint := "Цвет кнопок, подсветки и рамки") {
+    hv := HoverT(id)
+    if (sel || hv > 0.01)
+        EllipseLine(x - 3.5, y - 3.5, d + 7, d + 7, ARGB("FFFFFF", sel ? 235 : 120 * hv), 1.6)
+    if (c = "") {                                  ; свой цвет: радужный кружок с плюсом
+        Ellipse(x, y, d, d, [ARGB("F472B6"), ARGB("22D3EE"), 2])
+        Icon(0xE710, x, y, d, d, ARGB("FFFFFF"), 10)
+    } else
+        Ellipse(x, y, d, d, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
+    AddHit(x - 4, y - 4, d + 8, d + 8, id, fn, hint)
+}
+
+LogoChip(id, x, y, w, h, name, url, title) {
+    hv := HoverT(id)
+    Box(x, y, w, h, 10, ARGB("F4F1FA", 215 + 40 * hv), ARGB(hv > 0.5 ? ACC_L : "FFFFFF", 60 + 120 * hv), 1.2)
+    if (im := Img(A_ScriptDir "\logos\" name "-200.png"))
+        DrawImg(im, x + (w - 56) / 2, y + (h - 27) / 2, 56, 27)
+    else
+        Txt(title, x, y, w, h, ARGB("2A2338"), 12, 1, 1)
+    AddHit(x, y, w, h, id, () => OpenUrl(url), "Открыть " title)
+}
+
+; ---------- полоса прокрутки и подвал ----------
+DrawScrollbar() {
+    vh := ViewH()
+    if (contentH <= vh + 1)
+        return
+    trk := vh - 8, th := Max(28, trk * vh / contentH)
+    ty := VIEW_Y + 4 + (trk - th) * Min(1, scrollNow / (contentH - vh))
+    Box(UI_W - 7, ty, 3, th, 1.5, ARGB(ACCENT, 160))
+}
+
+DrawFooter() {
+    y := UI_H - FOOT_H
+    Line(16, y, UI_W - 16, y, ARGB("FFFFFF", 16))
+    AddHit(0, y, UI_W - 30, FOOT_H, "drag")
+    Txt((hoverHint != "") ? hoverHint : DefaultHint(), 16, y + 1, UI_W - 50, FOOT_H - 2
+        , ARGB((hoverHint != "") ? TEXT2 : TEXT3), 11)
+    hv := HoverT("grip"), col := MixARGB(ARGB(TEXT3), ARGB(ACC_L), Max(hv, gripY != "" ? 1 : 0))
+    for p in [[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]]
+        Ellipse(UI_W - 13 - p[1] * 4.5, UI_H - 12 - p[2] * 4.5, 2.6, 2.6, col)
+    AddHit(UI_W - 30, y + 2, 28, FOOT_H - 2, "grip", 0, "Потяни вверх/вниз — высота панели")
+}
+
+DefaultHint() {
+    out := ""
+    for p in [["mt", "вкл/выкл"], ["ht", "спрятать"], ["xt", "выход"]]
+        if (B[p[1]] != "")
+            out .= (out = "" ? "" : "   ·   ") (MOUSE_SHORT.Has(B[p[1]]) ? MOUSE_SHORT[B[p[1]]] : B[p[1] "n"]) " — " p[2]
+    return (out = "") ? "pomimakro v" APP_VER : out
+}
+
+; ---------- поверх: снег, пульс, вспышки (рисуется каждый кадр) ----------
+DrawOverlay() {
+    t := A_TickCount
+    if MASTER {                                    ; волна от кнопки вкл/выкл
+        ph := Mod(t, 2400) / 2400, d := 46 + 26 * ph
+        EllipseLine(48 - d / 2, 87 - d / 2, d, d, ARGB(ACCENT, 170 * (1 - ph) ** 1.5), 1.6)
+    }
+    if (curTab = 1) {
+        st := 0
+        DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+        DllCall("gdiplus\GdipSetClipRect", "Ptr", DG, "Float", 0, "Float", VIEW_Y, "Float", UI_W, "Float", ViewH(), "Int", 0)
+        for row, on in Map("s", spamming, "c", clicking)
+            if (on && cardR.Has(row)) {            ; идёт спам/клик - рамка карточки дышит
+                r := cardR[row], a := 0.5 + 0.5 * Sin(t / 240)
+                Box(r[1], r[2], r[3], r[4], 14, ARGB(ACCENT, 8 + 16 * a), ARGB(ACC_L, 100 + 130 * a), 1.6)
+            }
+        Loop COMBOS {                              ; сработало комбо - карточка вспыхивает
+            row := "m" A_Index
+            if (!fxT.Has(row) || !cardR.Has(row))
+                continue
+            el := t - fxT[row]
+            if (el >= 450)
+                continue
+            a := 1 - el / 450, r := cardR[row]
+            Box(r[1] - 2, r[2] - 2, r[3] + 4, r[4] + 4, 16, 0, ARGB(ACCENT, 100 * a), 3)
+            Box(r[1], r[2], r[3], r[4], 14, ARGB(ACCENT, 34 * a), ARGB(ACC_L, 240 * a), 1.8)
+            if chipR.Has(row "t") {
+                c := chipR[row "t"]
+                Box(c[1], c[2], c[3], c[4], 9, ARGB(ACC_L, 120 * a))
+            }
+        }
+        DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    }
+    if FESTIVE {
+        st := 0
+        DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+        path := RRPath(1, 1, UI_W - 2, UI_H - 2, 15)
+        DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 0)
+        DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+        for fl in FLAKES
+            Ellipse(fl.x + Sin(fl.ph) * fl.sw, fl.y, fl.r * 2, fl.r * 2, ARGB("FFFFFF", 60 + 90 * fl.r / 2.4))
+        DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    }
+}
+
+NewFlake(top := false) {
+    r := Random(0.7, 2.4)
+    return {x: Random(0.0, UI_W), y: top ? Random(-16.0, -4.0) : Random(0.0, UI_H), r: r, v: 9 + r * 10
+        , ph: Random(0.0, 6.28), sp: Random(0.5, 1.5), sw: Random(3.0, 9.0)}
+}
+
+InitSnow() {
+    global FLAKES := []
+    Loop 44
+        FLAKES.Push(NewFlake())
+}
+
+StepSnow(dt) {
+    for i, fl in FLAKES {
+        fl.y += fl.v * dt / 1000
+        fl.ph += fl.sp * dt / 1000
+        if (fl.y > UI_H + 6)
+            FLAKES[i] := NewFlake(true)
+    }
+}
+
+; ---------- мышь ----------
+OnMessage(0x200, UiMove)      ; WM_MOUSEMOVE
+OnMessage(0x201, UiDown)      ; WM_LBUTTONDOWN
+OnMessage(0x203, UiDown)      ; WM_LBUTTONDBLCLK - быстрый второй клик тоже клик
+OnMessage(0x202, UiUp)        ; WM_LBUTTONUP
+OnMessage(0x205, UiRUp)       ; WM_RBUTTONUP
+OnMessage(0x20A, UiWheel)     ; WM_MOUSEWHEEL
+OnMessage(0x2A3, UiLeave)     ; WM_MOUSELEAVE
+OnMessage(0x20, UiCursor)     ; WM_SETCURSOR
+OnMessage(0x232, UiMoved)     ; WM_EXITSIZEMOVE - панель перетащили: запомнить место
+
+MsgXY(lParam, &ux, &uy) {
+    ux := (lParam << 48 >> 48) / ZK, uy := (lParam << 32 >> 48) / ZK
+}
+
+UiMove(wParam, lParam, msg, hwnd) {
+    global mouseIn, mouseX, mouseY, hoverId, hoverHint, PANEL_H, needSurface
+    if (!uiReady || hwnd != g.Hwnd)
+        return
+    if (gripY != "") {                             ; тянем уголок - меняем высоту
+        pt := Buffer(8)
+        DllCall("GetCursorPos", "Ptr", pt)
+        nh := Round(Min(Max(gripH0 + (NumGet(pt, 4, "Int") - gripY) / ZK, 440), MaxUiH()))
+        if (nh != UI_H) {
+            PANEL_H := nh, needSurface := true
+            Invalidate()
+        }
+        return 0
+    }
+    if !mouseIn {
+        mouseIn := true
+        tme := Buffer(24, 0)
+        NumPut("UInt", 24, tme, 0), NumPut("UInt", 2, tme, 4), NumPut("Ptr", hwnd, tme, 8)
+        DllCall("TrackMouseEvent", "Ptr", tme)
+    }
+    MsgXY(lParam, &ux, &uy)
+    mouseX := ux, mouseY := uy
+    ht := HitAt(ux, uy), nid := ht ? ht.id : ""
+    if (nid != hoverId) {
+        hoverId := nid, hoverHint := ht ? ht.hint : ""
+        Invalidate()
+    }
+    return 0
+}
+
+UiLeave(wParam, lParam, msg, hwnd) {
+    global mouseIn := false, hoverId, hoverHint
+    if (hwnd = g.Hwnd && hoverId != "") {
+        hoverId := "", hoverHint := ""
+        Invalidate()
+    }
+}
+
+UiDown(wParam, lParam, msg, hwnd) {
+    global pressId, gripY, gripH0
+    if (!uiReady || hwnd != g.Hwnd)
+        return
+    MsgXY(lParam, &ux, &uy)
+    ht := HitAt(ux, uy)
+    pressId := ""
+    if !ht
+        return 0
+    if (ht.id = "drag") {                          ; за шапку/подвал - перетаскивать окно
+        PostMessage 0xA1, 2, 0, , "ahk_id " hwnd   ; WM_NCLBUTTONDOWN, HTCAPTION
+        return 0
+    }
+    if (ht.id = "grip") {
+        pt := Buffer(8)
+        DllCall("GetCursorPos", "Ptr", pt)
+        gripY := NumGet(pt, 4, "Int"), gripH0 := UI_H
+        DllCall("SetCapture", "Ptr", hwnd)
+        return 0
+    }
+    pressId := ht.id
+    return 0
+}
+
+UiUp(wParam, lParam, msg, hwnd) {
+    global pressId, gripY
+    if (!uiReady || hwnd != g.Hwnd)
+        return
+    if (gripY != "") {
+        gripY := ""
+        DllCall("ReleaseCapture")
+        IniWrite PANEL_H, INI, "Main", "PanelH"
+        Invalidate()
+        return 0
+    }
+    MsgXY(lParam, &ux, &uy)
+    ht := HitAt(ux, uy), id := pressId
+    pressId := ""
+    if (ht && ht.id = id && ht.fn)                 ; отпустили на той же кнопке - нажатие
+        SetTimer ht.fn, -1                         ; само действие - уже не в обработчике сообщения
+    return 0
+}
+
+UiRUp(wParam, lParam, msg, hwnd) {
+    if (!uiReady || hwnd != g.Hwnd)
+        return
+    MsgXY(lParam, &ux, &uy)
+    ht := HitAt(ux, uy)
+    if (ht && ht.rfn)
+        SetTimer ht.rfn, -1
+    return 0
+}
+
+UiWheel(wParam, lParam, msg, hwnd) {
+    if (!uiReady || hwnd != g.Hwnd)
+        return
+    delta := wParam << 32 >> 48
+    if (wParam & 0x8) {                            ; Ctrl + колесо - размер панели
+        SetScale(Round(SCALE / 5) * 5 + (delta > 0 ? 5 : -5))
+        return 0
+    }
+    scrollTo[curTab] := Max(0, Min(scrollTo[curTab] - delta / 120 * 64, Max(0, contentH - ViewH())))
+    Invalidate()
+    return 0
+}
+
+UiCursor(wParam, lParam, msg, hwnd) {
+    if (!uiReady || hwnd != g.Hwnd || (lParam & 0xFFFF) != 1)   ; 1 - HTCLIENT
+        return
+    ht := HitAt(mouseX, mouseY)
+    id := (gripY != "" || (ht && ht.id = "grip")) ? 32645 : (ht && ht.fn) ? 32649 : 32512   ; ↕ / рука / стрелка
+    DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", id, "Ptr"))
+    return true
+}
+
+UiMoved(wParam, lParam, msg, hwnd) {
+    if (!uiReady || hwnd != g.Hwnd || DllCall("IsIconic", "Ptr", hwnd))
+        return
+    WinGetPos(&wx, &wy, , , "ahk_id " hwnd)
+    IniWrite wx, INI, "Main", "PosX"
+    IniWrite wy, INI, "Main", "PosY"
+}
+
+; ---------- действия панели ----------
+SetTab(i, *) {
+    global curTab := i
+    IniWrite i, INI, "Main", "Tab"
+    Invalidate()
+}
+
+TogglePin(*) {
+    global PIN := !PIN
+    WinSetAlwaysOnTop PIN, g
+    IniWrite PIN ? 1 : 0, INI, "Main", "Pin"
+    Invalidate()
+}
+
+ToggleFestive() {
+    global FESTIVE := !FESTIVE
+    IniWrite FESTIVE ? 1 : 0, INI, "Main", "Festive"
+    Invalidate()
+}
+
+SetScale(v) {
+    global SCALE, S, needSurface
+    v := Min(300, Max(50, v))
+    if (v = SCALE)
+        return
+    SCALE := v, S := v / 100
+    IniWrite v, INI, "Main", "Scale"
+    needSurface := true
+    Invalidate()
+}
+
+SetDim(j) {
+    global DIM := j, needBg := true
+    IniWrite j, INI, "Main", "Dim"
+    Invalidate()
+}
+
+SetAccent(c, *) {
+    global ACCENT := c, needBg := true
+    AccentDerive()
+    if (c = DEF_ACCENT)
+        IniDelete INI, "Main", "Accent"
+    else
+        IniWrite c, INI, "Main", "Accent"
+    Invalidate()
+}
+
+; RRGGBB <-> COLORREF (в Windows порядок BBGGRR)
+RGB2CR(c) => (Integer("0x" SubStr(c, 5, 2)) << 16) | (Integer("0x" SubStr(c, 3, 2)) << 8) | Integer("0x" SubStr(c, 1, 2))
+CR2RGB(cr) => Format("{:02X}{:02X}{:02X}", cr & 0xFF, (cr >> 8) & 0xFF, (cr >> 16) & 0xFF)
+
+; свой цвет - стандартное окно выбора цвета Windows (внизу готовые варианты)
+PickAccentCustom() {
+    static cust := 0
+    CancelCapture()
+    if !cust {
+        cust := Buffer(64, 0)
+        for i, c in SWATCHES
+            if (i <= 16)
+                NumPut("UInt", RGB2CR(c), cust, (i - 1) * 4)
+    }
+    cc := Buffer(9 * A_PtrSize, 0)               ; CHOOSECOLORW
+    NumPut("UInt", cc.Size, cc, 0)
+    NumPut("Ptr", g.Hwnd, cc, A_PtrSize)
+    NumPut("UInt", RGB2CR(ACCENT), cc, 3 * A_PtrSize)
+    NumPut("Ptr", cust.Ptr, cc, 4 * A_PtrSize)
+    NumPut("UInt", 0x3, cc, 5 * A_PtrSize)       ; CC_RGBINIT | CC_FULLOPEN
+    if DllCall("comdlg32\ChooseColorW", "Ptr", cc)
+        SetAccent(CR2RGB(NumGet(cc, 3 * A_PtrSize, "UInt")))
+}
+
+PickBg() {
+    global needBg
+    CancelCapture()          ; иначе в окне выбора файла не печатается (назначение клавиши глотает все нажатия)
+    g.Opt("+OwnDialogs")
+    f := FileSelect(1, , "Картинка для фона панели", "Картинки (*.png; *.jpg; *.jpeg; *.bmp; *.gif)")
+    if (f = "")
+        return
+    SplitPath f, , , &ext
+    dst := A_ScriptDir "\custom-bg." ext
+    if (f != dst) {          ; копия рядом со скриптом - чтобы фон не пропал, если исходник удалят
+        try {
+            FileCopy f, dst ".tmp", true
+            Loop Files A_ScriptDir "\custom-bg.*"
+                if (A_LoopFileFullPath != dst ".tmp")
+                    FileDelete A_LoopFileFullPath
+            FileMove dst ".tmp", dst, true
+        } catch {
+            MsgBox "Не получилось скопировать картинку рядом со скриптом.", "pomimakro", "Icon! Owner" g.Hwnd
+            return
+        }
+    }
+    IniWrite "custom-bg." ext, INI, "Main", "Bg"
+    needBg := true
+    Invalidate()
+}
+
+; родной фон, фиолетовый цвет, среднее затемнение
+ResetLook() {
+    global ACCENT := DEF_ACCENT, DIM := 2, needBg := true
+    CancelCapture()
+    AccentDerive()
+    for key in ["Accent", "Bg", "Dim", "BtnColor"]
+        try IniDelete INI, "Main", key
+    Loop Files A_ScriptDir "\custom-bg.*"
+        try FileDelete A_LoopFileFullPath
+    Invalidate()
+}
+
+; общий выключатель: клавиша (F4) или большая кнопка вверху
+MasterDown(*) {
+    ; зажатая клавиша повторяет нажатия - иначе макрос мигал бы вкл/выкл, пока держишь
+    if (A_ThisHotkey = A_PriorHotkey && A_TimeSincePriorHotkey < 350)
+        return
+    ToggleMaster()
+}
+
+ToggleMaster() {
+    global MASTER := !MASTER
+    IniWrite MASTER ? 1 : 0, INI, "Main", "Master"
+    if !MASTER {
+        StopSpam()
+        StopClick()
+        StopCombos()
+    }
+    ApplyBinds()
+    Tip(MASTER ? "pomimakro: ВКЛ" : "pomimakro: выкл")
+    Invalidate()
+}
+
+; третья кнопка (теперь тумблер в карточке): отключить строку целиком / включить обратно
 ToggleOff(row, *) {
     OFF[row] := !OFF[row]
     IniWrite OFF[row] ? 1 : 0, INI, "Off", row
@@ -907,36 +2152,11 @@ ToggleOff(row, *) {
     ReleaseHolds()                         ; отпускание клавиши уже не поймаем - сбрасываем "зажата"
     ApplyBinds()
     UpdateUI()
-    Tip(OFF[row] ? "Отключено" : "Снова работает")
-}
-
-; отключённая строка - третья кнопка темнее и пишет "Отключено"
-DisLook(b, row) {
-    t := OFF[row] ? "Отключено" : "Отключить"
-    if (b.Text != t)
-        b.Text := t
-    SetLook(b, OFF[row])
-}
-
-; кнопка-логотип: прозрачная картинка из папки logos под текущий масштаб на цвете кнопок.
-; Если картинки нет - обычная кнопка с текстом.
-LogoBtn(opts, w, h, name, text, url) {
-    f := A_ScriptDir "\logos\" name "-" SCALE ".png"
-    if !FileExist(f)                   ; размер не из 100-200 (растянули окно) - берём самую крупную, GDI+ плавно уменьшит
-        f := A_ScriptDir "\logos\" name "-200.png"
-    if !FileExist(f)
-        return MakeBtn(opts " w" w " h" h, text, (*) => OpenUrl(url))
-    b := g.AddPicture(opts " w" w " h" h " +E0x80000", "HBITMAP:" RenderPic(w, h, f, BTN_COLOR))
-    MakeSemiTransparent(b)
-    b.OnEvent("Click", (*) => OpenUrl(url))
-    allBtns.Push(b)   ; скругление и перерисовка - как у остальных кнопок
-    return b
 }
 
 ; Discord: если стоит приложение - открываем его ссылкой discord:// (иначе сайт).
 ; Запуск Update.exe --processStart не годится: когда Discord уже сидит в трее, второй запуск просто
-; закрывается и окно не показывает. Ссылку Discord обрабатывает сам: достаёт окно из трея
-; (или запускается, если не запущен) и остаётся на том же чате.
+; закрывается и окно не показывает. Ссылку Discord обрабатывает сам: достаёт окно из трея.
 ; открыть ссылку; не открылась (Discord удалили, а discord:// в реестре остался) - сайт, а не окно ошибки AHK
 OpenUrl(url) {
     try Run(url)
@@ -952,152 +2172,24 @@ try {
     DISCORD_RUN := "discord://"
 }
 
-; внизу - TikTok / YouTube / ChatGPT / Discord логотипами в один ряд (сайты - в браузере по умолчанию), под ними настройки
-; ширина каждой - четверть ряда шириной с "Настройки" (картинки в logos нарисованы ровно под неё)
-LOGO_W := (TW - 3 * GAP) // 4
-g.SetFont(FS(10) " norm c" TXT_COLOR)
-LogoBtn("xm y+" P(18), LOGO_W, SH, "tiktok",  "TikTok",  "https://www.tiktok.com")
-LogoBtn("x+" GAP,     LOGO_W, SH, "youtube", "YouTube", "https://www.youtube.com")
-LogoBtn("x+" GAP,     LOGO_W, SH, "chatgpt", "ChatGPT", "https://chatgpt.com")
-LogoBtn("x+" GAP,     LOGO_W, SH, "discord", "Discord", DISCORD_RUN)
-setBtn := MakeBtn("xm y+" VG " w" TW " h" SH, "Настройки", (*) => ShowSettings())   ; во всю ширину, как две кнопки
+; спам/автоклик запустился/остановился, строку отключили и т.п. - перерисовать
+UpdateUI() => Invalidate()
+RefreshSettings() => Invalidate()
 
-; в самом низу - спрятать / закрыть
-g.SetFont(FS(10) " norm c" TXT_COLOR)
-hideBtn := MakeBtn("xm y+" VG " w" BW " h" BH, "", HidePanel)
-lastBtn := MakeBtn("x+" GAP " w" BW " h" BH, "", (*) => ExitApp())
-
-; высота окна - по нижней кнопке; картинку - по центру по высоте
-lastBtn.GetPos(, &sy, , &sh)
-WIN_H := sy + sh + P(12)
-; фон: на всё окно, пропорции картинки сохраняем, лишнее за краем поровну
-bg.Move(0, 0, BG_W, WIN_H)
-bg.Value := "*w" BG_W " *h" WIN_H " HBITMAP:" RenderPic(BG_W, WIN_H, BgFile(), "FFFFFF")
-
-g.OnEvent("Close", HidePanel)
-g.OnEvent("Size", WinSized)
-AddFrame(g, P(3), bg, () => [BgFile(), 0, 0, BG_W, WIN_H])
-
-; обводка 3 px по краю окна изнутри: 4 полоски цвета акцента поверх фона, ездят за размером окна
-; (растягивание, анимация редактора). Снаружи по заголовку - тонкая рамка Windows (SetBorder) того же цвета.
-; Углы скруглены изнутри: в каждом углу картинка c x c - тот же кусок фона и сглаженная дуга рамки
-; (регион окна дуги не сглаживает - была "лесенка" из лишних пикселей).
-; bgCtl - картинка фона окна (уголки встают сразу над ней, под подписями); imgFn() -> [файл, x, y, w, h] -
-; где в окне лежит фон (картинка вписана "обложкой" в этот прямоугольник).
-AddFrame(gui, t, bgCtl, imgFn, ri := 0) {
-    ri := ri ? ri : t + Round(t * 5 / 3)          ; радиус дуги изнутри (3 px рамки -> 8)
-    c := t + ri
-    f := []
-    Loop 4
-        f.Push(gui.AddText("x0 y0 w1 h1 Background" TXT_ACCENT))
-    ; Порядок важен: фон создан первым и стоит первым в списке окон - Windows рисует его раньше всех,
-    ; остальное ложится сверху. Уголки ставим сразу за фоном: рисуются после фона, но до подписей.
-    ; (Если фон переставить в конец списка - он закрашивает подписи и рамку.)
-    Loop 4 {
-        p := gui.AddPicture("x0 y0 w" c " h" c, "HBITMAP:" RenderPic(1, 1, "", "FFFFFF"))
-        DllCall("user32\SetWindowPos", "Ptr", p.Hwnd, "Ptr", bgCtl.Hwnd, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
-        f.Push(p)
-    }
-    st := {w: 0, h: 0}
-    gui.OnEvent("Size", (gg, mm, *) => (mm = -1) ? 0 : PlaceFrame(gg, f, st, t, ri, c, imgFn))
-    return f
-}
-PlaceFrame(gui, f, st, t, ri, c, imgFn) {
-    ; размер берём сами: GetClientPos отдаёт его в тех же единицах, что и Move (с учётом масштаба Windows) -
-    ; так рамка не уезжает за край окна при 125-150%
-    gui.GetClientPos(, , &w, &h)
-    f[1].Move(0, 0, w, t), f[2].Move(0, h - t, w, t)
-    f[3].Move(0, 0, t, h), f[4].Move(w - t, 0, t, h)
-    if (st.w = w && st.h = h)
-        return
-    st.w := w, st.h := h
-    img := imgFn()
-    for i, xy in [[0, 0], [w - c, 0], [0, h - c], [w - c, h - c]] {
-        f[4 + i].Move(xy[1], xy[2], c, c)
-        f[4 + i].Value := "*w" c " *h" c " HBITMAP:" RenderCorner(c, xy[1], xy[2], w, h, t, ri, img)
-    }
-}
-
-; угол (ox, oy) окна w x h: кусок фона img = [файл, x, y, w, h] и сверху рамка толщиной t
-; со сглаженным скруглением радиуса ri изнутри
-RenderCorner(c, ox, oy, w, h, t, ri, img) {
-    static cache := Map()                         ; картинки фона не грузим с диска на каждый кадр анимации
-    GdipStart()
-    bmp := 0, gr := 0, attr := 0, hbm := 0, path := 0, br := 0
-    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", c, "Int", c, "Int", 0, "Int", 0x26200A, "Ptr", 0, "Ptr*", &bmp)
-    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &gr)
-    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", gr, "Int", 7)
-    DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gr, "Int", 4)
-    DllCall("gdiplus\GdipGraphicsClear", "Ptr", gr, "UInt", 0xFFFFFFFF)
-    file := img[1]
-    if (file != "" && !cache.Has(file)) {
-        im := 0
-        cache[file] := (!DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", file, "Ptr*", &im) && im) ? im : 0
-    }
-    if (file != "" && cache[file]) {
-        im := cache[file], iw := 0, ih := 0
-        DllCall("gdiplus\GdipGetImageWidth", "Ptr", im, "UInt*", &iw)
-        DllCall("gdiplus\GdipGetImageHeight", "Ptr", im, "UInt*", &ih)
-        k := Max(img[4] / iw, img[5] / ih), dw := iw * k, dh := ih * k     ; как в RenderPic: "обложка"
-        DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &attr)
-        DllCall("gdiplus\GdipSetImageAttributesWrapMode", "Ptr", attr, "Int", 3, "UInt", 0, "Int", 0)
-        DllCall("gdiplus\GdipDrawImageRectRect", "Ptr", gr, "Ptr", im
-            , "Float", img[2] + (img[4] - dw) / 2 - ox, "Float", img[3] + (img[5] - dh) / 2 - oy, "Float", dw, "Float", dh
-            , "Float", 0, "Float", 0, "Float", iw, "Float", ih, "Int", 2, "Ptr", attr, "Ptr", 0, "Ptr", 0)
-        DllCall("gdiplus\GdipDisposeImageAttributes", "Ptr", attr)
-    }
-    ; рамка = прямоугольник окна минус скруглённый прямоугольник внутри (заливка "чётно-нечётно")
-    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gr, "Int", 4)       ; AntiAlias
-    DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path)
-    DllCall("gdiplus\GdipAddPathRectangle", "Ptr", path, "Float", -ox, "Float", -oy, "Float", w, "Float", h)
-    x := t - ox, y := t - oy, iw2 := w - 2 * t, ih2 := h - 2 * t, d := 2 * ri
-    DllCall("gdiplus\GdipStartPathFigure", "Ptr", path)
-    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x, "Float", y, "Float", d, "Float", d, "Float", 180, "Float", 90)
-    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x + iw2 - d, "Float", y, "Float", d, "Float", d, "Float", 270, "Float", 90)
-    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x + iw2 - d, "Float", y + ih2 - d, "Float", d, "Float", d, "Float", 0, "Float", 90)
-    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x, "Float", y + ih2 - d, "Float", d, "Float", d, "Float", 90, "Float", 90)
-    DllCall("gdiplus\GdipClosePathFigure", "Ptr", path)
-    DllCall("gdiplus\GdipCreateSolidFill", "UInt", 0xFF000000 | Integer("0x" TXT_ACCENT), "Ptr*", &br)
-    DllCall("gdiplus\GdipFillPath", "Ptr", gr, "Ptr", br, "Ptr", path)
-    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
-    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
-    DllCall("gdiplus\GdipCreateHBITMAPFromBitmap", "Ptr", bmp, "Ptr*", &hbm, "UInt", 0xFFFFFFFF)
-    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
-    DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
-    return hbm
-}
-
-; спам/автоклик идёт - горит "Включить", остановлен - горит "Выключить"
-UpdateUI() {
-    SetLook(onSpam,  spamming),  SetLook(offSpam,  !spamming)
-    SetLook(onClick, clicking),  SetLook(offClick, !clicking)
-    Loop COMBOS
-        DisLook(comboDis[A_Index], "m" A_Index)
-    DisLook(disSpam, "s"), DisLook(disClick, "c")
-}
-
-; подписи строк по текущим биндам
 UpdateLabels() {
-    Loop COMBOS
-        comboLbl[A_Index].Text := TrigLabel("m" A_Index "t") "  →  " B["m" A_Index "an"] " + " B["m" A_Index "bn"]
-    spamLbl.Text := TrigLabel("st") "  →  спам " B["skn"] " " B["sps"] "/с" (B["sm"] = "hold" ? " (держать)" : "")
-    clickLbl.Text := TrigLabel("ct") "  →  " ClickName() " " B["cps"] "/с" (B["cm"] = "hold" ? " (держать)" : "")
-    hideBtn.Text := "Спрятать" ShortKey("ht")
-    lastBtn.Text := "Закрыть всё" ShortKey("xt")
     A_IconTip := "pomimakro: комбо, спам " B["skn"] ", автоклик (клик - панель" (B["xt"] != "" ? ", " SlotLabel("xt") " - выход" : "") ")"
-    ; прозрачный текст поверх картинки: перерисовываем окно, иначе старая подпись остаётся
-    DllCall("user32\RedrawWindow", "Ptr", g.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x185)
-    RefreshBtns()
+    Invalidate()
 }
 
-; полупрозрачные (layered) кнопки Windows иногда не рисует при первом показе окна -
-; поэтому после показа заново включаем им прозрачность и перерисовываем, и ещё пару раз с задержкой
-RefreshBtns() {
-    for b in allBtns {
-        DllCall("user32\SetLayeredWindowAttributes", "Ptr", b.Hwnd, "UInt", 0, "UChar", BTN_ALPHA, "UInt", 2)
-        ; RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_FRAME
-        DllCall("user32\RedrawWindow", "Ptr", b.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x505)
-    }
+; закруглённые края обычного окна/контрола (плашка обновления)
+RoundCtl(ctl, r) {
+    rc := Buffer(16)
+    DllCall("GetWindowRect", "Ptr", ctl.Hwnd, "Ptr", rc)
+    w := NumGet(rc, 8, "Int") - NumGet(rc, 0, "Int")
+    h := NumGet(rc, 12, "Int") - NumGet(rc, 4, "Int")
+    r := Round(r * A_ScreenDPI / 96)
+    rgn := DllCall("gdi32\CreateRoundRectRgn", "Int", 0, "Int", 0, "Int", w + 1, "Int", h + 1, "Int", r, "Int", r, "Ptr")
+    DllCall("user32\SetWindowRgn", "Ptr", ctl.Hwnd, "Ptr", rgn, "Int", true)
 }
 
 ; кнопка "спрятать": спрятать панель, если уже спрятана - показать.
@@ -1114,728 +2206,71 @@ ToggleHide(*) {
         ShowPanel()          ; спрятана или свёрнута - Show() заодно разворачивает
 }
 
-; панель на экране: видна и не свёрнута. Свёрнутое окно Windows тоже считает "видимым", но оно стоит
-; в -32000,-32000 с высотой 0 - настройки, открытые из трея, ставились рядом с ним, то есть за экран.
+; панель на экране: видна и не свёрнута
 PanelShown() => DllCall("user32\IsWindowVisible", "Ptr", g.Hwnd) && !DllCall("user32\IsIconic", "Ptr", g.Hwnd)
 
-; спрятать панель - и настройки вместе с ней (раньше они оставались висеть одни)
 HidePanel(*) {
-    if (sg && DllCall("user32\IsWindowVisible", "Ptr", sg.Hwnd))
-        CloseSettings()
+    CancelCapture()
     g.Hide()
 }
 HideUp(*) {
     global hideHeld := false
 }
 
-; " (F7)" для подписи на кнопке панели; мышь - коротким названием, не назначено - пусто
+; " (F7)" для подсказок; мышь - коротким названием, не назначено - пусто
 ShortKey(slot) => (B[slot] = "") ? "" : " (" (MOUSE_SHORT.Has(B[slot]) ? MOUSE_SHORT[B[slot]] : B[slot "n"]) ")"
 
 ShowPanel(*) {
+    if !uiReady
+        return
     g.Show()
-    RefreshBtns()
-    SetTimer () => RefreshBtns(), -100
-    SetTimer () => RefreshBtns(), -500
+    if PIN
+        WinSetAlwaysOnTop 1, g
+    Invalidate()
 }
 
-; ---------- примагничивание окон друг к другу (настройки к панели и панель к настройкам) ----------
-; Пока тащишь одно окно (WM_MOVING), если его край ближе SNAP_PX к краю другого - прилипает вплотную:
-; сбоку (и тогда выравнивается по верху/низу) или сверху/снизу (и выравнивается по левому/правому краю).
-; Ниже "s..." - то окно, которое тащим, "p..." - то, к которому липнем.
-SNAP_PX := 20
-OnMessage(0x216, SnapMoving)   ; WM_MOVING
-OnMessage(0x231, DragBegin)    ; WM_ENTERSIZEMOVE - начали тащить
-OnMessage(0x232, DragEnd)      ; WM_EXITSIZEMOVE - отпустили
-DragEnd(*) {
-    global dragFree := 0, dragOut := 0, sizingHwnd, resizePending
-    hw := sizingHwnd, sizingHwnd := 0
-    if hw {                                     ; это было растягивание - перерисовать в новом масштабе
-        resizePending := true
-        SetTimer(() => ApplyResize(hw), -10)    ; уже после выхода из цикла перетаскивания
-    }
+; открыть сразу вкладку настроек (пункт в трее)
+ShowSettings(*) {
+    SetTab(3)
+    ShowPanel()
 }
 
-; ---------- чужое растягивание - обратно ----------
-; Windows сама меняет размер окна при Win+стрелках и когда окно подтаскивают к краю экрана
-; (встаёт на пол-экрана). Панель и настройки нарисованы под свой размер - такой размер возвращаем.
-; Своё растягивание за край/угол (KeepAspect/ApplyResize) и анимацию редактора не трогаем.
-global resizePending := false
-WinSized(gui, minMax, *) {
-    if (minMax != 0 || sizingHwnd || resizePending)
-        return
-    SetTimer FixWinSizes, -50
-}
-
-FixWinSizes() {
-    if (sizingHwnd || resizePending)
-        return
-    FixClient(g, BG_W, WIN_H)
-    if (sg && edP = EDITOR)                     ; редактор не в середине анимации
-        FixClient(sg, SET_W(), SET_H)
-}
-
-; внутренний размер окна cw x ch (как в Show, без учёта DPI); окно остаётся на месте
-FixClient(gui, cw, ch) {
-    h := gui.Hwnd
-    if (!DllCall("user32\IsWindowVisible", "Ptr", h) || DllCall("user32\IsIconic", "Ptr", h))
-        return
-    rc := Buffer(16), cr := Buffer(16)
-    DllCall("user32\GetWindowRect", "Ptr", h, "Ptr", rc)
-    DllCall("user32\GetClientRect", "Ptr", h, "Ptr", cr)
-    cw := Round(cw * A_ScreenDPI / 96), ch := Round(ch * A_ScreenDPI / 96)
-    curW := NumGet(cr, 8, "Int"), curH := NumGet(cr, 12, "Int")
-    if (Abs(curW - cw) <= 2 && Abs(curH - ch) <= 2)
-        return
-    DllCall("user32\SetWindowPos", "Ptr", h, "Ptr", 0, "Int", 0, "Int", 0
-        , "Int", NumGet(rc, 8, "Int") - NumGet(rc, 0, "Int") - curW + cw
-        , "Int", NumGet(rc, 12, "Int") - NumGet(rc, 4, "Int") - curH + ch, "UInt", 0x16)   ; NOMOVE | NOZORDER | NOACTIVATE
-}
-
-; ---------- растягивание окон ----------
-; Тянешь край или угол - окно меняет размер, сохраняя пропорции (WM_SIZING); отпустил - всё внутри
-; перерисовывается в новом масштабе: панель перезапускается (как от кнопок размера), настройки - на месте.
-OnMessage(0x214, KeepAspect)   ; WM_SIZING
-global sizingHwnd := 0
-
-KeepAspect(wParam, lParam, msg, hwnd) {
-    global sizingHwnd
-    if (hwnd = g.Hwnd)
-        aspect := BG_W / WIN_H
-    else if (sg && hwnd = sg.Hwnd)
-        aspect := SET_W() / SET_H
-    else
-        return
-    sizingHwnd := hwnd
-    wr := Buffer(16), cr := Buffer(16)
-    DllCall("user32\GetWindowRect", "Ptr", hwnd, "Ptr", wr)
-    DllCall("user32\GetClientRect", "Ptr", hwnd, "Ptr", cr)
-    fw := NumGet(wr, 8, "Int") - NumGet(wr, 0, "Int") - NumGet(cr, 8, "Int")     ; рамка по ширине
-    fh := NumGet(wr, 12, "Int") - NumGet(wr, 4, "Int") - NumGet(cr, 12, "Int")   ; заголовок + рамка по высоте
-    nL := NumGet(lParam, 0, "Int"), nT := NumGet(lParam, 4, "Int"), nR := NumGet(lParam, 8, "Int"), nB := NumGet(lParam, 12, "Int")
-    cw := nR - nL - fw, ch := nB - nT - fh
-    if (wParam = 3 || wParam = 6)               ; тянем верх/низ - ширина идёт за высотой
-        cw := ch * aspect
-    baseW := 316 * A_ScreenDPI / 96             ; ширина при 100%
-    cw := Round(Min(Max(cw, baseW * 0.5), baseW * 3))
-    ch := Round(cw / aspect)
-    if (wParam = 1 || wParam = 4 || wParam = 7) ; левый край / левые углы
-        nL := nR - cw - fw
-    else
-        nR := nL + cw + fw
-    if (wParam = 3 || wParam = 4 || wParam = 5) ; верхний край / верхние углы
-        nT := nB - ch - fh
-    else
-        nB := nT + ch + fh
-    NumPut("Int", nL, "Int", nT, "Int", nR, "Int", nB, lParam)
-    return true
-}
-
-ApplyResize(hw) {
-    global resizePending
-    try ApplyResizeNow(hw)
-    resizePending := false
-}
-
-ApplyResizeNow(hw) {
-    global SSCALE
-    cr := Buffer(16)
-    DllCall("user32\GetClientRect", "Ptr", hw, "Ptr", cr)
-    newScale := Min(Max(Round(NumGet(cr, 8, "Int") * 96 / A_ScreenDPI / 316 * 100), 50), 300)
-    if (hw = g.Hwnd) {
-        if (Abs(newScale - SCALE) <= 2)         ; почти не изменилось (случайно задели край) - вернуть точный размер
-            return g.Show("w" BG_W " h" WIN_H)
-        IniWrite newScale, INI, "Main", "Scale"
-        IniWrite newScale, INI, "Main", "SetScale"   ; настройки - тот же процент
-        if (sg && DllCall("user32\IsWindowVisible", "Ptr", sg.Hwnd))
-            IniWrite 1, INI, "Main", "OpenSettings"
-        SavePanelPos()
-        Reload
-    } else if (sg && hw = sg.Hwnd) {
-        if (Abs(newScale - SSCALE) <= 2)
-            return sg.Show("w" SET_W() " h" SET_H)
-        SSCALE := newScale
-        IniWrite newScale, INI, "Main", "SetScale"
-        RebuildSettings()
-    }
-}
-
-; верх окна в x, y (экранные пиксели, как у Gui.GetPos/Show) виден на каком-нибудь мониторе.
-; Раньше x, y ещё умножались на масштаб Windows - а X/Y у Gui в пикселях и так (масштабируются только W/H):
-; при 125-150% панель после смены размера/цвета прыгала в центр экрана
+; верх окна в x, y (экранные пиксели) виден на каком-нибудь мониторе
 OnSomeMonitor(x, y) {
-    k := A_ScreenDPI / 96
-    px := x + 40 * k, py := y + 10 * k           ; точка в заголовке окна - за неё окно можно утащить
+    k0 := A_ScreenDPI / 96
+    px := x + 40 * k0, py := y + 10 * k0         ; точка в шапке окна - за неё окно можно утащить
     Loop MonitorGetCount() {
-        MonitorGet(A_Index, &mL, &mT, &mR, &mB)
-        if (px >= mL && px < mR && py >= mT && py < mB)
+        MonitorGet(A_Index, &monL, &monT, &monR, &monB)
+        if (px >= monL && px < monR && py >= monT && py < monB)
             return true
     }
     return false
 }
 
-; перед перезапуском запоминаем, где панель, чтобы она не прыгала в центр экрана
-SavePanelPos() {
-    if DllCall("user32\IsIconic", "Ptr", g.Hwnd)   ; свёрнута - там -32000: после перезапуска панель была бы за экраном
-        return
-    g.GetPos(&x, &y)
-    IniWrite x, INI, "Main", "PanelX"
-    IniWrite y, INI, "Main", "PanelY"
+UiInit() {
+    global uiReady, baseDirty
+    GdipStart()
+    MakeSurface()
+    px := IniRead(INI, "Main", "PosX", ""), py := IniRead(INI, "Main", "PosY", "")
+    for key in ["PanelX", "PanelY", "OpenSettings"]    ; от старой панели
+        try IniDelete INI, "Main", key
+    if !(IsInteger(px) && IsInteger(py) && OnSomeMonitor(px, py))   ; монитор отключили и т.п. - по центру
+        px := py := ""
+    baseDirty := true
+    RenderBase()
+    Compose()
+    g.Show((px != "" ? "x" px " y" py " " : "") "w" PX_W " h" PX_H)
+    uiReady := true
+    if PIN
+        WinSetAlwaysOnTop 1, g
+    Invalidate()
 }
 
-; Windows предлагает каждое новое место окна от предыдущего (того, куда мы его притянули) -
-; и прилипшее окно было не оторвать. Поэтому сами ведём "свободное" место (куда окно уехало бы без магнита):
-; прибавляем к нему каждый сдвиг, который предлагает Windows. Потянул дальше SNAP_PX - отлипло.
-global dragFree := 0, dragOut := 0   ; свободное место [x, y] и куда мы поставили окно в прошлый раз
-DragBegin(*) {
-    global dragFree := 0, dragOut := 0
-}
-
-; видимая рамка окна без невидимых краёв Windows 11 (DWMWA_EXTENDED_FRAME_BOUNDS)
-VisRect(hwnd) {
-    rc := Buffer(16)
-    if DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 9, "Ptr", rc, "UInt", 16)
-        DllCall("user32\GetWindowRect", "Ptr", hwnd, "Ptr", rc)
-    return [NumGet(rc, 0, "Int"), NumGet(rc, 4, "Int"), NumGet(rc, 8, "Int"), NumGet(rc, 12, "Int")]
-}
-
-SnapMoving(wParam, lParam, msg, hwnd) {
-    global dragFree, dragOut
-    if !sg                                   ; настройки ещё ни разу не открывали - липнуть не к чему
-        return
-    other := (hwnd = sg.Hwnd) ? g.Hwnd : (hwnd = g.Hwnd) ? sg.Hwnd : 0
-    if (!other || !DllCall("user32\IsWindowVisible", "Ptr", other))
-        return
-    ; "свободное" место: первый раз - что предложила Windows, дальше - прибавляем её сдвиг от нашего прошлого места
-    px := NumGet(lParam, 0, "Int"), py := NumGet(lParam, 4, "Int")
-    dragFree := !dragFree ? [px, py] : [dragFree[1] + px - dragOut[1], dragFree[2] + py - dragOut[2]]
-    ww := NumGet(lParam, 8, "Int") - px, wh := NumGet(lParam, 12, "Int") - py
-    NumPut("Int", dragFree[1], "Int", dragFree[2], "Int", dragFree[1] + ww, "Int", dragFree[2] + wh, lParam)
-    dragOut := [dragFree[1], dragFree[2]]
-    ; невидимые края окна настроек: насколько полный прямоугольник больше видимого
-    wr := Buffer(16)
-    DllCall("user32\GetWindowRect", "Ptr", hwnd, "Ptr", wr)
-    vr := VisRect(hwnd)
-    mL := vr[1] - NumGet(wr, 0, "Int"), mT := vr[2] - NumGet(wr, 4, "Int")
-    mR := NumGet(wr, 8, "Int") - vr[3], mB := NumGet(wr, 12, "Int") - vr[4]
-    ; куда Windows хочет поставить окно (видимыми краями)
-    sL := NumGet(lParam, 0, "Int") + mL, sT := NumGet(lParam, 4, "Int") + mT
-    sR := NumGet(lParam, 8, "Int") - mR, sBt := NumGet(lParam, 12, "Int") - mB
-    panRect := VisRect(other)    ; (не "pr": в AHK имена без учёта регистра, pr и pR - одна переменная)
-    pL := panRect[1], pT := panRect[2], pR := panRect[3], pBt := panRect[4]
-    near := Round(SNAP_PX * A_ScreenDPI / 96)
-
-    dx := "", dy := ""
-    if (sT < pBt + near && sBt > pT - near)            ; по высоте рядом - можно прилипнуть сбоку
-        dx := Nearest([pR - sL, pL - sR], near)        ; справа от панели / слева от панели
-    if (sL + (dx = "" ? 0 : dx) < pR + near && sR + (dx = "" ? 0 : dx) > pL - near)   ; по ширине рядом - сверху/снизу
-        dy := Nearest([pBt - sT, pT - sBt], near)      ; под панелью / над панелью
-    if (dx != "" && dy = "")                           ; прилипли сбоку - выровнять по верху или низу
-        dy := Nearest([pT - sT, pBt - sBt], near)
-    if (dy != "" && dx = "")                           ; прилипли сверху/снизу - выровнять по левому или правому краю
-        dx := Nearest([pL - sL, pR - sR], near)
-    if (dx = "" && dy = "")
-        return true                                    ; не прилипли - окно на "свободном" месте
-    dx := (dx = "") ? 0 : dx, dy := (dy = "") ? 0 : dy
-    Loop 4
-        NumPut("Int", NumGet(lParam, (A_Index - 1) * 4, "Int") + (Mod(A_Index, 2) ? dx : dy), lParam, (A_Index - 1) * 4)
-    dragOut := [NumGet(lParam, 0, "Int"), NumGet(lParam, 4, "Int")]
-    return true
-}
-
-; из сдвигов - самый маленький по модулю, если он меньше near; иначе ""
-Nearest(shifts, near) {
-    best := ""
-    for d in shifts
-        if (Abs(d) < near && (best = "" || Abs(d) < Abs(best)))
-            best := d
-    return best
-}
-
-; ---------- окно настроек ----------
-global SET_H := 0, sg := 0, capBtns := Map(), setBtns := [], cpsBtns := Map(), cbBtn := 0, cmBtn := 0
-global spsBtns := Map(), sxBtns := Map(), smBtn := 0, xhBtns := []
-global edBtn := 0, edBtns := [], botBtns := [], ED_ROW := 0, BOT_Y0 := 0, SET_BASE := 0
-global edP := 0, edShown := 0, edLast := 0   ; анимация редактора: куда дошли (0 - закрыт, 1 - открыт), что уже на экране
-
-; размер окна настроек. Кнопки "Размер панели" ставят тот же процент и настройкам ("оба размера вместе"),
-; "Размер настроек" меняет только их.
-global SSCALE := IniInt("Main", "SetScale", SCALE)
-if (SSCALE < 50 || SSCALE > 300)
-    SSCALE := SCALE
-Q(n) => Round(n * SSCALE / 100)             ; размер в настройках с учётом их масштаба
-QF(n) => "s" Floor(n * SSCALE / 100)        ; шрифт в настройках с учётом их масштаба (вниз - иначе на 117% и т.п. подписи обрезаются)
-; по высоте: при том же проценте, что у панели, строки настроек чуть сжимаются (VK), чтобы окно было
-; ровно с панель и по ширине, и по высоте. При другом проценте - без сжатия.
-global VK := 1.0
-QV(n) => Round(n * SSCALE / 100 * (SSCALE = SCALE ? VK : 1))
-
-ShowSettings(*) {
-    opening := !sg || !DllCall("user32\IsWindowVisible", "Ptr", sg.Hwnd)
-    if !sg
-        BuildSettings()
-    if (opening && PanelShown())
-        return FitSettingsToPanel()
-    RefreshSettings()
-    sg.Show("w" SET_W() " h" SET_H)
-    for b in setBtns          ; скругляем после показа окна - до показа Windows скругление не держит
-        RoundSBtn(b)
-}
-
-; при открытии настроек: вплотную к панели справа, верх по верху (если справа не влезает - слева);
-; при том же проценте, что у панели, - ещё и ровно той же высоты (FitVK)
-FitSettingsToPanel() {
-    FitVK()
-    RefreshSettings()
-    sg.Show("Hide w" SET_W() " h" SET_H)
-    PlaceSettingsByPanel()
-}
-
-; окно настроек заново (после смены размера и т.п.); показывает потом вызвавший
-NewSettings() {
-    global sg, capBtns, setBtns, cpsBtns, spsBtns, sxBtns, xhBtns
-    if sg
-        sg.Destroy()
-    sg := 0, capBtns := Map(), setBtns := [], cpsBtns := Map(), spsBtns := Map(), sxBtns := Map()
-    xhBtns := []
-    BuildSettings()
-}
-
-; тот же процент, что у панели, и панель видна - сжимаем/растягиваем строки настроек по высоте (VK),
-; пока окно не станет ровно с панель.
-; Высота от VK зависит не пропорционально (подписи по высоте шрифта, а шрифт от VK не зависит), поэтому
-; простое "VK * panH / SET_H" сходилось медленно: за 3 прохода не успевало, а окно потом обрезалось
-; по высоте панели - "Сбросить всё / Готово" уезжали за нижний край. Теперь метод секущих, до 8 проходов,
-; и обрезаем только если разница - пара пикселей округления; иначе окно своей высоты, но ничего не вылезает.
-FitVK() {
-    global VK, SET_H, SET_BASE
-    if (SSCALE != SCALE || !PanelShown())
-        return
-    g.GetClientPos(, , , &panH)
-    v0 := 0, h0 := 0
-    Loop 8 {
-        if (Abs(SET_H - panH) <= 1)
-            break
-        if (h0 && SET_H != h0)
-            want := VK + (panH - SET_H) * (VK - v0) / (SET_H - h0)   ; секущая по двум последним проходам
-        else
-            want := VK * panH / SET_H
-        want := Min(Max(want, 0.6), 1.6)
-        if (Abs(want - VK) < 0.0005)
-            break
-        v0 := VK, h0 := SET_H
-        VK := want
-        NewSettings()
-    }
-    if (SET_H <= panH + 3) {                  ; сошлось (остаток - округления): ровно в высоту панели
-        SET_BASE := panH - (EDITOR ? ED_ROW : 0)
-        SET_H := panH
-    }
-}
-
-; поставить окно настроек вплотную к панели: справа, верх по верху (не влезает - слева)
-PlaceSettingsByPanel() {
-    ; невидимые края Windows 11 у обоих окон одинаковые (стиль тот же) - считаем по панели
-    pv := VisRect(g.Hwnd), wr := Buffer(16), sr := Buffer(16)
-    DllCall("user32\GetWindowRect", "Ptr", g.Hwnd, "Ptr", wr)
-    DllCall("user32\GetWindowRect", "Ptr", sg.Hwnd, "Ptr", sr)
-    mL := pv[1] - NumGet(wr, 0, "Int")
-    visW := NumGet(sr, 8, "Int") - NumGet(sr, 0, "Int") - 2 * mL
-    x := pv[3] - mL, y := NumGet(wr, 4, "Int")
-    ; монитор, на котором панель: справа не влезает - ставим слева
-    cx := (pv[1] + pv[3]) // 2
-    Loop MonitorGetCount() {
-        MonitorGetWorkArea(A_Index, &monL, &monT, &monR, &monB)   ; (не ml/mr: ml и mL - одна переменная)
-        if (cx >= monL && cx < monR) {
-            if (pv[3] + visW > monR)
-                x := pv[1] - visW - mL
-            break
-        }
-    }
-    sg.Show("x" x " y" y " w" SET_W() " h" SET_H)   ; размер явно: иначе при первом показе AHK подгоняет окно под кнопки
-    for b in setBtns
-        RoundSBtn(b)
-}
-
-; кнопки настроек - отдельный слой (как на панели), иначе окно закрашивает скруглённые углы
-SBtnLayer(b) => DllCall("user32\SetLayeredWindowAttributes", "Ptr", b.Hwnd, "UInt", 0, "UChar", 255, "UInt", 2)
-
-RoundSBtn(b) {
-    SBtnLayer(b)
-    RoundCtl(b, Q(14))
-    ; RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_FRAME
-    DllCall("user32\RedrawWindow", "Ptr", b.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x505)
-}
-
-; ширина окна настроек - как у панели (316 при одинаковом масштабе); колонки:
-; поля по краям SM, подпись строки LW, кнопка запуска KW, скиллы SW, зазор CG
-SM() => Q(8)
-LW() => Q(58)
-KW() => Q(126)
-SW() => Q(52)
-CG() => Q(4)
-SET_W() => Q(316)
-
-BuildSettings() {
-    global sg, cbBtn, cmBtn, smBtn, SET_H, SET_BASE, edBtn, edBtns, botBtns, ED_ROW, BOT_Y0, edP, edShown
-    sg := Gui("+Resize -MaximizeBox -MinimizeBox +Owner" g.Hwnd, "Настройки")
-    sg.BackColor := "FFFFFF"
-    SetBorder(sg.Hwnd)
-    sg.MarginX := SM(), sg.MarginY := QV(8)
-
-    ; фон-картинка: сначала в натуральном размере (узнать пропорции), в самый низ; растянем в конце
-    ; нет файла (запустили прямо из zip, не распаковав) - белый фон вместо картинки, иначе "Can't create control"
-    sbgFile := A_ScriptDir "\settings-bg.png", hasSbg := FileExist(sbgFile)
-    sbg := sg.AddPicture("x0 y0", hasSbg ? sbgFile : "HBITMAP:" RenderPic(1, 1, "", "FFFFFF"))
-    sbg.GetPos(, , &natW, &natH)
-    DllCall("user32\SetWindowPos", "Ptr", sbg.Hwnd, "Ptr", 1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
-
-    ; размер панели и размер настроек - подпись и кнопки 100%...200% в одну строку, выбранный темнее
-    ScaleRow("Размер панели",   SCALE,  ScaleClick, true)
-    ScaleRow("Размер настроек", SSCALE, SetScaleClick, false)
-
-    ; заголовки столбцов, "Бинды" - над названиями строк
-    sg.SetFont(QF(10) " bold c" TXT_ACCENT, "Segoe UI")
-    sg.AddText("xm y+" QV(8) " w" LW() " BackgroundTrans", "Бинды")
-    sg.SetFont(QF(9) " norm c" TXT_ACCENT)
-    sg.AddText("x+" CG() " yp+2 w" KW() " Center BackgroundTrans", "Кнопка")
-    sg.AddText("x+" CG() " w" SW() " Center BackgroundTrans", "1 скилл")
-    sg.AddText("x+" CG() " w" SW() " Center BackgroundTrans", "2 скилл")
-    ; под каждым биндом - сколько держать его 1-й скилл (10...70 мс)
-    Loop COMBOS {
-        SettingsRow(A_Index " бинд", "m" A_Index "t", "m" A_Index "a", "m" A_Index "b")
-        xhBtns.Push(Map())
-        ChoiceRow("мс", XH_LIST, xhBtns[A_Index], (v) => v, XhClick.Bind(A_Index), QV(2), Q(25))
-    }
-    ; спам: кнопка запуска, какую клавишу спамить, режим; ниже скорость и автовыключение
-    SettingsRow("Спам", "st", "sk", "")
-    smBtn := SBtn("x+" CG() " w" SW() " h" QV(28), "", ToggleSpamMode)
-    ChoiceRow("Спам в секунду", SPS_LIST, spsBtns, (v) => v, SpsClick, QV(4))
-    ChoiceRow("Выкл. через, с", SX_LIST, sxBtns, (v) => v ? v : "∞", SxClick, QV(2))
-
-    ; автокликер: кнопка запуска, чем кликать, режим
-    SettingsRow("Клик", "ct", "", "", QV(8))
-    cbBtn := SBtn("x+" CG() " w" SW() " h" QV(28), "", ToggleClickBtn)
-    cmBtn := SBtn("x+" CG() " w" SW() " h" QV(28), "", ToggleClickMode)
-    ChoiceRow("Кликов в секунду", CPS_LIST, cpsBtns, (v) => v, CpsClick, QV(4))
-
-    ; кнопки спрятать / закрыть - под скоростью клика
-    SettingsRow("Спрятать", "ht", "", "", QV(8))
-    SettingsRow("Закрыть", "xt", "", "")
-
-    ; редактор: галочка, а под ней - сменить фон / цвет кнопок / вернуть как было.
-    ; Строка с тремя кнопками есть всегда, при снятой галочке она спрятана, а окно короче на её высоту.
-    full := SET_W() - 2 * SM()
-    sg.SetFont(QF(10) " norm c" TXT_ACCENT)
-    edBtn := SBtn("xm y+" QV(8) " w" full " h" QV(28), "", ToggleEditor)
-    third := (full - 2 * CG()) // 3
-    sg.SetFont(QF(9))
-    edBtns := [SBtn("xm y+" QV(4) " w" third " h" QV(28), "Сменить фон", PickBg)
-        , SBtn("x+" CG() " w" third " h" QV(28), "Смена цвета", PickBtnColor)
-        , SBtn("x+" CG() " w" (full - 2 * third - 2 * CG()) " h" QV(28), "Как было", ResetLook)]
-    ED_ROW := QV(4) + QV(28)   ; на столько растёт окно, когда строка редактора открыта
-
-    ; внизу две кнопки на всю ширину
-    sg.SetFont(QF(10) " norm c" TXT_ACCENT)
-    half := (SET_W() - 2 * SM() - CG()) // 2
-    botBtns := [SBtn("xm y+" QV(10) " w" half " h" QV(28), "Сбросить всё", ResetBinds)
-        , SBtn("x+" CG() " w" half " h" QV(28), "Готово", CloseSettings)]
-
-    ; высота окна - по нижней кнопке; фон закрывает окно с открытым редактором
-    ; (пропорции сохраняем, лишнее за краем поровну; при закрытом редакторе низ просто не виден)
-    botBtns[2].GetPos(, &dy, , &dh)
-    hOpen := dy + dh + QV(8)
-    bgH := hOpen + Q(60)             ; с запасом: окно, подогнанное под высоту панели, может быть чуть выше
-    k := Max(SET_W() / natW, bgH / natH)
-    pw := Round(natW * k), ph := Round(natH * k)
-    sbg.Value := "*w" pw " *h" ph " " (hasSbg ? sbgFile : "HBITMAP:" RenderPic(pw, ph, "", "FFFFFF"))
-    sbg.Move((SET_W() - pw) // 2, (bgH - ph) // 2, pw, ph)
-    sbgBox := [hasSbg ? sbgFile : "", (SET_W() - pw) // 2, (bgH - ph) // 2, pw, ph]   ; для уголков рамки
-
-    SetEditorLook()
-    BOT_Y0 := dy - ED_ROW            ; где "Сбросить всё / Готово" при закрытом редакторе
-    SetTimer EdStep, 0               ; окно новое - старая анимация больше не нужна
-    edP := edShown := EDITOR
-    if !EDITOR {
-        for eb in edBtns
-            eb.Visible := false
-        for bb in botBtns
-            bb.Move(, BOT_Y0)
-    }
-    SET_BASE := hOpen - ED_ROW       ; высота при закрытом редакторе (FitSettings может подогнать под панель)
-    SET_H := SET_BASE + (EDITOR ? ED_ROW : 0)
-    sg.OnEvent("Close", CloseSettings)
-    sg.OnEvent("Size", WinSized)
-    AddFrame(sg, Q(3), sbg, () => sbgBox)
-}
-
-; галочка редактора: ☑ и темнее, когда включён
-SetEditorLook() {
-    edBtn.Text := (EDITOR ? "☑" : "☐") "  Редактор"
-    edBtn.Opt("Background" (EDITOR ? SET_ACTIVE : SET_COLOR))
-    edBtn.Redraw()
-}
-
-; строка выбора из списка (скорость спама/клика, автовыключение): подпись и 5 кнопок, выбранная темнее
-; btns - Map значение → кнопка (для RefreshSettings), show - как подписать кнопку, fn(v) - клик
-ChoiceRow(title, list, btns, show, fn, gap, bw := 0) {   ; bw - ширина кнопки (0 = обычная, под 5 штук)
-    sg.SetFont(QF(9) " bold c" TXT_ACCENT, "Segoe UI")
-    sg.AddText("xm y+" gap " w" Q(106) " h" QV(24) " 0x200 BackgroundTrans", title)
-    sg.SetFont(QF(9) " norm c" TXT_ACCENT)
-    for i, v in list
-        btns[v] := SBtn((i = 1 ? "x+" CG() " yp-1" : "x+" Q(2)) " w" (bw ? bw : Q(36)) " h" QV(26), show(v), fn.Bind(v))
-}
-
-; строка "Размер ...": подпись и кнопки 100%...200%, выбранная темнее
-ScaleRow(title, cur, fn, first) {
-    sg.SetFont(QF(9) " bold c" TXT_ACCENT, "Segoe UI")
-    sg.AddText("xm " (first ? "ym" : "y+" QV(4)) " w" Q(100) " h" QV(24) " 0x200 BackgroundTrans", title)
-    sg.SetFont(QF(9) " norm c" TXT_ACCENT)
-    for i, v in SCALES {
-        b := SBtn((i = 1 ? "x+" CG() " yp-1" : "x+" Q(2)) " w" Q(37) " h" QV(26), v "%", fn.Bind(v))
-        if (v = cur)
-            b.Opt("Background" SET_ACTIVE)
-    }
-}
-
-; кнопки настроек - в тон кнопкам панели (SET_COLOR / SET_ACTIVE считаются из цвета кнопок, см. "вид");
-; обычные кнопки Windows подсвечиваются синим, поэтому свои
-SBtn(opts, text, fn) {
-    b := sg.AddText(opts " Center 0x200 +E0x80000 Background" SET_COLOR, text)
-    SBtnLayer(b)
-    b.OnEvent("Click", fn)
-    b.OnEvent("DoubleClick", fn)   ; чтобы быстрые клики не терялись
-    setBtns.Push(b)
-    return b
-}
-
-SettingsRow(title, kt, ka, kb, gap := 0) {   ; gap - отступ сверху (0 = обычный)
-    sg.SetFont(QF(10) " norm c" TXT_ACCENT)
-    sg.AddText("xm y+" (gap ? gap : QV(2)) " w" LW() " h" QV(28) " 0x200 BackgroundTrans", title)
-    sg.SetFont(QF(9))
-    MakeCap(kt, "x+" CG() " w" KW() " h" QV(28))
-    if (ka != "")
-        MakeCap(ka, "x+" CG() " w" SW() " h" QV(28))
-    if (kb != "")
-        MakeCap(kb, "x+" CG() " w" SW() " h" QV(28))
-}
-
-MakeCap(slot, opts) {
-    b := SBtn(opts, "", (*) => StartCapture(slot))
-    if IsTrigger(slot)    ; правый клик по кнопке запуска - убрать бинд
-        b.OnEvent("ContextMenu", (*) => ClearBind(slot))
-    capBtns[slot] := b
-}
-
-RefreshSettings() {
-    ; (не "b": в AHK имена без учёта регистра, b - это глобальная B с биндами)
-    for slot, sb in capBtns {
-        sb.Text := (slot = capturing) ? "жми…" : SlotLabel(slot)
-        sb.Opt("Background" ((slot = capturing) ? SET_ACTIVE : SET_COLOR))
-        sb.Redraw()
-        RoundSBtn(sb)   ; смена цвета сбивает слой и скругление - включаем заново
-    }
-    cbBtn.Text := ClickName()
-    cmBtn.Text := (B["cm"] = "hold") ? "держать" : "вкл/выкл"
-    smBtn.Text := (B["sm"] = "hold") ? "держать" : "вкл/выкл"
-    RoundSBtn(cbBtn), RoundSBtn(cmBtn), RoundSBtn(smBtn)
-    rows := Map("cps", cpsBtns, "sps", spsBtns, "sx", sxBtns)
-    for i, hb in xhBtns
-        rows["m" i "h"] := hb
-    for slot, btns in rows
-        for v, sb in btns {
-            sb.Opt("Background" ((v = B[slot]) ? SET_ACTIVE : SET_COLOR))
-            sb.Redraw()
-            RoundSBtn(sb)
-        }
-}
-
-CloseSettings(*) {
-    CancelCapture()
-    sg.Hide()
-}
-
-ScaleClick(v, *) {
-    if (v = SCALE) {          ; панель уже такая, а настройки другого размера - "оба вместе": подгоняем настройки
-        if (v != SSCALE)
-            SetScaleClick(v)
-        return
-    }
-    IniWrite v, INI, "Main", "Scale"
-    IniWrite v, INI, "Main", "SetScale"       ; настройки - тот же процент
-    IniWrite 1, INI, "Main", "OpenSettings"   ; после перезапуска снова открыть настройки
-    SavePanelPos()
-    Reload
-}
-
-; размер настроек: пересоздаём только окно настроек на том же месте
-SetScaleClick(v, *) {
-    global SSCALE
-    if (v = SSCALE)
-        return
-    SSCALE := v
-    IniWrite v, INI, "Main", "SetScale"
-    RebuildSettings()
-}
-
-; ---------- редактор: фон и цвет кнопок ----------
-global EDITOR := IniRead(INI, "Main", "Editor", 0) ? 1 : 0
-
-; галочка редактора: окно плавно растёт/уменьшается, кнопки "Сбросить всё / Готово" съезжают,
-; три кнопки редактора плавно проявляются/гаснут. Окно не пересоздаётся.
-; Анимация идёт таймером (EdStep), поэтому клик в любой момент просто разворачивает её с текущего места -
-; ничего не теряется и не залипает, сколько ни кликай.
-ToggleEditor(*) {
-    global EDITOR, SET_H, edLast
-    CancelCapture()
-    EDITOR := !EDITOR
-    IniWrite EDITOR ? 1 : 0, INI, "Main", "Editor"
-    SetEditorLook()
-    RoundSBtn(edBtn)
-    SET_H := SET_BASE + (EDITOR ? ED_ROW : 0)   ; высота, к которой придём
-    if EDITOR
-        for eb in edBtns
-            if !eb.Visible {
-                Fade(eb, 0)
-                eb.Visible := true
-            }
-    edLast := A_TickCount
-    SetTimer EdStep, 10
-}
-
-EdStep() {
-    global edP, edShown, edLast
-    DUR := 200                                  ; мс на полный ход
-    try {
-        now := A_TickCount
-        edP := Max(0, Min(1, edP + (EDITOR ? 1 : -1) * (now - edLast) / DUR))
-        edLast := now
-        e := edP * edP * (3 - 2 * edP)          ; плавно разгоняется и плавно тормозит
-
-        ; высота окна в настоящих пикселях через SetWindowPos без сдвига
-        ; (sg.Move(, , , h) с пропущенными X/Y уносил окно далеко за экран).
-        ; Считаем её каждый раз заново от раскладки кнопок, а не от текущей высоты - так ничего не "уползает".
-        rc := Buffer(16), cr := Buffer(16)
-        DllCall("user32\GetWindowRect", "Ptr", sg.Hwnd, "Ptr", rc)
-        DllCall("user32\GetClientRect", "Ptr", sg.Hwnd, "Ptr", cr)
-        ow := NumGet(rc, 8, "Int") - NumGet(rc, 0, "Int")
-        frame := NumGet(rc, 12, "Int") - NumGet(rc, 4, "Int") - NumGet(cr, 12, "Int")   ; заголовок + рамка
-        closedH := Round(SET_BASE * A_ScreenDPI / 96)                                     ; внутренняя высота при закрытом
-        DllCall("user32\SetWindowPos", "Ptr", sg.Hwnd, "Ptr", 0, "Int", 0, "Int", 0
-            , "Int", ow, "Int", frame + closedH + Round(ED_ROW * A_ScreenDPI / 96 * e), "UInt", 0x16)   ; NOMOVE | NOZORDER | NOACTIVATE
-        edShown := e
-        for bb in botBtns
-            bb.Move(, BOT_Y0 + Round(ED_ROW * e))
-        for eb in edBtns
-            Fade(eb, Round(255 * e))
-
-        if (edP = (EDITOR ? 1 : 0)) {           ; доехали
-            SetTimer EdStep, 0
-            if !EDITOR
-                for eb in edBtns
-                    eb.Visible := false
-            ; прозрачные подписи поверх картинки после анимации пропадают - перерисовываем окно целиком
-            ; (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW), потом заново скругляем кнопки
-            DllCall("user32\RedrawWindow", "Ptr", sg.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x185)
-            for sb in setBtns
-                if sb.Visible
-                    RoundSBtn(sb)
-        }
-    } catch {
-        SetTimer EdStep, 0                      ; окно настроек закрыли/пересоздали посреди анимации
-    }
-}
-
-; непрозрачность кнопки настроек 0-255 (кнопки настроек в своём слое, см. SBtnLayer)
-Fade(ctl, alpha) {
-    DllCall("user32\SetLayeredWindowAttributes", "Ptr", ctl.Hwnd, "UInt", 0, "UChar", alpha, "UInt", 2)
-    DllCall("user32\RedrawWindow", "Ptr", ctl.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x105)
-}
-
-; панель собрана с этими цветами/фоном - проще перезапуститься (как при смене размера), настройки откроются снова
-ReloadToSettings() {
-    IniWrite 1, INI, "Main", "OpenSettings"
-    SavePanelPos()
-    Reload
-}
-
-PickBg(*) {
-    CancelCapture()          ; иначе в окне выбора файла не печатается (назначение клавиши глотает все нажатия)
-    sg.Opt("+OwnDialogs")
-    f := FileSelect(1, , "Картинка для фона панели", "Картинки (*.png; *.jpg; *.jpeg; *.bmp; *.gif)")
-    if (f = "")
-        return
-    SplitPath f, , , &ext
-    dst := A_ScriptDir "\custom-bg." ext
-    if (f != dst) {          ; копия рядом со скриптом - чтобы фон не пропал, если исходник удалят
-        try {
-            FileCopy f, dst ".tmp", true
-            Loop Files A_ScriptDir "\custom-bg.*"
-                if (A_LoopFileFullPath != dst ".tmp")
-                    FileDelete A_LoopFileFullPath
-            FileMove dst ".tmp", dst, true
-        } catch {
-            MsgBox "Не получилось скопировать картинку рядом со скриптом.", "pomimakro", "Icon! Owner" sg.Hwnd
-            return
-        }
-    }
-    IniWrite "custom-bg." ext, INI, "Main", "Bg"
-    ReloadToSettings()
-}
-
-; RRGGBB <-> COLORREF (в Windows порядок BBGGRR)
-RGB2CR(c) => (Integer("0x" SubStr(c, 5, 2)) << 16) | (Integer("0x" SubStr(c, 3, 2)) << 8) | Integer("0x" SubStr(c, 1, 2))
-CR2RGB(cr) => Format("{:02X}{:02X}{:02X}", cr & 0xFF, (cr >> 8) & 0xFF, (cr >> 16) & 0xFF)
-
-; стандартное окно выбора цвета Windows; внизу слева готовые пастельные варианты
-PickBtnColor(*) {
-    static cust := 0
-    CancelCapture()
-    if !cust {
-        cust := Buffer(64, 0)
-        for i, c in ["CDB8F0", "F4B6D2", "B8D4F4", "B8EED6", "F6E3B4", "F4BCBC", "D6D6DE", "8E6FD0"]
-            NumPut("UInt", RGB2CR(c), cust, (i - 1) * 4)
-    }
-    cc := Buffer(9 * A_PtrSize, 0)               ; CHOOSECOLORW
-    NumPut("UInt", cc.Size, cc, 0)
-    NumPut("Ptr", sg.Hwnd, cc, A_PtrSize)        ; окно-хозяин
-    NumPut("UInt", RGB2CR(BTN_COLOR), cc, 3 * A_PtrSize)
-    NumPut("Ptr", cust.Ptr, cc, 4 * A_PtrSize)
-    NumPut("UInt", 0x3, cc, 5 * A_PtrSize)       ; CC_RGBINIT | CC_FULLOPEN
-    if !DllCall("comdlg32\ChooseColorW", "Ptr", cc)
-        return                                   ; нажали "Отмена"
-    IniWrite CR2RGB(NumGet(cc, 3 * A_PtrSize, "UInt")), INI, "Main", "BtnColor"
-    ReloadToSettings()
-}
-
-; вернуть родной фон и фиолетовые кнопки
-ResetLook(*) {
-    CancelCapture()
-    IniDelete INI, "Main", "BtnColor"
-    IniDelete INI, "Main", "Bg"
-    Loop Files A_ScriptDir "\custom-bg.*"
-        try FileDelete A_LoopFileFullPath
-    ReloadToSettings()
-}
-
-; пересоздать окно настроек на том же месте (после смены размера настроек или галочки редактора)
-RebuildSettings() {
-    CancelCapture()
-    sg.GetPos(&x, &y)
-    NewSettings()
-    FitVK()                  ; вернулись на процент панели - снова ровно с панель по высоте
-    RefreshSettings()
-    sg.Show("x" x " y" y " w" SET_W() " h" SET_H)
-    for b in setBtns
-        RoundSBtn(b)
-}
-
-; изменили что-то в автоклике/биндах - сохранить и обновить всё
+; изменили что-то в биндах - сохранить и обновить всё
 BindsChanged() {
     SaveBinds()
     ApplyBinds()
     UpdateLabels()
-    if sg
-        RefreshSettings()
 }
 
 ToggleClickBtn(*) {
@@ -1848,6 +2283,7 @@ ToggleClickMode(*) {
     B["cm"] := (B["cm"] = "hold") ? "toggle" : "hold"
     BindsChanged()
 }
+SetClickMode(m) => (B["cm"] != m) ? ToggleClickMode() : 0
 
 CpsClick(v, *) {
     B["cps"] := String(v)
@@ -1859,6 +2295,7 @@ ToggleSpamMode(*) {
     B["sm"] := (B["sm"] = "hold") ? "toggle" : "hold"
     BindsChanged()
 }
+SetSpamMode(m) => (B["sm"] != m) ? ToggleSpamMode() : 0
 
 SpsClick(v, *) {
     B["sps"] := String(v)    ; идущий спам подхватит новую скорость со следующего нажатия
@@ -1897,6 +2334,7 @@ ResetBinds(*) {
         B[k] := v
     BindsChanged()
 }
+
 
 ; --- назначение клавиши: ждём следующее нажатие ---
 StartCapture(slot) {
@@ -1959,8 +2397,7 @@ FinishCapture(code, name) {
         B[slot] := code, B[slot "n"] := name
         BindsChanged()
     }
-    if sg
-        RefreshSettings()
+    Invalidate()                               ; чип перестаёт писать "жми…"
 }
 
 CancelCapture() {
@@ -1987,7 +2424,6 @@ CancelCapture() {
 ; "Применить": качаются только изменившиеся файлы, каждый сверяется по SHA-256; заменяются, только когда
 ; скачались все (если что-то не вышло - всё остаётся как было), потом перезапуск.
 ; macros.ini не трогается никогда: ключ, бинды, размер, цвет и фон остаются - ключ после обновления не спрашивается.
-global UPD_PURPLE := "8B5CF6"   ; кнопка "Применить"
 global updInfo := 0, updReq := 0, updStart := 0, updManual := false, updBusy := false
 global updGui := 0, updText := 0, updBtn := 0
 
@@ -2154,14 +2590,14 @@ UpdBanner(title, text, btnText, btnFn := 0, later := false) {
     CloseUpdBanner()
     W := P(280), M := P(16), IW := W - 2 * M
     ug := Gui("-Caption +AlwaysOnTop +ToolWindow +Owner" g.Hwnd, "pomimakro — обновление")
-    ug.BackColor := "F4EEFC"
+    ug.BackColor := "17121F"                   ; тёмная, в тон панели
     ug.MarginX := M, ug.MarginY := P(14)
-    ug.SetFont(FS(11) " bold c" TXT_ACCENT, "Segoe UI")
+    ug.SetFont(FS(11) " bold cF4F1FA", "Segoe UI")
     ug.AddText("w" IW " Center", title)
-    ug.SetFont(FS(9) " norm c4A4060")
+    ug.SetFont(FS(9) " norm cB3ABC6")
     updText := ug.AddText("w" IW " Center y+" P(4) " r" Max(2, StrSplit(text, "`n").Length), text)
     ug.SetFont(FS(10) " bold cFFFFFF")
-    updBtn := ug.AddText("w" IW " h" P(32) " y+" P(10) " Center 0x200 +E0x80000 Background" UPD_PURPLE, btnText)
+    updBtn := ug.AddText("w" IW " h" P(32) " y+" P(10) " Center 0x200 +E0x80000 Background" ACCENT, btnText)
     updBtn.OnEvent("Click", btnFn ? btnFn : CloseUpdBanner)
     if later {
         ug.SetFont(FS(9) " norm c" TXT_ACCENT)
@@ -2223,24 +2659,9 @@ A_TrayMenu.Default := "Открыть панель"
 A_TrayMenu.ClickCount := 1
 
 ApplyBinds()
-; после перезапуска (смена размера/цвета/фона) - на прежнее место, иначе по центру
-panX := IniRead(INI, "Main", "PanelX", ""), panY := IniRead(INI, "Main", "PanelY", "")
-IniDelete INI, "Main", "PanelX"
-IniDelete INI, "Main", "PanelY"
-if !(IsInteger(panX) && IsInteger(panY) && OnSomeMonitor(panX, panY))   ; монитор отключили и т.п. - по центру
-    panX := panY := ""
-g.Show((panX != "" && panY != "" ? "x" panX " y" panY " " : "") "w" BG_W " h" WIN_H)
-Loop COMBOS                               ; цвета кнопок - уже после показа окна
-    SetLook(comboOn[A_Index], false), SetLook(comboOff[A_Index], true)
-UpdateUI()
-RoundAll()
+UiInit()                                  ; панель - на прежнее место (если монитор на месте), иначе по центру
 UpdateLabels()
-ShowPanel()
-
-if IniRead(INI, "Main", "OpenSettings", 0) {
-    IniDelete INI, "Main", "OpenSettings"
-    ShowSettings()
-}
+SetTimer StatTick, 1000                   ; история нажатий для вкладки "Монитор"
 
 UpdAfterStart()
 SetTimer () => CheckUpdate(), -2000
