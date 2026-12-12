@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 27     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 28     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -2362,7 +2362,7 @@ DrawSettings(y) {
     y += 36 + 22 + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
-    ch := 72 + 46 + 46 + 74 + 44 + 4
+    ch := 72 + 46 + 46 + 74 + 52 + 44 + 44 + 4
     GlassCard(x, y, w, ch)
     ry := y + 4
     Txt("Цвет", x + 16, ry + 2, 200, 26, ARGB(TEXT1), 12.5)
@@ -2388,6 +2388,18 @@ DrawSettings(y) {
         , (SEASON = 5) ? 1 : (SEASON = 0) ? 6 : SEASON + 1, (j) => SetSeason([5, 1, 2, 3, 4, 0][j])
         , "Оформление: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
     ry += 74
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    vcl := (OVL && SEASON) ? TEXT1 : TEXT3
+    Txt("Визуалы в игре", x + 16, ry + 8, 230, 20, ARGB(SEASON ? TEXT1 : TEXT3), 12.5)
+    Txt(SEASON ? "снег, сакура, листья, тянки — поверх Roblox" : "сначала выбери время года выше", x + 16, ry + 27, 270, 16, ARGB(TEXT3), 10.5)
+    Toggle("gamefx", x + w - 14 - 40, ry + 15, OVL, () => ToggleGameFx()
+        , "То же, что падает на панели, — прямо на экране игры. Кликам и камере не мешает, видно только в Roblox")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
+    Seg("gamefxamt", x + w - 14 - 226, ry + 8, 226, 28, ["Мало", "Средне", "Много"], OVL_AMT
+        , (j) => SetGameFxAmt(j), "Сколько снежинок / листьев / тянок на экране игры")
+    ry += 44
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Поверх всех окон", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
     Toggle("pin2", x + w - 14 - 40, ry + 11, PIN, () => TogglePin(), "Панель всегда сверху (то же, что булавка в шапке)")
@@ -2541,9 +2553,14 @@ DrawOverlay() {
 Sea() => SEASON
 
 ; частица текущего сезона; top - появляется у края (сверху, а искорки лета - снизу)
-NewPart(top := false) {
-    s := partsSea, p := {ph: Random(0.0, 6.28), sp: Random(0.5, 1.5), rot: Random(0.0, 360.0)}
-    p.x := Random(0.0, UI_W), p.y := Random(0.0, UI_H)
+; W, H, s - для слоя поверх игры (у него свой размер и сезон); girlPct - сколько из частиц тянки (%)
+NewPart(top := false, W := 0, H := 0, s := -1, girlPct := 15) {
+    if !W
+        W := UI_W, H := UI_H
+    if (s < 0)
+        s := partsSea
+    p := {ph: Random(0.0, 6.28), sp: Random(0.5, 1.5), rot: Random(0.0, 360.0)}
+    p.x := Random(0.0, W), p.y := Random(0.0, H)
     if (s = 1) {                                       ; снежинка
         p.r := Random(0.7, 2.4), p.v := 9 + p.r * 10, p.sw := Random(3.0, 9.0)
     } else if (s = 2) {                                ; лепесток сакуры
@@ -2558,7 +2575,7 @@ NewPart(top := false) {
         p.r := p.heart ? Random(2.6, 4.6) : Random(2.0, 3.6), p.v := p.heart ? Random(10.0, 22.0) : Random(6.0, 12.0)
         p.sw := Random(6.0, 12.0)
         p.c := p.heart ? ["F9A8D4", "F472B6", "E879F9", ACC_L][Random(1, 4)] : ["FFFFFF", "FDE68A", "FBCFE8"][Random(1, 3)]
-        if (Random(1, 100) <= 15)                      ; маленькая падающая тянка
+        if (Random(1, 100) <= girlPct)                 ; маленькая падающая тянка
             p.girl := Random(0, 99), p.r := Random(8.0, 11.0), p.v := Random(12.0, 20.0)
     } else {                                           ; осенний лист
         p.r := Random(4.0, 7.5), p.v := Random(16.0, 32.0), p.sw := Random(10.0, 20.0)
@@ -2566,7 +2583,7 @@ NewPart(top := false) {
         p.c := ["F97316", "EA580C", "DC2626", "EAB308", "B45309"][Random(1, 5)]
     }
     if top
-        p.y := (p.v > 0) ? Random(-16.0, -6.0) : UI_H + Random(4.0, 14.0)
+        p.y := (p.v > 0) ? Random(-16.0, -6.0) - (p.HasOwnProp("girl") ? p.r * 2 : 0) : H + Random(4.0, 14.0)
     return p
 }
 
@@ -2594,21 +2611,27 @@ DrawParts() {
     path := RRPath(1, 1, UI_W - 2, UI_H - 2, 15)
     DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 0)
     DllCall("gdiplus\GdipDeletePath", "Ptr", path)
-    for p in FLAKES {
+    for p in FLAKES
+        DrawPart(p, partsSea)
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+}
+
+; одна частица сезона s; ov - на слое поверх игры (тянки - из своих заготовок, без ZK панели)
+DrawPart(p, s, ov := false) {
         px := p.x + Sin(p.ph) * p.sw
-        if (partsSea = 1)
+        if (s = 1)
             Ellipse(px, p.y, p.r * 2, p.r * 2, ARGB("FFFFFF", 60 + 90 * p.r / 2.4))
-        else if (partsSea = 2) {
+        else if (s = 2) {
             rs := RotBegin(px, p.y, p.rot, 0.55 + 0.45 * Abs(Cos(p.ph * 1.3)))
             Ellipse(-p.r, -p.r * 0.55, p.r * 2, p.r * 1.1, ARGB(p.c, 215))
             RotEnd(rs)
-        } else if (partsSea = 3) {
+        } else if (s = 3) {
             a := 0.35 + 0.65 * (0.5 + 0.5 * Sin(p.ph * 3))
             Ellipse(px - p.r * 2.2, p.y - p.r * 2.2, p.r * 4.4, p.r * 4.4, ARGB(p.c, 45 * a))
             Ellipse(px - p.r, p.y - p.r, p.r * 2, p.r * 2, ARGB(p.c, 230 * a))
-        } else if (partsSea = 5) {
+        } else if (s = 5) {
             if p.HasOwnProp("girl")
-                Tyan(p.girl, px, p.y, p.r * 2, Sin(p.ph * 1.2) * 25)
+                ov ? OvTyan(p.girl, px, p.y, p.r * 2, Sin(p.ph * 1.2) * 25) : Tyan(p.girl, px, p.y, p.r * 2, Sin(p.ph * 1.2) * 25)
             else if p.heart {
                 rs := RotBegin(px, p.y, Sin(p.ph * 1.4) * 22)
                 Heart(0, 0, p.r, ARGB(p.c, 225))
@@ -2617,8 +2640,160 @@ DrawParts() {
                 Star4(px, p.y, p.r * (0.6 + 0.4 * Abs(Sin(p.ph * 2.5))), ARGB(p.c, 120 + 120 * Abs(Sin(p.ph * 2.5))))
         } else
             Leaf(px, p.y, p.r, p.rot, p.c, Cos(p.ph * 1.7))   ; переворачивается, пока падает
+}
+
+; ---------- визуалы в игре: те же снег / сакура / искорки / листья / тянки поверх окна Roblox ----------
+; Отдельное прозрачное окно ровно поверх Roblox: мышь проходит насквозь, фокус не берёт, в игру не лезет
+; (как плашки). Видно, только пока активен Roblox; ушёл в другое окно - прячется.
+; Рисует свой таймер OvTick (~30 кадров/с); общий DG он сохраняет и возвращает - как Tip,
+; а перед каждой частицей ставит свой (если посередине влезет кадр панели).
+global OVL := (IniRead(INI, "Main", "GameFx", 1) != "0")   ; вкл/выкл
+global OVL_AMT := IniInt("Main", "GameFxAmt", 2)           ; 1 мало, 2 средне, 3 много
+if (OVL_AMT < 1 || OVL_AMT > 3)
+    OVL_AMT := 2
+global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: []}
+
+OvK() => A_ScreenDPI / 96 * 1.7                ; единица частиц на экране игры (крупнее, чем на панели)
+
+OvMake(W, H) {
+    OvFree()
+    bi := Buffer(40, 0), bits := 0, bmp := 0, gg := 0
+    NumPut("UInt", 40, "Int", W, "Int", -H, "UShort", 1, "UShort", 32, bi)
+    OV.dc := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
+    OV.bm := DllCall("CreateDIBSection", "Ptr", OV.dc, "Ptr", bi, "UInt", 0, "Ptr*", &bits, "Ptr", 0, "UInt", 0, "Ptr")
+    OV.old := DllCall("SelectObject", "Ptr", OV.dc, "Ptr", OV.bm, "Ptr")
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", W, "Int", H, "Int", W * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &bmp)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &gg)
+    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gg, "Int", 4)
+    DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gg, "Int", 4)
+    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", gg, "Int", 6)
+    OV.bmp := bmp, OV.g := gg, OV.w := W, OV.h := H
+}
+
+OvFree() {
+    if !OV.dc
+        return
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", OV.g)
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", OV.bmp)
+    DllCall("SelectObject", "Ptr", OV.dc, "Ptr", OV.old)
+    DllCall("DeleteObject", "Ptr", OV.bm)
+    DllCall("DeleteDC", "Ptr", OV.dc)
+    OV.dc := 0, OV.w := 0, OV.h := 0
+}
+
+OvHide() {
+    if (ovG && OV.shown)
+        ovG.Hide()
+    OV.shown := false, OV.last := 0
+}
+
+; частицы на весь экран игры: на панели их 18-44, тут площадь в разы больше
+OvInit(s) {
+    k := OvK(), W := OV.w / k, H := OV.h / k
+    n := Round([60, 34, 44, 18, 36][s] * W * H / (1280 * 720) * [0.5, 1, 1.8][OVL_AMT])
+    OV.parts := [], OV.sea := s, OV.amt := OVL_AMT
+    Loop Max(6, n)
+        OV.parts.Push(OvPart(false, W, H, s))
+}
+OvPart(top, W, H, s) {
+    p := NewPart(top, W, H, s, 22)
+    if p.HasOwnProp("girl")                          ; падающие тянки в игре - покрупнее
+        p.r *= 1.7, p.y -= top ? p.r : 0
+    return p
+}
+
+OvTick() {
+    global DG, ovG
+    hw := 0, s := Sea()
+    try hw := WinActive("ahk_exe " RB_EXE)
+    if (!OVL || !s || !hw || DllCall("user32\IsIconic", "Ptr", hw)) {
+        OvHide()
+        if (!OVL || !s)
+            OvFree()
+        SetTimer OvTick, 300
+        return
     }
-    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    x := y := w := h := 0
+    try WinGetClientPos(&x, &y, &w, &h, "ahk_id " hw)
+    if (w < 200 || h < 150) {
+        OvHide()
+        SetTimer OvTick, 300
+        return
+    }
+    if !ovG
+        ovG := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08080020 -DPIScale")   ; layered, не активируется, мышь насквозь
+    if (OV.w != w || OV.h != h || !OV.dc)
+        OvMake(w, h), OV.sea := -1
+    if (OV.sea != s || OV.amt != OVL_AMT)
+        OvInit(s)
+    t := A_TickCount, dt := OV.last ? Min(t - OV.last, 100) : 33
+    OV.last := t
+    k := OvK(), uw := w / k, uh := h / k            ; (в AHK W и w - одна переменная!)
+    for i, p in OV.parts {
+        p.y += p.v * dt / 1000
+        p.ph += p.sp * dt / 1000
+        if p.HasOwnProp("vr")
+            p.rot += p.vr * dt / 1000
+        if ((p.v > 0 && p.y > uh + 30) || (p.v < 0 && p.y < -30))
+            OV.parts[i] := OvPart(true, uw, uh, s)
+    }
+    sv := DG
+    DllCall("gdiplus\GdipGraphicsClear", "Ptr", OV.g, "UInt", 0)
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", OV.g, "Float", k, "Float", k, "Int", 0)
+    for p in OV.parts {
+        DG := OV.g
+        DrawPart(p, s, true)
+    }
+    DG := sv
+    pt := Buffer(8), sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4)
+    NumPut("Int", x, "Int", y, pt), NumPut("Int", w, "Int", h, sz)
+    NumPut("UChar", 0, "UChar", 0, "UChar", 255, "UChar", 1, bl)
+    DllCall("UpdateLayeredWindow", "Ptr", ovG.Hwnd, "Ptr", 0, "Ptr", pt, "Ptr", sz, "Ptr", OV.dc, "Ptr", src, "UInt", 0, "Ptr", bl, "UInt", 2)
+    if !OV.shown {
+        ovG.Show("NA")
+        OV.shown := true
+    }
+    SetTimer OvTick, 33
+}
+
+; тянка для слоя в игре: заранее уменьшенные копии (64 пикс.) - рисовать каждый кадр дёшево
+OvTyan(i, cx, cy, size, ang := 0) {
+    static cache := 0
+    pool := TyanPool()
+    if !pool.Length
+        return
+    if !cache {
+        cache := []
+        for t in pool {
+            kk := 64 / Max(t[2], t[3]), sw := Max(1, Round(t[2] * kk)), sh := Max(1, Round(t[3] * kk)), sm := 0, sg := 0
+            DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", sw, "Int", sh, "Int", 0, "Int", 0xE200B, "Ptr", 0, "Ptr*", &sm)
+            DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", sm, "Ptr*", &sg)
+            DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", sg, "Int", 7)
+            DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", sg, "Int", 4)
+            DllCall("gdiplus\GdipDrawImageRectI", "Ptr", sg, "Ptr", t[1], "Int", 0, "Int", 0, "Int", sw, "Int", sh)
+            DllCall("gdiplus\GdipDeleteGraphics", "Ptr", sg)
+            cache.Push([sm, sw, sh])
+        }
+    }
+    t := cache[Mod(Integer(i), cache.Length) + 1]
+    kk := size / Max(t[2], t[3])
+    rs := RotBegin(cx, cy, ang)
+    DrawImg(t[1], -t[2] * kk / 2, -t[3] * kk / 2, t[2] * kk, t[3] * kk)
+    RotEnd(rs)
+}
+
+ToggleGameFx() {
+    global OVL := !OVL
+    try IniWrite OVL ? 1 : 0, INI, "Main", "GameFx"
+    Tip(OVL ? "Визуалы в игре включены" : "Визуалы в игре выключены")
+    Invalidate()
+}
+SetGameFxAmt(j) {
+    global OVL_AMT := j, OVL := true
+    try IniWrite j, INI, "Main", "GameFxAmt"
+    try IniWrite 1, INI, "Main", "GameFx"
+    Invalidate()
 }
 
 ; повернуть (и сжать по x) всё, что рисуется дальше, вокруг точки x, y; потом RotEnd
@@ -4061,6 +4236,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [28, "Визуалы в игре: снег, сакура, искорки, листья или тянки падают прямо на экране Roblox — по выбранному времени года. Кликам не мешают; выключить или сделать меньше — в настройках, «Оформление»"],
     [26, "Окно ключа: вставленный ключ теперь видно в поле; если вставили несколько раз подряд — всё равно примется"],
     [25, "Ключ спрашивается у всех, кто его ещё не вводил"],
     [24, "Пробных запусков без ключа теперь 2 (по 15 минут)"],
@@ -4265,6 +4441,7 @@ UiInit()                                  ; панель - на прежнее �
 UpdateLabels()
 SetTimer StatTick, 1000                   ; история нажатий для вкладки "Монитор"
 SetTimer AfkTick, 20000                   ; анти-АФК (сам ничего не делает, пока выключен)
+SetTimer OvTick, 300                      ; визуалы в игре: снег, листья, тянки поверх Roblox
 HotIf ChatCond                            ; пауза в чате - только в окне Roblox; ~ - клавиши идут в игру как обычно
 for hk in ["~sc035", "~NumpadDiv"]        ; "/" (и на цифровом блоке) открывает чат
     Hotkey hk, ChatOpen
