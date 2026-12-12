@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 6     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 7     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -748,6 +748,7 @@ global SEASON := IniInt("Main", "Season", (IniRead(INI, "Main", "Festive", 1) = 
 if (SEASON < 0 || SEASON > 5)
     SEASON := 5
 global partsSea := -1                                            ; для какого сезона сейчас частицы
+global TYAN_SEED := Random(1, 99999)                             ; раскладка тянок: новая при каждом запуске и по клику на "Тянки"
 global PIN := (IniRead(INI, "Main", "Pin", 0) = "1")             ; поверх всех окон
 global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки
 if (curTab < 1 || curTab > 3)
@@ -886,6 +887,10 @@ BuildBg() {
         if (sn = 3)                               ; летом - солнце из правого верхнего угла
             Loop 7
                 Ellipse(UI_W - 30 - A_Index * 22, -30 - A_Index * 22, A_Index * 44, A_Index * 44, ARGB("FFD166", 9))
+        if (sn = 5)                               ; тянки, раскиданные по всему фону
+            Loop 10
+                Tyan(Floor(Rh(500 + A_Index) * 997), Rh(600 + A_Index) * UI_W, 40 + Rh(700 + A_Index) * (UI_H - 60)
+                    , 44 + Rh(800 + A_Index) * 40, (Rh(900 + A_Index) - 0.5) * 60)
     }
     DllCall("gdiplus\GdipDeleteGraphics", "Ptr", tg)
     ; на окно - скруглённым прямоугольником со сглаживанием (обрезка по контуру дала бы "лесенку")
@@ -1323,6 +1328,7 @@ DrawMaster() {
     x := 14, y := 54, w := 344, h := 66
     hv := HoverT("master"), on := Anim("master", MASTER ? 1 : 0)
     Box(x, y, w, h, 16, ARGB(CARD, 205), MixARGB(ARGB("FFFFFF", 26 + 30 * hv), ARGB(ACCENT, 150 + 70 * hv), on), 1.2)
+    TyanUnder(x + 80, y, w - 80, h, 7)                 ; не на шаре-кнопке
     ox := 26, oy := 65, d := 44                    ; шар-кнопка (центр 48, 87 - там же пульс в DrawOverlay)
     if (on > 0.01)
         Ellipse(ox - 5, oy - 5, d + 10, d + 10, ARGB(ACCENT, 55 * on))
@@ -1462,6 +1468,7 @@ SnowCap(x, y, w, seed) {
 CardBox(row, x, y, w, h, title, status, scol, seed) {
     active := (row = "s" && spamming) || (row = "c" && clicking)
     Box(x, y, w, h, 14, ARGB(CARD, 205), ARGB(active ? ACCENT : "FFFFFF", active ? 160 : 22), 1)
+    TyanUnder(x, y, w, h, seed)
     Txt(title, x + 16, y + 10, 200, 18, ARGB(TEXT3), 10.5, 1)
     Ellipse(x + w - 22, y + 16, 6, 6, ARGB(scol))
     Txt(status, x + w - 230, y + 10, 204, 18, ARGB(scol), 11, 0, 2)
@@ -1571,6 +1578,7 @@ DrawMonitor(y) {
         , ["Комбо 1 · 2 · 3", combos, TEXT1]]
     ch := rows.Length * 32 + 10
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
+    TyanUnder(x, y, w, ch, 9)
     ry := y + 5
     for i, r in rows {
         Txt(r[1], x + 16, ry, 160, 32, ARGB(TEXT2), 12)
@@ -1700,6 +1708,7 @@ DrawSettings(y) {
     rows := [["Вкл / выкл макрос", "mt"], ["Спрятать / показать панель", "ht"], ["Закрыть pomimakro", "xt"]]
     ch := rows.Length * 44 + 4
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
+    TyanUnder(x, y, w, ch, 11)
     ry := y + 2
     for i, r in rows {
         Txt(r[1], x + 16, ry, 200, 44, ARGB(TEXT1), 12.5)
@@ -1736,7 +1745,7 @@ DrawSettings(y) {
     Txt("Время года", x + 16, ry + 4, 120, 28, ARGB(TEXT1), 12.5)
     Seg("season", x + 14, ry + 36, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
         , (SEASON = 5) ? 1 : (SEASON = 0) ? 6 : SEASON + 1, (j) => SetSeason([5, 1, 2, 3, 4, 0][j])
-        , "Оформление: тянки — сердечки и наклейки с девочками, зима — снег, весна — сакура, лето — искорки, осень — листья")
+        , "Оформление: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
     ry += 74
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Поверх всех окон", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
@@ -1857,7 +1866,8 @@ DrawOverlay() {
 ; Оформление: 0 нет, 1 зима, 2 весна, 3 лето, 4 осень, 5 тянки. Main/Season в macros.ini.
 ; Зима - снег, снежные шапки, колпак; весна - лепестки сакуры, цветочки, венок; лето - тёплые искорки,
 ; солнышки, соломенная шляпа; осень - падающие листья, листья на карточках, берет;
-; тянки - сердечки и блёстки, наклейки с девочками с фонов на карточках, кошачьи ушки на аватарке.
+; тянки - сердечки, блёстки и наклейки-тянки (папка tyans) в случайных местах: на карточках, на фоне
+; и падают сверху; кошачьи ушки на аватарке.
 ; (До этого пятым было "авто" - по месяцу; пользователь попросил вместо него тянок.)
 Sea() => SEASON
 
@@ -1879,6 +1889,8 @@ NewPart(top := false) {
         p.r := p.heart ? Random(2.6, 4.6) : Random(2.0, 3.6), p.v := p.heart ? Random(10.0, 22.0) : Random(6.0, 12.0)
         p.sw := Random(6.0, 12.0)
         p.c := p.heart ? ["F9A8D4", "F472B6", "E879F9", ACC_L][Random(1, 4)] : ["FFFFFF", "FDE68A", "FBCFE8"][Random(1, 3)]
+        if (Random(1, 100) <= 15)                      ; маленькая падающая тянка
+            p.girl := Random(0, 99), p.r := Random(8.0, 11.0), p.v := Random(12.0, 20.0)
     } else {                                           ; осенний лист
         p.r := Random(4.0, 7.5), p.v := Random(16.0, 32.0), p.sw := Random(10.0, 20.0)
         p.vr := Random(60.0, 160.0) * (Random(0, 1) ? 1 : -1)
@@ -1926,7 +1938,9 @@ DrawParts() {
             Ellipse(px - p.r * 2.2, p.y - p.r * 2.2, p.r * 4.4, p.r * 4.4, ARGB(p.c, 45 * a))
             Ellipse(px - p.r, p.y - p.r, p.r * 2, p.r * 2, ARGB(p.c, 230 * a))
         } else if (partsSea = 5) {
-            if p.heart {
+            if p.HasOwnProp("girl")
+                Tyan(p.girl, px, p.y, p.r * 2, Sin(p.ph * 1.2) * 25)
+            else if p.heart {
                 rs := RotBegin(px, p.y, Sin(p.ph * 1.4) * 22)
                 Heart(0, 0, p.r, ARGB(p.c, 225))
                 RotEnd(rs)
@@ -1982,21 +1996,55 @@ Star4(x, y, r, col) {
     FillPoly([[x, y - r], [x + k, y - k], [x + r, y], [x + k, y + k], [x, y + r], [x - k, y + k], [x - r, y], [x - k, y - k]], col)
 }
 
-; круглая наклейка: кусок картинки im с центром cx, cy и радиусом cr (в пикселях картинки) - в круг x, y, d
-Sticker(im, cx, cy, cr, x, y, d) {
-    Ellipse(x - 1, y + 1.5, d + 2, d + 2, ARGB("000000", 70))                 ; тень
-    Ellipse(x - 2.5, y - 2.5, d + 5, d + 5, ARGB("FFFFFF", 250))              ; белая кайма, как у наклейки
-    if im {
-        br := 0, sc := d / (2 * cr)
-        DllCall("gdiplus\GdipCreateTexture", "Ptr", im, "Int", 0, "Ptr*", &br)
-        DllCall("gdiplus\GdipTranslateTextureTransform", "Ptr", br, "Float", x, "Float", y, "Int", 0)
-        DllCall("gdiplus\GdipScaleTextureTransform", "Ptr", br, "Float", sc, "Float", sc, "Int", 0)
-        DllCall("gdiplus\GdipTranslateTextureTransform", "Ptr", br, "Float", -(cx - cr), "Float", -(cy - cr), "Int", 0)
-        DllCall("gdiplus\GdipFillEllipse", "Ptr", DG, "Ptr", br, "Float", x, "Float", y, "Float", d, "Float", d)
-        DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
-    } else
-        Ellipse(x, y, d, d, ARGB(ACCENT))
-    EllipseLine(x - 2.5, y - 2.5, d + 5, d + 5, ARGB(ACCENT, 200), 1.2)
+; наклейки с тянками: все png из папки tyans (можно докинуть свои картинки с прозрачностью)
+TyanPool() {
+    static pool := 0
+    if !pool {
+        pool := []
+        Loop Files A_ScriptDir "\tyans\*.png"
+            if (im := LoadImg(A_LoopFileFullPath)) {
+                iw := 0, ih := 0
+                DllCall("gdiplus\GdipGetImageWidth", "Ptr", im, "UInt*", &iw)
+                DllCall("gdiplus\GdipGetImageHeight", "Ptr", im, "UInt*", &ih)
+                pool.Push([im, iw, ih])
+            }
+    }
+    return pool
+}
+
+; "случайное" 0..1: одно и то же для одного n, пока не сменился TYAN_SEED (иначе тянки прыгали бы при каждой перерисовке)
+Rh(n) {
+    v := Sin(n * 12.9898 + TYAN_SEED * 78.233) * 43758.5453
+    return v - Floor(v)
+}
+
+; тянка номер i (по кругу из пула) с центром cx, cy, size - по большей стороне, ang - наклон
+Tyan(i, cx, cy, size, ang := 0) {
+    pool := TyanPool()
+    if !pool.Length
+        return
+    t := pool[Mod(Integer(i), pool.Length) + 1], k := size / Max(t[2], t[3])
+    rs := RotBegin(cx, cy, ang)
+    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", DG, "Int", 7)   ; плавно и на кадре оверлея
+    DrawImg(t[1], -t[2] * k / 2, -t[3] * k / 2, t[2] * k, t[3] * k)
+    RotEnd(rs)
+}
+
+; тянки в случайных местах карточки - под текстом и кнопками (рисуется сразу после фона карточки)
+TyanUnder(x, y, w, h, seed) {
+    if (Sea() != 5)
+        return
+    n := 1 + (Rh(seed * 1.7) > 0.4) + (Rh(seed * 2.9) > 0.8)
+    Loop n {
+        s := seed * 10 + A_Index
+        size := 30 + Rh(s * 3.1) * 22
+        cx := x + 10 + Rh(s * 7.7) * (w - 20)
+        cy := (Rh(s * 5.3) < 0.55) ? y + 2 + (Rh(s * 9.1) - 0.5) * 10      ; чаще торчит с верхнего края
+            : y + 12 + Rh(s * 9.1) * Max(0, h - 24)                        ; иначе где-то на самой карточке
+        Tyan(Floor(Rh(s * 11.3) * 997), cx, cy, size, (Rh(s * 13.7) - 0.5) * 50)
+        if (Rh(s * 15.1) > 0.4)
+            Heart(cx + size * 0.45, cy - size * 0.35, 3.2, ARGB(["F472B6", "F9A8D4", "E879F9"][Floor(Rh(s * 17.9) * 3) + 1], 235))
+    }
 }
 
 ; цветочек из пяти лепестков
@@ -2038,14 +2086,11 @@ Decor(x, y, w, seed) {
                 Leaf(cx, y - 1, 5 + Mod(seed + i, 3), Mod(seed * 41 + i * 77, 360)
                     , ["F97316", "DC2626", "EAB308", "EA580C", "B45309"][Mod(seed + i, 5) + 1])
             }
-        case 5:                                       ; наклейка с девочкой (по очереди с двух фонов) и сердечки
-            girls := [[A_ScriptDir "\macros-bg.png", 160, 108, 74], [A_ScriptDir "\settings-bg.png", 158, 102, 70]]
-            gl := girls[Mod(seed, 2) + 1]
-            sx := x + w * 0.48 + Mod(seed * 37, 41) - 20
-            Sticker(Img(gl[1]), gl[2], gl[3], gl[4], sx - 14, y - 14, 28)
-            Heart(sx + 22, y - 4, 3.8, ARGB("F472B6", 240))
-            Heart(sx + 29, y - 9, 2.6, ARGB("F9A8D4", 230))
-            Star4(sx - 21, y - 6, 3.4, ARGB("FFFFFF", 230))
+        case 5:                                       ; блёстки по краю (сами тянки - в TyanUnder)
+            Loop 2 {
+                s := seed * 10 + A_Index
+                Star4(x + 20 + Rh(s * 19.3) * (w - 40), y + (Rh(s * 21.1) - 0.5) * 6, 2.6 + Rh(s * 23.7) * 1.6, ARGB("FFFFFF", 230))
+            }
     }
 }
 
@@ -2232,6 +2277,8 @@ TogglePin(*) {
 
 SetSeason(v) {
     global SEASON := v                           ; частицы и фон Frame пересоздаст сам (видит, что оформление другое)
+    if (v = 5)                                   ; ещё раз "Тянки" - раскидать их заново
+        global TYAN_SEED := Random(1, 99999), needBg := true
     IniWrite v, INI, "Main", "Season"
     try IniDelete INI, "Main", "Festive"
     Invalidate()
