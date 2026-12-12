@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 9     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 10     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -284,6 +284,14 @@ global SND_VOLS := [10, 25, 50, 75, 100]
 global SND_VOL := IniInt("Main", "SoundVol", 50)                ; громкость звуков, % (только у макроса, не всей Windows)
 if !InList(SND_VOLS, SND_VOL)
     SND_VOL := 50
+global TOASTS := (IniRead(INI, "Main", "Toasts", 1) != "0")     ; плашки вверху экрана вместо подсказки у курсора
+global PROF_NAMES := []                                          ; названия профилей (ПКМ по профилю - переименовать)
+Loop 3
+    PROF_NAMES.Push(IniRead(INI, "Main", "ProfName" A_Index, "Профиль " A_Index))
+; статистика за всё время (в [Stats], дописывается раз в минуту и при выходе)
+global ALL0 := Map()
+for k in ["Spam", "Click", "Combo", "Sec"]
+    ALL0[k] := IniInt("Stats", k, 0)
 global SCALES := [100, 125, 150, 175, 200]
 ; число из macros.ini; если там мусор (правили руками) - значение по умолчанию, а не ошибка при запуске
 IniInt(sec, key, def) {
@@ -338,6 +346,7 @@ Cleanup(*) {
         if (k != "")
             try Send "{Blind}{" k " up}"
     DllCall("winmm\timeEndPeriod", "UInt", 1)
+    try SaveStats()
     for tm in [hiresTimer, comboTimer]
         if tm
             DllCall("CloseHandle", "Ptr", tm)
@@ -486,6 +495,7 @@ Worker() {
             if ((spamming || clicking) && !RbOk()) {
                 StopSpam()
                 StopClick()
+                Tip("Ушёл из Roblox — остановил")
             }
         }
         if spamming {
@@ -624,11 +634,52 @@ ClickUp(*) {
         StopClick()
 }
 
-; подсказка у курсора, сама пропадает через 0.8 с
-; (один таймер на все подсказки: иначе таймер старой подсказки гасил новую раньше времени)
+; Уведомление: плашка цвета акцента вверху экрана, где активное окно (в игре видно, клики сквозь неё проходят,
+; фокус у игры не забирает), сама плавно гаснет. Выключили плашки - как раньше, подсказка у курсора на 0.8 с
+; (один таймер на все подсказки: иначе таймер старой подсказки гасил новую раньше времени).
+global toastG := 0, toastTx := 0, toastA := 0
 Tip(text) {
-    ToolTip text
-    SetTimer TipOff, -800
+    global toastG, toastTx, toastA
+    if !TOASTS {
+        ToolTip text
+        SetTimer TipOff, -800
+        return
+    }
+    k := A_ScreenDPI / 96, w := Round(300 * k), h := Round(42 * k)
+    if !toastG {
+        toastG := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000020 -DPIScale")   ; не активируется, мышь насквозь
+        toastG.MarginX := 0, toastG.MarginY := 0
+        toastTx := toastG.AddText("x2 y2 w" (w - 4) " h" (h - 4) " Center +0x200", "")   ; 0x200 - текст по центру по высоте
+    }
+    toastG.BackColor := ACCENT                   ; рамка цвета акцента (по 2 пикселя вокруг текста)
+    toastTx.Opt("+Background17121F")
+    toastTx.SetFont("s11 bold c" ACC_L, "Segoe UI")
+    toastTx.Value := text
+    mx := 0, my := 0, mw := A_ScreenWidth
+    try {                                        ; монитор, на котором активное окно (игра)
+        WinGetPos(&ax, &ay, &aw, &ah, "A")
+        cx := ax + aw // 2, cy := ay + ah // 2
+        Loop MonitorGetCount() {
+            MonitorGet(A_Index, &ml, &mt, &mr, &mb)
+            if (cx >= ml && cx < mr && cy >= mt && cy < mb) {
+                mx := ml, my := mt, mw := mr - ml
+                break
+            }
+        }
+    }
+    toastG.Show("NA x" (mx + (mw - w) // 2) " y" (my + Round(40 * k)) " w" w " h" h)
+    WinSetRegion("0-0 w" w " h" h " R" Round(18 * k) "-" Round(18 * k), toastG)
+    toastA := 240
+    WinSetTransparent toastA, toastG
+    SetTimer ToastFade, -1000
+}
+ToastFade() {
+    global toastA
+    toastA -= 30
+    if (toastA <= 0)
+        return toastG.Hide()
+    WinSetTransparent toastA, toastG
+    SetTimer ToastFade, -25
 }
 TipOff() => ToolTip()
 
@@ -1384,7 +1435,7 @@ DrawMaster() {
     Ellipse(ox + 9, oy + 4, d - 18, d / 2 - 6, ARGB("FFFFFF", 18 + 22 * on))   ; блик
     Icon(0xE7E8, ox, oy + 1, d, d, MixARGB(ARGB(TEXT3), ARGB("FFFFFF"), on), 17)
     Txt(MASTER ? "Макрос включён" : "Макрос выключен", 82, 62, 196, 24, ARGB(TEXT1), 15.5, 1)
-    Txt(MASTER ? "Бинды работают · профиль " PROF : "Бинды не срабатывают", 82, 86, 196, 18, ARGB(MASTER ? ACC_L : TEXT3), 11.5)
+    Txt(MASTER ? "Профиль: " PROF_NAMES[PROF] : "Бинды не срабатывают", 82, 86, 196, 18, ARGB(MASTER ? ACC_L : TEXT3), 11.5)
     AddHit(x, y, w, h, "master", () => ToggleMaster(), "Включить / выключить все бинды сразу")
     Txt("клавиша", 284, 59, 62, 14, ARGB(TEXT3), 10, 0, 1)
     KeyChip("mt", 286, 75, 60, 30)
@@ -1451,7 +1502,7 @@ Toggle(id, x, y, on, fn, hint) {
 }
 
 ; ряд из нескольких вариантов (выбранный - цветной, плашка плавно переезжает)
-Seg(id, x, y, w, h, labels, cur, onPick, hint) {
+Seg(id, x, y, w, h, labels, cur, onPick, hint, onRight := 0) {
     n := labels.Length, sw := w / n
     Box(x, y, w, h, 9, ARGB("FFFFFF", 12), ARGB("FFFFFF", 20), 1)
     if cur {
@@ -1463,7 +1514,7 @@ Seg(id, x, y, w, h, labels, cur, onPick, hint) {
         if (i != cur && hv > 0.01)
             Box(x + (i - 1) * sw + 2, y + 2, sw - 4, h - 4, 7, ARGB("FFFFFF", 26 * hv))
         Txt(labels[i], x + (i - 1) * sw, y, sw, h, ARGB((i = cur) ? "FFFFFF" : TEXT2), 11.5, (i = cur) ? 1 : 0, 1)
-        AddHit(x + (i - 1) * sw, y, sw, h, sid, onPick.Bind(i), hint)
+        AddHit(x + (i - 1) * sw, y, sw, h, sid, onPick.Bind(i), hint, onRight ? onRight.Bind(i) : 0)
     }
 }
 
@@ -1525,8 +1576,8 @@ CardBox(row, x, y, w, h, title, status, scol, seed) {
 
 ; ---------- вкладка "Бинды" ----------
 DrawBinds(y) {
-    Seg("prof", 14, y, 344, 30, ["Профиль 1", "Профиль 2", "Профиль 3"], PROF, (j) => SetProfile(j)
-        , "Свой набор биндов под каждый фрукт · клавиша смены профиля — в Настройках")
+    Seg("prof", 14, y, 344, 30, PROF_NAMES, PROF, (j) => SetProfile(j)
+        , "Свой набор биндов под каждый фрукт · ПКМ — переименовать · клавиша смены — в Настройках", (j) => RenameProfile(j))
     y += 30 + 12
     Loop COMBOS
         y := ComboCard(A_Index, y) + 10
@@ -1625,7 +1676,9 @@ DrawMonitor(y) {
         , ["Время работы", Uptime(), TEXT1]
         , ["Нажатий спама", FmtNum(statSpam), TEXT1]
         , ["Кликов", FmtNum(statClick), TEXT1]
-        , ["Комбо 1 · 2 · 3", combos, TEXT1]]
+        , ["Комбо 1 · 2 · 3", combos, TEXT1]
+        , ["Всего за всё время", FmtNum(AllStat("Spam") + AllStat("Click") + AllStat("Combo")) " нажатий", ACC_L]
+        , ["С макросом", FmtHours(AllStat("Sec")), TEXT1]]
     ch := rows.Length * 32 + 10
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
     TyanUnder(x, y, w, ch, 9)
@@ -1734,9 +1787,19 @@ StatTick() {
         while (arr.Length > 60)
             arr.RemoveAt(1)
     lastSpam := statSpam, lastClick := statClick, lastCombo := tc
+    static n := 0
+    if (Mod(++n, 60) = 0)                         ; раз в минуту - в ini (и при выходе), чтобы не потерять
+        SaveStats()
     if (curTab = 2 && uiReady && PanelShown())
         Invalidate()
 }
+
+AllStat(k) => ALL0[k] + Map("Spam", statSpam, "Click", statClick, "Combo", SumCombo(), "Sec", (A_TickCount - startTick) // 1000)[k]
+SaveStats() {
+    for k in ["Spam", "Click", "Combo", "Sec"]
+        try IniWrite AllStat(k), INI, "Stats", k
+}
+FmtHours(sec) => (sec >= 3600) ? (sec // 3600) " ч " Mod(sec // 60, 60) " мин" : (sec // 60) " мин"
 
 ; ---------- вкладка "Настройки" ----------
 Section(title, y) {
@@ -1771,7 +1834,7 @@ DrawSettings(y) {
     y += ch + 18
 
     y := Section("РАБОТА", y)
-    ch := 2 * 52 + 46 + 4
+    ch := 3 * 52 + 46 + 4
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
     TyanUnder(x, y, w, ch, 13)
     ry := y + 2
@@ -1779,6 +1842,12 @@ DrawSettings(y) {
     Txt("вне игры клавиши работают как обычно", x + 16, ry + 27, 250, 16, ARGB(TEXT3), 10.5)
     Toggle("onlyrb", x + w - 14 - 40, ry + 15, ONLY_RB, () => ToggleOnlyRb()
         , "Бинды срабатывают, только когда открыт Roblox; спам и автоклик сами встают, если переключишься")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Плашки на экране", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
+    Txt("уведомления вверху экрана, а не у курсора", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
+    Toggle("toasts", x + w - 14 - 40, ry + 15, TOASTS, () => ToggleToasts()
+        , "Вкл/выкл, профиль, спам — плашкой вверху экрана (в игре видно, кликам не мешает)")
     ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Звуки", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
@@ -1793,6 +1862,13 @@ DrawSettings(y) {
     Seg("sndvol", x + w - 14 - 226, ry + 9, 226, 28, ["10%", "25%", "50%", "75%", "100%"], cur
         , (j) => SetSndVol(SND_VOLS[j]), "Громкость звуков макроса (общая громкость Windows не меняется)")
     y += ch + 18
+
+    y := Section("ПОДЕЛИТЬСЯ БИНДАМИ", y)
+    hw := (w - 8) / 2
+    Btn("bexp", x, y, hw, 36, "Скопировать код", () => ExportBinds(), "Код с биндами профиля «" PROF_NAMES[PROF] "» — в буфер обмена, кинь другу")
+    Btn("bimp", x + hw + 8, y, hw, 36, "Вставить код", () => ImportBinds(), "Взять бинды из скопированного кода в текущий профиль")
+    Txt("код — это бинды текущего профиля; друг жмёт «Вставить код»", x + 4, y + 40, w - 8, 18, ARGB(TEXT3), 10.5)
+    y += 36 + 22 + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
     ch := 72 + 46 + 46 + 74 + 44 + 4
@@ -2512,13 +2588,7 @@ SetProfile(n) {
         for r in rows
             OFF[r] := (IniRead(INI, sec, "off_" r, 0) = "1")
         FixB()
-        for tr in TRIGGERS                 ; кнопка строки совпала с общей (вкл/выкл, спрятать...) - у строки убираем
-            if (!InList(PROF_GLOBAL, tr) && B[tr] != "")
-                for gk in ["mt", "ht", "xt", "pt"]
-                    if (B[gk] = B[tr]) {
-                        B[tr] := "", B[tr "n"] := ""
-                        break
-                    }
+        FixConflicts()
     }
     PROF := n
     IniWrite n, INI, "Main", "Profile"
@@ -2527,7 +2597,112 @@ SetProfile(n) {
     ReleaseHolds()
     BindsChanged()
     Snd("prof")
-    Tip("Профиль " n)
+    Tip("Профиль: " PROF_NAMES[n])
+    Invalidate()
+}
+
+; кнопка строки совпала с общей (вкл/выкл, спрятать...) - у строки убираем
+FixConflicts() {
+    for tr in TRIGGERS
+        if (!InList(PROF_GLOBAL, tr) && B[tr] != "")
+            for gk in ["mt", "ht", "xt", "pt"]
+                if (B[gk] = B[tr]) {
+                    B[tr] := "", B[tr "n"] := ""
+                    break
+                }
+}
+
+RenameProfile(i) {
+    CancelCapture()
+    g.Opt("+OwnDialogs")
+    r := InputBox("Название профиля (например, фрукт), до 14 букв:", "pomimakro", "w320 h130", PROF_NAMES[i])
+    if (r.Result != "OK")
+        return
+    v := Trim(SubStr(Trim(r.Value), 1, 14))
+    PROF_NAMES[i] := (v = "") ? "Профиль " i : v
+    if (v = "")
+        IniDelete INI, "Main", "ProfName" i
+    else
+        IniWrite v, INI, "Main", "ProfName" i
+    Invalidate()
+}
+
+; ---------- поделиться биндами: код в буфер обмена ----------
+; "pomimakro-binds:" + base64 строк k=v (бинды текущего профиля без общих клавиш + какие строки отключены)
+ExportBinds() {
+    s := ""
+    for k in DEFAULTS
+        if !InList(PROF_GLOBAL, k)
+            s .= k "=" B[k] "`n"
+    for r, v in OFF
+        s .= "off_" r "=" (v ? 1 : 0) "`n"
+    A_Clipboard := "pomimakro-binds:" B64Enc(s)
+    Tip("Код скопирован — кинь другу")
+}
+
+ImportBinds() {
+    CancelCapture()
+    if !RegExMatch(A_Clipboard, "pomimakro-binds:([A-Za-z0-9+/=]+)", &m)
+        return Tip("Сначала скопируй код биндов")
+    data := Map()
+    for ln in StrSplit(B64Dec(m[1]), "`n", "`r")
+        if (p := InStr(ln, "="))
+            data[SubStr(ln, 1, p - 1)] := SubStr(ln, p + 1)
+    if !data.Has("m1h")
+        return Tip("Код битый — попроси скинуть ещё раз")
+    g.Opt("+OwnDialogs")
+    if (MsgBox("Заменить бинды профиля «" PROF_NAMES[PROF] "» на те, что в коде?", "pomimakro", "YesNo Icon? 0x40000") != "Yes")
+        return
+    StopSpam()
+    StopClick()
+    StopCombos()
+    for k, v in DEFAULTS {
+        if (InList(PROF_GLOBAL, k) || !data.Has(k))
+            continue
+        val := data[k]
+        isName := (SubStr(k, -1) = "n") && DEFAULTS.Has(SubStr(k, 1, -1))
+        ; код клавиши - только буквы/цифры (sc02C, XButton2, F13): иначе Send мог бы напечатать что угодно
+        if isName ? (StrLen(val) <= 24) : RegExMatch(val, "^[A-Za-z0-9]{0,12}$")
+            B[k] := val
+    }
+    rows := []
+    for r in OFF
+        rows.Push(r)
+    for r in rows
+        if data.Has("off_" r) {
+            OFF[r] := (data["off_" r] = "1")
+            IniWrite OFF[r] ? 1 : 0, INI, "Off", r
+        }
+    FixB()
+    FixConflicts()
+    ReleaseHolds()
+    BindsChanged()
+    Tip("Бинды вставлены в «" PROF_NAMES[PROF] "»")
+    Invalidate()
+}
+
+B64Enc(str) {
+    n := StrPut(str, "UTF-8") - 1, buf := Buffer(n + 1), sz := 0
+    StrPut(str, buf, "UTF-8")
+    DllCall("crypt32\CryptBinaryToStringW", "Ptr", buf, "UInt", n, "UInt", 0x40000001, "Ptr", 0, "UInt*", &sz)   ; base64 без переносов
+    out := Buffer(sz * 2)
+    DllCall("crypt32\CryptBinaryToStringW", "Ptr", buf, "UInt", n, "UInt", 0x40000001, "Ptr", out, "UInt*", &sz)
+    return StrGet(out, "UTF-16")
+}
+
+B64Dec(s) {
+    sz := 0
+    if !DllCall("crypt32\CryptStringToBinaryW", "Str", s, "UInt", 0, "UInt", 1, "Ptr", 0, "UInt*", &sz, "Ptr", 0, "Ptr", 0)
+        return ""
+    buf := Buffer(sz)
+    DllCall("crypt32\CryptStringToBinaryW", "Str", s, "UInt", 0, "UInt", 1, "Ptr", buf, "UInt*", &sz, "Ptr", 0, "Ptr", 0)
+    return StrGet(buf, sz, "UTF-8")
+}
+
+ToggleToasts() {
+    global TOASTS := !TOASTS
+    IniWrite TOASTS ? 1 : 0, INI, "Main", "Toasts"
+    Tip(TOASTS ? "Плашки включены" : "Подсказки у курсора")
     Invalidate()
 }
 
@@ -3060,8 +3235,9 @@ UpdAfterStart() {
 ; ---------- запуск ----------
 A_TrayMenu.Insert("1&", "Открыть панель", ShowPanel)
 A_TrayMenu.Insert("2&", "Настройки", ShowSettings)
-A_TrayMenu.Insert("3&", "Проверить обновления", (*) => CheckUpdate(true))
-A_TrayMenu.Insert("4&")
+A_TrayMenu.Insert("3&", "Вкл / выкл макрос", (*) => ToggleMaster())
+A_TrayMenu.Insert("4&", "Проверить обновления", (*) => CheckUpdate(true))
+A_TrayMenu.Insert("5&")
 A_TrayMenu.Default := "Открыть панель"
 A_TrayMenu.ClickCount := 1
 
