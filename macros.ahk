@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 13     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 14     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -380,7 +380,7 @@ PressCombo(first, second, row, hold) {
     global tapKey, comboFirst, firstUpAt
     Fx(row)                              ; карточка комбо на панели вспыхивает
     statCombo[Integer(SubStr(row, 2))] += 1
-    TipLater("Комбо " SubStr(row, 2) ": " B[row "an"] " + " B[row "bn"])   ; плашка - потом, комбо не ждёт
+    TipLater("Комбо " SubStr(row, 2) ": " B[row "an"] " + " B[row "bn"], "combo")   ; плашка - потом, комбо не ждёт
     ; Critical - после вспышки. Иначе второе комбо, нажатое через пару мс,
     ; влезало посреди ожидания первого: потом первое отпускало "пустую" клавишу и второй скилл
     ; прожимался вдвое меньше (проверено: 15 нажатий вместо 33). Теперь второе ждёт максимум ~35 мс.
@@ -505,7 +505,7 @@ Worker() {
             if ((spamming || clicking) && !RbOk()) {
                 StopSpam()
                 StopClick()
-                Tip("Ушёл из Roblox — остановил")
+                Tip("Ушёл из Roblox — остановил", "warn")
             }
         }
         if spamming {
@@ -570,9 +570,9 @@ StartSpam() {
     spamStopAt := B["sx"] ? A_TickCount + B["sx"] * 1000 : 0   ; 0 = не выключать самим
     UpdateUI()
     if (B["sm"] = "toggle")
-        TipLater(B["skn"] ": ВКЛ"), Snd("on")
+        TipLater("Спам " B["skn"] ": ВКЛ", "spam"), Snd("on")
     else
-        TipLater("Спам " B["skn"])
+        TipLater("Спам " B["skn"], "spam")
     StartWorker()
 }
 
@@ -585,7 +585,7 @@ StopSpam() {
         Send "{Blind}{" B["sk"] " up}"
     UpdateUI()
     if (B["sm"] = "toggle")
-        Tip(B["skn"] ": выкл"), Snd("off")
+        Tip("Спам " B["skn"] ": выкл", "off"), Snd("off")
 }
 
 SpamDown(*) {
@@ -615,9 +615,9 @@ StartClick() {
     clicking := true
     UpdateUI()
     if (B["cm"] = "toggle")
-        TipLater("Автоклик: ВКЛ"), Snd("on")
+        TipLater("Автоклик: ВКЛ", "click"), Snd("on")
     else
-        TipLater("Автоклик " ClickName())
+        TipLater("Автоклик " ClickName(), "click")
     StartWorker()
 }
 
@@ -651,8 +651,33 @@ ClickUp(*) {
 ; Уведомление: плашка цвета акцента вверху экрана, где активное окно (в игре видно, клики сквозь неё проходят,
 ; фокус у игры не забирает), сама плавно гаснет. Выключили плашки - как раньше, подсказка у курсора на 0.8 с
 ; (один таймер на все подсказки: иначе таймер старой подсказки гасил новую раньше времени).
-global toastG := 0, toastA := 0, TST := {dc: 0, bm: 0, old: 0, w: 0, h: 0, x: 0, y: 0}
-Tip(text) {
+global toastG := 0, toastA := 0, TST := {dc: 0, bm: 0, old: 0, w: 0, h: 0, x: 0, y: 0, tx: 0, ty: 0, dx: 0, dy: 0, phase: 0, step: 0}
+; настройки плашек: вид, где, размер, сколько висит, цветные значки
+global TOAST_STYLE := IniInt("Main", "ToastStyle", 1)       ; 1 стекло, 2 неон, 3 светлая, 4 тянка
+global TOAST_POS := IniInt("Main", "ToastPos", 1)           ; 1 сверху, 2 снизу, 3 слева вверху, 4 справа вверху
+global TOAST_SIZE := IniInt("Main", "ToastSize", 2)         ; 1 мелкие, 2 обычные, 3 крупные
+global TOAST_MS := IniInt("Main", "ToastTime", 1000)
+global TOAST_COLOR := (IniRead(INI, "Main", "ToastColor", 1) != "0")
+global TOAST_TIMES := [500, 1000, 2000, 3000]
+TOAST_STYLE := (TOAST_STYLE >= 1 && TOAST_STYLE <= 4) ? TOAST_STYLE : 1
+TOAST_POS := (TOAST_POS >= 1 && TOAST_POS <= 4) ? TOAST_POS : 1
+TOAST_SIZE := (TOAST_SIZE >= 1 && TOAST_SIZE <= 3) ? TOAST_SIZE : 2
+TOAST_MS := Min(Max(TOAST_MS, 300), 5000)
+
+; вид каждого типа уведомления: значок (Segoe MDL2) и цвет
+ToastKind(text, kind) {
+    static K := Map(
+        "on",    [0xE73E, "34D399"], "off",  [0xE711, "F87171"], "spam", [0xE8EE, "F472B6"],
+        "click", [0xE962, "38BDF8"], "combo", [0xE945, "FBBF24"], "prof", [0xE77B, "A78BFA"],
+        "chat",  [0xE8BD, "60A5FA"], "hide", [0xE890, "C4B5FD"], "warn", [0xE7BA, "FB923C"],
+        "info",  [0xE946, ""])
+    if (kind = "")
+        kind := RegExMatch(text, "ВКЛ$") ? "on" : RegExMatch(text, "(выкл|выключен)\S*$") ? "off" : "info"
+    v := K.Has(kind) ? K[kind] : K["info"]
+    return {glyph: v[1], col: (TOAST_COLOR && v[2] != "") ? v[2] : ACC_L}
+}
+
+Tip(text, kind := "") {
     global toastG, toastA, DG
     if !TOASTS {
         ToolTip text
@@ -669,11 +694,16 @@ Tip(text) {
     }
     if !toastG
         toastG := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08080020 -DPIScale")   ; layered, не активируется, мышь насквозь
+    kd := ToastKind(text, kind), st := TOAST_STYLE
+    if (st = 4 && !TyanPool().Length)            ; нет картинок тянок - обычное стекло
+        st := 1
     sv := DG, DG := mg
     tw := TxtW(text, 11.5, 1)
     DG := sv
-    k := A_ScreenDPI / 96, lw := Ceil(tw) + 58, lh := 40, pad := 12
-    W := Ceil((lw + 2 * pad) * k), H := Ceil((lh + 2 * pad) * k)
+    k := A_ScreenDPI / 96 * [0.85, 1, 1.25][TOAST_SIZE]
+    lead := (st = 4) ? 58 : 40                   ; место слева под значок / тянку
+    lw := Ceil(tw) + lead + 22, lh := 40, pad := 14, top := (st = 4) ? 24 : pad
+    W := Ceil((lw + 2 * pad) * k), H := Ceil((lh + top + pad) * k)
     ToastFree()
     bi := Buffer(40, 0), bits := 0, bmp := 0, gg := 0
     NumPut("UInt", 40, "Int", W, "Int", -H, "UShort", 1, "UShort", 32, bi)
@@ -688,35 +718,71 @@ Tip(text) {
     DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gg, "Int", 4)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", gg, "Float", k, "Float", k, "Int", 0)
     sv := DG, DG := gg
-    x0 := pad, y0 := pad - 3, r := lh / 2
-    Loop 4                                       ; мягкая тень
-        Box(x0 - A_Index, y0 - A_Index + 4, lw + 2 * A_Index, lh + 2 * A_Index, r + A_Index, ARGB("000000", 16))
-    Box(x0, y0, lw, lh, r, [ARGB("251D35", 250), ARGB("130F1C", 250), 1], [ARGB(ACC_L, 235), ARGB(ACCENT, 120), 0], 1.3)
-    Box(x0 + r, y0 + 1, lw - 2 * r, 1, 0.5, [ARGB("FFFFFF", 0), ARGB("FFFFFF", 60), 0])          ; блик сверху
-    Ellipse(x0 + 12, y0 + r - 9, 18, 18, ARGB(ACCENT, 70))                                     ; светящаяся точка
-    Ellipse(x0 + 16, y0 + r - 5, 10, 10, [ARGB(ACC_L), ARGB(ACCENT), 2])
-    Txt(text, x0 + 38, y0, tw + 10, lh, ARGB(TEXT1), 11.5, 1)
+    x0 := pad, y0 := top - 3, r := lh / 2, c := kd.col
+    tcol := ARGB(TEXT1)
+    if (st = 2) {                                ; НЕОН: чёрная, светится цветом типа
+        Loop 5
+            Box(x0 - A_Index * 1.6, y0 - A_Index * 1.6, lw + A_Index * 3.2, lh + A_Index * 3.2, r + A_Index * 1.6, 0, ARGB(c, 70 - A_Index * 12), 1.6)
+        Box(x0, y0, lw, lh, r, ARGB("0B0812", 245), ARGB(c, 255), 1.8)
+        Box(x0 + 4, y0 + 4, lw - 8, lh - 8, r - 4, 0, ARGB(c, 50), 1)
+        Ellipse(x0 + 8, y0 + r - 13, 26, 26, ARGB(c, 40))
+        Icon(kd.glyph, x0 + 8, y0, 26, lh, ARGB(c), 12)
+        tcol := ARGB(MixColor(c, "FFFFFF", 0.75))
+    } else if (st = 3) {                         ; СВЕТЛАЯ
+        Loop 5
+            Box(x0 - A_Index, y0 - A_Index + 5, lw + 2 * A_Index, lh + 2 * A_Index, r + A_Index, ARGB("000000", 22))
+        Box(x0, y0, lw, lh, r, [ARGB("FFFFFF", 250), ARGB("F1ECFA", 250), 1], ARGB(MixColor(c, "FFFFFF", 0.3), 200), 1.2)
+        Ellipse(x0 + 8, y0 + r - 12, 24, 24, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
+        Icon(kd.glyph, x0 + 8, y0, 24, lh, ARGB("FFFFFF"), 11)
+        tcol := ARGB("231B33")
+    } else {                                     ; СТЕКЛО (и тянка)
+        Loop 4
+            Box(x0 - A_Index, y0 - A_Index + 4, lw + 2 * A_Index, lh + 2 * A_Index, r + A_Index, ARGB("000000", 16))
+        Box(x0, y0, lw, lh, r, [ARGB("251D35", 250), ARGB("130F1C", 250), 1], [ARGB(MixColor(c, "FFFFFF", 0.25), 235), ARGB(c, 110), 0], 1.3)
+        Box(x0 + r, y0 + 1, lw - 2 * r, 1, 0.5, [ARGB("FFFFFF", 0), ARGB("FFFFFF", 60), 0])          ; блик сверху
+        if (st = 4) {                            ; тянка выглядывает слева сверху + значок-бейджик
+            Tyan(Mod(A_TickCount // 97, 50), x0 + 24, y0 + 8, 58, -8)
+            Ellipse(x0 + 34, y0 + lh - 19, 17, 17, ARGB("130F1C"))
+            Ellipse(x0 + 35.5, y0 + lh - 17.5, 14, 14, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
+            Icon(kd.glyph, x0 + 35.5, y0 + lh - 17.5, 14, 14, ARGB("FFFFFF"), 6.5)
+        } else {
+            Ellipse(x0 + 7, y0 + r - 13, 26, 26, ARGB(c, 55))                                    ; свечение значка
+            Ellipse(x0 + 9, y0 + r - 11, 22, 22, [ARGB(MixColor(c, "FFFFFF", 0.25)), ARGB(c), 2])
+            Icon(kd.glyph, x0 + 9, y0, 22, lh, ARGB("FFFFFF"), 10.5)
+        }
+    }
+    Txt(text, x0 + lead, y0, tw + 10, lh, tcol, 11.5, 1)
     DG := sv
     DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gg)
     DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
-    mx := 0, my := 0, mw := A_ScreenWidth
+    ml := 0, mt := 0, mr := A_ScreenWidth, mb2 := A_ScreenHeight
     try {                                        ; монитор, на котором активное окно (игра)
         WinGetPos(&ax, &ay, &aw, &ah, "A")
         cx := ax + aw // 2, cy := ay + ah // 2
         Loop MonitorGetCount() {
-            MonitorGet(A_Index, &ml, &mt, &mr, &mbt)
-            if (cx >= ml && cx < mr && cy >= mt && cy < mbt) {
-                mx := ml, my := mt, mw := mr - ml
+            MonitorGet(A_Index, &l, &tp, &rr, &bt)
+            if (cx >= l && cx < rr && cy >= tp && cy < bt) {
+                MonitorGetWorkArea(A_Index, &ml, &mt, &mr, &mb2)
                 break
             }
         }
     }
-    TST.x := mx + (mw - W) // 2, TST.y := my + Round(30 * k)
-    toastA := 255
+    gap := Round(18 * k)
+    TST.x := (TOAST_POS = 3) ? ml + gap : (TOAST_POS = 4) ? mr - W - gap : ml + (mr - ml - W) // 2
+    ; снизу - выше панели предметов Roblox; слева/справа - на трети высоты (вверху по углам кнопки и список игроков)
+    TST.ty := (TOAST_POS = 2) ? mb2 - H - Round(150 * k) : (TOAST_POS >= 3) ? mt + (mb2 - mt) * 3 // 10 : mt + gap
+    TST.dy := (TOAST_POS = 2) ? Round(14 * k) : (TOAST_POS = 3) ? 0 : (TOAST_POS = 4) ? 0 : -Round(14 * k)
+    if (TOAST_POS >= 3)                          ; сбоку - выезжает от своего края
+        TST.x += (TOAST_POS = 3) ? -Round(24 * k) : Round(24 * k), TST.dx := (TOAST_POS = 3) ? -Round(24 * k) : Round(24 * k)
+    else
+        TST.dx := 0
+    TST.tx := TST.x - TST.dx
+    TST.y := TST.ty + TST.dy, TST.phase := 1, TST.step := 0
+    toastA := 0
     ToastPush()
     toastG.Show("NA")
     ToastPush()
-    SetTimer ToastFade, -1100
+    SetTimer ToastTick, -1
     if !wasCrit
         Critical "Off"
 }
@@ -735,21 +801,62 @@ ToastFree() {
     DllCall("DeleteDC", "Ptr", TST.dc)
     TST.dc := 0
 }
-ToastFade() {
+; плашка выезжает и проявляется (~0.1 с), висит TOAST_MS, потом гаснет
+ToastTick() {
     global toastA
-    Critical                                      ; новая плашка не должна влезть посередине затухания
+    Critical                                      ; новая плашка не должна влезть посередине
     if !TST.dc
         return
+    if (TST.phase = 1) {
+        TST.step += 1
+        t := Min(1, TST.step / 6), e := 1 - (1 - t) ** 3
+        TST.y := Round(TST.ty + TST.dy * (1 - e)), TST.x := Round(TST.tx + TST.dx * (1 - e)), toastA := Round(255 * e)
+        ToastPush()
+        if (t >= 1) {
+            TST.phase := 2
+            SetTimer ToastTick, -TOAST_MS
+        } else
+            SetTimer ToastTick, -16
+        return
+    }
     toastA -= 28
     if (toastA <= 0) {
         toastG.Hide()
         return ToastFree()
     }
     ToastPush()
-    SetTimer ToastFade, -25
+    SetTimer ToastTick, -25
+}
+; пример плашки в настройках - каждый раз другой тип
+ToastDemo() {
+    static i := 0
+    demos := [["Спам " B["skn"] ": ВКЛ", "spam"], ["Комбо 1: " B["m1an"] " + " B["m1bn"], "combo"], ["Автоклик " ClickName(), "click"]
+        , ["Профиль: " PROF_NAMES[PROF], "prof"], ["pomimakro: выкл", "off"], ["Чат — бинды на паузе", "chat"]]
+    i := Mod(i, demos.Length) + 1
+    Tip(demos[i][1], demos[i][2])
+}
+SetToastOpt(key, v) {
+    global TOAST_STYLE, TOAST_POS, TOAST_SIZE, TOAST_MS
+    switch key {
+        case "ToastStyle": TOAST_STYLE := v
+        case "ToastPos": TOAST_POS := v
+        case "ToastSize": TOAST_SIZE := v
+        case "ToastTime": TOAST_MS := v
+    }
+    try IniWrite v, INI, "Main", key
+    Invalidate()
+    if TOASTS
+        ToastDemo()
+}
+ToggleToastColor() {
+    global TOAST_COLOR := !TOAST_COLOR
+    try IniWrite TOAST_COLOR ? 1 : 0, INI, "Main", "ToastColor"
+    Invalidate()
+    if TOASTS
+        ToastDemo()
 }TipOff() => ToolTip()
 ; плашка после того, как хоткей доделает своё (окно плашки рисуется пару мс - комбо и спам не должны их ждать)
-TipLater(text) => SetTimer(Tip.Bind(text), -1)
+TipLater(text, kind := "") => SetTimer(Tip.Bind(text, kind), -1)
 
 ; тихий звук (стандартные звуки Windows, играют в фоне - макрос не ждёт)
 Snd(kind) {
@@ -1734,7 +1841,7 @@ SpamCard(y) {
     Txt("→", x + 170, ry, 18, 32, ARGB(TEXT3), 14, 0, 1)
     KeyChip("sk", x + 190, ry, 44, 32)
     RunBtn("runs", x + w - 96, ry, 82, 32, spamming, MASTER && !OFF["s"]
-        , () => spamming ? StopSpam() : OFF["s"] ? Tip("Строка отключена") : StartSpam(), "Запустить / остановить спам вручную")
+        , () => spamming ? StopSpam() : OFF["s"] ? Tip("Строка отключена", "warn") : StartSpam(), "Запустить / остановить спам вручную")
     labels := [], cur := 0
     for j, v in SPS_LIST
         labels.Push(String(v)), cur := (String(v) = String(B["sps"])) ? j : cur
@@ -1758,7 +1865,7 @@ ClickCard(y) {
     Txt("→", x + 170, ry, 18, 32, ARGB(TEXT3), 14, 0, 1)
     Chip("cb", x + 190, ry, 50, 32, ClickName(), "key", () => ToggleClickBtn(), "Чем кликать: левой или правой кнопкой мыши")
     RunBtn("runc", x + w - 96, ry, 82, 32, clicking, MASTER && !OFF["c"]
-        , () => clicking ? StopClick() : OFF["c"] ? Tip("Строка отключена") : StartClick(), "Запустить / остановить автоклик вручную")
+        , () => clicking ? StopClick() : OFF["c"] ? Tip("Строка отключена", "warn") : StartClick(), "Запустить / остановить автоклик вручную")
     labels := [], cur := 0
     for j, v in CPS_LIST
         labels.Push(String(v)), cur := (String(v) = String(B["cps"])) ? j : cur
@@ -1951,7 +2058,7 @@ DrawSettings(y) {
     y += ch + 18
 
     y := Section("РАБОТА", y)
-    ch := 6 * 52 + 46 + 4
+    ch := 5 * 52 + 46 + 4
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 13)
     ry := y + 2
@@ -1979,12 +2086,6 @@ DrawSettings(y) {
         , "Ярлык в папке «Автозагрузка» Windows")
     ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Плашки на экране", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
-    Txt("уведомления вверху экрана, а не у курсора", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
-    Toggle("toasts", x + w - 14 - 40, ry + 15, TOASTS, () => ToggleToasts()
-        , "Вкл/выкл, профиль, спам — плашкой вверху экрана (в игре видно, кликам не мешает)")
-    ry += 52
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Звуки", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
     Txt("вкл/выкл макроса, спама, автоклика, профиль", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
     Toggle("snd", x + w - 14 - 40, ry + 15, SOUNDS, () => ToggleSounds(), "Тихий звук Windows при включении и выключении")
@@ -1997,6 +2098,49 @@ DrawSettings(y) {
     Seg("sndvol", x + w - 14 - 226, ry + 9, 226, 28, ["10%", "25%", "50%", "75%", "100%"], cur
         , (j) => SetSndVol(SND_VOLS[j]), "Громкость звуков макроса (общая громкость Windows не меняется)")
     y += ch + 18
+
+    y := Section("ПЛАШКИ", y)
+    ch := 52 + 64 + 64 + 44 + 44 + 52 + 6
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 17)
+    ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3
+    Txt("Плашки на экране", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
+    Txt("спам, комбо, профиль — плашкой, а не у курсора", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
+    Toggle("toasts", x + w - 14 - 40, ry + 15, TOASTS, () => ToggleToasts()
+        , "Вкл/выкл, профиль, спам — плашкой на экране (в игре видно, кликам не мешает)")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Вид", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
+    Seg("tstyle", x + 14, ry + 30, w - 28, 28, ["Стекло", "Неон", "Светлая", "Тянка"], TOAST_STYLE
+        , (j) => SetToastOpt("ToastStyle", j), "Как выглядит плашка (тянка — с наклейкой из папки tyans)")
+    ry += 64
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Где", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
+    Seg("tpos", x + 14, ry + 30, w - 28, 28, ["Сверху", "Снизу", "Слева", "Справа"], TOAST_POS
+        , (j) => SetToastOpt("ToastPos", j), "Где на экране появляется плашка (слева/справа — в верхнем углу)")
+    ry += 64
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Размер", x + 16, ry, 100, 44, ARGB(tcl), 12.5)
+    Seg("tsize", x + w - 14 - 226, ry + 8, 226, 28, ["Мелкие", "Обычные", "Крупные"], TOAST_SIZE
+        , (j) => SetToastOpt("ToastSize", j), "Размер плашки")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Висит", x + 16, ry, 100, 44, ARGB(tcl), 12.5)
+    cur := 0
+    for j, v in TOAST_TIMES
+        cur := (v = TOAST_MS) ? j : cur
+    Seg("ttime", x + w - 14 - 226, ry + 8, 226, 28, ["0,5 с", "1 с", "2 с", "3 с"], cur
+        , (j) => SetToastOpt("ToastTime", TOAST_TIMES[j]), "Сколько плашка держится на экране, прежде чем погаснуть")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Цветные значки", x + 16, ry + 8, 230, 20, ARGB(tcl), 12.5)
+    Txt("спам, комбо, клик — каждый своим цветом", x + 16, ry + 27, 270, 16, ARGB(TEXT3), 10.5)
+    Toggle("tcolor", x + w - 14 - 40, ry + 15, TOAST_COLOR, () => ToggleToastColor()
+        , "Выкл — все плашки в цвет акцента панели")
+    y += ch + 10
+    Btn("tdemo", x, y, w, 36, "Показать пример", () => TOASTS ? ToastDemo() : Tip("Плашки выключены")
+        , "Показать плашку — каждый раз другой тип")
+    y += 36 + 18
 
     y := Section("ПОДЕЛИТЬСЯ БИНДАМИ", y)
     hw := (w - 8) / 2
@@ -2345,7 +2489,7 @@ TyanUnder(x, y, w, h, seed) {
     Loop n {                                     ; выглядывают из-за верхнего края (по половинке ширины на каждую)
         s := seed * 10 + A_Index
         size := 28 + Rh(s * 3.1) * 14
-        cx := x + 22 + (A_Index - 1 + Rh(s * 7.7)) * (w - 44) / n
+        cx := x + 190 + (A_Index - 1 + Rh(s * 7.7)) * (w - 214) / n   ; правее заголовка секции - не закрывают его
         cy := y - size * 0.22 + (Rh(s * 9.1) - 0.5) * 4
         Tyan(Floor(Rh(s * 11.3) * 997), cx, cy, size, (Rh(s * 13.7) - 0.5) * 36)
         if (Rh(s * 15.1) > 0.4)
@@ -2760,7 +2904,7 @@ SetProfile(n) {
     ReleaseHolds()
     BindsChanged()
     Snd("prof")
-    Tip("Профиль: " PROF_NAMES[n])
+    Tip("Профиль: " PROF_NAMES[n], "prof")
     Invalidate()
 }
 
@@ -2810,7 +2954,7 @@ ExportBinds() {
         s .= "off_" r "=" (v ? 1 : 0) "`n"
     try A_Clipboard := "pomimakro-binds:" B64Enc(s)
     catch
-        return Tip("Буфер обмена занят — попробуй ещё раз")
+        return Tip("Буфер обмена занят — попробуй ещё раз", "warn")
     Tip("Код скопирован — кинь другу")
 }
 
@@ -2819,13 +2963,13 @@ ImportBinds() {
     clip := ""
     try clip := A_Clipboard
     if !RegExMatch(clip, "pomimakro-binds:([A-Za-z0-9+/=]+)", &m)
-        return Tip("Сначала скопируй код биндов")
+        return Tip("Сначала скопируй код биндов", "warn")
     data := Map()
     for ln in StrSplit(B64Dec(m[1]), "`n", "`r")
         if (p := InStr(ln, "="))
             data[SubStr(ln, 1, p - 1)] := SubStr(ln, p + 1)
     if !data.Has("m1h")
-        return Tip("Код битый — попроси скинуть ещё раз")
+        return Tip("Код битый — попроси скинуть ещё раз", "warn")
     g.Opt("+OwnDialogs")
     if (MsgBox("Заменить бинды профиля «" PROF_NAMES[PROF] "» на те, что в коде?", "pomimakro", "YesNo Icon? 0x40000") != "Yes")
         return
@@ -2858,7 +3002,7 @@ ImportBinds() {
     FixConflicts()
     ReleaseHolds()
     BindsChanged()
-    Tip("Бинды вставлены в «" PROF_NAMES[PROF] "»")
+    Tip("Бинды вставлены в «" PROF_NAMES[PROF] "»", "prof")
     Invalidate()
 }
 
@@ -2890,14 +3034,14 @@ ChatOpen(*) {
     StopSpam()
     StopClick()
     StopCombos()
-    Tip("Чат — бинды на паузе")
+    Tip("Чат — бинды на паузе", "chat")
 }
 ChatClose(*) {
     global inChat
     if !inChat
         return
     inChat := false
-    Tip("Бинды снова работают")
+    Tip("Бинды снова работают", "on")
 }
 ToggleChatPause() {
     global CHATP := !CHATP, inChat := false
@@ -3035,7 +3179,7 @@ ToggleHide(*) {
     hideHeld := true
     if PanelShown() {
         HidePanel()
-        Tip("Панель спрятана" (B["ht"] != "" ? " · " (MOUSE_SHORT.Has(B["ht"]) ? MOUSE_SHORT[B["ht"]] : B["htn"]) " — показать" : ""))
+        Tip("Панель спрятана" (B["ht"] != "" ? " · " (MOUSE_SHORT.Has(B["ht"]) ? MOUSE_SHORT[B["ht"]] : B["htn"]) " — показать" : ""), "hide")
     } else
         ShowPanel()          ; спрятана или свёрнута - Show() заодно разворачивает
 }
@@ -3237,7 +3381,7 @@ FinishCapture(code, name) {
                     ; общую клавишу (вкл/выкл, спрятать, закрыть, профиль) с кнопкой строки не меняем:
                     ; иначе общая пропадала во всех профилях
                     if (InList(PROF_GLOBAL, other) != InList(PROF_GLOBAL, slot)) {
-                        Tip("Клавиша уже занята: " TrigTitle(other))
+                        Tip("Клавиша уже занята: " TrigTitle(other), "warn")
                         Invalidate()
                         return
                     }
