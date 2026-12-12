@@ -32,7 +32,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 2     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 3     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -172,8 +172,14 @@ AskKey() {
     kg.OnEvent("Escape", (*) => ExitApp())
     Submit(*) {
         if KeyOk(ed.Value) {
-            IniWrite KeyFmt(ed.Value), INI, "Access", "Key"
-            IniWrite ActCode(ed.Value), INI, "Access", "Act"
+            try {
+                IniWrite KeyFmt(ed.Value), INI, "Access", "Key"
+                IniWrite ActCode(ed.Value), INI, "Access", "Act"
+            } catch {    ; папка только для чтения (Program Files и т.п.) - раньше тут вылетала ошибка AHK
+                MsgBox "Ключ верный, но запомнить его не получилось: в папку макроса нельзя записывать.`n"
+                    . "Перенеси папку pomimakro, например, на рабочий стол - иначе ключ спросит при каждом запуске."
+                    , "pomimakro", "Icon! Owner" kg.Hwnd
+            }
             kg.Destroy()
         } else {
             err.Value := "Неверный ключ — проверь, что скопирован целиком"
@@ -362,7 +368,7 @@ FirstUp() {
 ; следующее - после отпускания (ComboUp). Боковушки мыши не повторяют.
 global comboHeld := Map()
 ComboFire(i, *) {
-    if comboHeld.Get(i, false)
+    if (comboHeld.Get(i, false) || B["m" i "a"] = "" || B["m" i "b"] = "")   ; скилл не назначен (правили ini) - не жмём пустое
         return
     if !MOUSE_NAMES.Has(B["m" i "t"])
         comboHeld[i] := true
@@ -389,6 +395,17 @@ TapUp() {
         return
     Send "{Blind}{" tapDownKey " up}"
     tapDownKey := ""
+}
+
+; остановить идущее комбо (строку отключили, сбросили бинды): раньше второй скилл ещё 1,5 с тыкался сам
+StopCombos() {
+    global comboFirst
+    SetTimer FirstUp, 0
+    SetTimer TapSecond, 0
+    if (comboFirst != "")
+        Send "{Blind}{" comboFirst " up}"
+    comboFirst := ""
+    TapUp()
 }
 
 ; на панели на миг загорается "Включить", потом обратно "Выключить"
@@ -446,7 +463,9 @@ Worker() {
     while (spamming || clicking || upAt) {
         t := Now()
         if spamming {
-            if (spamStopAt && A_TickCount >= spamStopAt) {   ; прошло время из настроек - выключаем сами
+            ; прошло время из настроек - выключаем сами. Но не в режиме "держать", пока кнопку держат:
+            ; раньше спам обрывался через 5 с, хотя Tab ещё зажат
+            if (spamStopAt && A_TickCount >= spamStopAt && !(held && B["sm"] = "hold")) {
                 StopSpam()
             } else if (t >= nextSpam) {
                 if (KEYDOWN > 0) {
@@ -495,7 +514,7 @@ Worker() {
 ; ---------- спам клавиши ----------
 StartSpam() {
     global spamming, spamStopAt
-    if (spamming || OFF["s"])
+    if (spamming || OFF["s"] || B["sk"] = "")    ; клавиша спама не назначена - слать нечего
         return
     spamming := true
     spamStopAt := B["sx"] ? A_TickCount + B["sx"] * 1000 : 0   ; 0 = не выключать самим
@@ -510,7 +529,8 @@ StopSpam() {
     if !spamming
         return
     spamming := false
-    Send "{Blind}{" B["sk"] " up}"
+    if (B["sk"] != "")
+        Send "{Blind}{" B["sk"] " up}"
     UpdateUI()
     if (B["sm"] = "toggle")
         Tip(B["skn"] ": выкл")
@@ -728,8 +748,9 @@ if !RegExMatch(BTN_COLOR, "^[0-9A-Fa-f]{6}$")
     BTN_COLOR := DEF_BTN
 if (BTN_COLOR = DEF_BTN)
     BTN_PRESSED := "B49CE6", SET_COLOR := "E3D6F7"   ; родные оттенки
-else
-    BTN_PRESSED := MixColor(BTN_COLOR, "000000", 0.14), SET_COLOR := MixColor(BTN_COLOR, "FFFFFF", 0.5)
+else    ; у очень тёмного цвета "темнее" не видно (у чёрного нажатая = обычная) - тогда нажатая светлее
+    BTN_PRESSED := MixColor(BTN_COLOR, Luma(BTN_COLOR) < 50 ? "FFFFFF" : "000000", Luma(BTN_COLOR) < 50 ? 0.22 : 0.14)
+    , SET_COLOR := MixColor(BTN_COLOR, "FFFFFF", 0.5)
 SET_ACTIVE := BTN_PRESSED                  ; в настройках: та, на которую назначаем / выбранная
 TXT_COLOR := (Luma(BTN_COLOR) < 128) ? "FFFFFF" : "202020"   ; на тёмных кнопках - белый текст
 ; цветной текст (подписи строк на панели, всё в настройках) - тёмный оттенок цвета кнопок; у родного - родной фиолетовый
@@ -759,6 +780,15 @@ AccentColor(c) {
     return Format("{:02X}{:02X}{:02X}", Round((rgb[1] + mm) * 255), Round((rgb[2] + mm) * 255), Round((rgb[3] + mm) * 255))
 }
 BTN_ALPHA   := 230        ; непрозрачность 0-255 (230 = прозрачные на 10%)
+
+; мини-обводка по периметру окна - цвет рамки Windows 11 (DWMWA_BORDER_COLOR), в тон тексту/кнопкам;
+; идёт по скруглённым углам вместе с заголовком. На Windows 10 вызов просто ничего не делает.
+SetBorder(hwnd) {
+    c := Integer("0x" TXT_ACCENT)
+    clr := ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)   ; RRGGBB -> COLORREF (00BBGGRR)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 34, "UInt*", clr, "UInt", 4)
+}
+SetBorder(g.Hwnd)
 
 ; смесь двух цветов RRGGBB: t=0 - первый, t=1 - второй
 MixColor(c1, c2, t) {
@@ -809,6 +839,7 @@ RoundCtl(b, r) {
     DllCall("GetWindowRect", "Ptr", b.Hwnd, "Ptr", rc)
     w := NumGet(rc, 8, "Int") - NumGet(rc, 0, "Int")
     h := NumGet(rc, 12, "Int") - NumGet(rc, 4, "Int")
+    r := Round(r * A_ScreenDPI / 96)          ; окно в настоящих пикселях - и радиус тоже (при 150% углы были почти прямые)
     rgn := DllCall("gdi32\CreateRoundRectRgn", "Int", 0, "Int", 0, "Int", w + 1, "Int", h + 1
         , "Int", r, "Int", r, "Ptr")
     DllCall("user32\SetWindowRgn", "Ptr", b.Hwnd, "Ptr", rgn, "Int", true)
@@ -853,12 +884,13 @@ Loop COMBOS {
 }
 
 spamLbl := RowLabel()
-onSpam  := MakeBtn("xm y+" P(6) " w" BW3 " h" BH, "Включить",  (*) => StartSpam())
+; строка отключена - "Включить" молчал; теперь подсказка, почему не включается
+onSpam  := MakeBtn("xm y+" P(6) " w" BW3 " h" BH, "Включить",  (*) => OFF["s"] ? Tip("Строка отключена") : StartSpam())
 offSpam := MakeBtn("x+" GAP3 " w" BW3 " h" BH,    "Выключить", (*) => StopSpam())
 disSpam := MakeBtn("x+" GAP3 " w" BW3L " h" BH,   "Отключить", ToggleOff.Bind("s"))
 
 clickLbl := RowLabel()
-onClick  := MakeBtn("xm y+" P(6) " w" BW3 " h" BH, "Включить",  (*) => StartClick())
+onClick  := MakeBtn("xm y+" P(6) " w" BW3 " h" BH, "Включить",  (*) => OFF["c"] ? Tip("Строка отключена") : StartClick())
 offClick := MakeBtn("x+" GAP3 " w" BW3 " h" BH,    "Выключить", (*) => StopClick())
 disClick := MakeBtn("x+" GAP3 " w" BW3L " h" BH,   "Отключить", ToggleOff.Bind("c"))
 
@@ -870,6 +902,8 @@ ToggleOff(row, *) {
         StopSpam()
     if (row = "c")
         StopClick()
+    if (SubStr(row, 1, 1) = "m" && OFF[row])
+        StopCombos()
     ReleaseHolds()                         ; отпускание клавиши уже не поймаем - сбрасываем "зажата"
     ApplyBinds()
     UpdateUI()
@@ -891,10 +925,10 @@ LogoBtn(opts, w, h, name, text, url) {
     if !FileExist(f)                   ; размер не из 100-200 (растянули окно) - берём самую крупную, GDI+ плавно уменьшит
         f := A_ScriptDir "\logos\" name "-200.png"
     if !FileExist(f)
-        return MakeBtn(opts " w" w " h" h, text, (*) => Run(url))
+        return MakeBtn(opts " w" w " h" h, text, (*) => OpenUrl(url))
     b := g.AddPicture(opts " w" w " h" h " +E0x80000", "HBITMAP:" RenderPic(w, h, f, BTN_COLOR))
     MakeSemiTransparent(b)
-    b.OnEvent("Click", (*) => Run(url))
+    b.OnEvent("Click", (*) => OpenUrl(url))
     allBtns.Push(b)   ; скругление и перерисовка - как у остальных кнопок
     return b
 }
@@ -903,6 +937,15 @@ LogoBtn(opts, w, h, name, text, url) {
 ; Запуск Update.exe --processStart не годится: когда Discord уже сидит в трее, второй запуск просто
 ; закрывается и окно не показывает. Ссылку Discord обрабатывает сам: достаёт окно из трея
 ; (или запускается, если не запущен) и остаётся на том же чате.
+; открыть ссылку; не открылась (Discord удалили, а discord:// в реестре остался) - сайт, а не окно ошибки AHK
+OpenUrl(url) {
+    try Run(url)
+    catch {
+        if (SubStr(url, 1, 8) = "discord:")
+            try Run("https://discord.com/app")
+    }
+}
+
 DISCORD_RUN := "https://discord.com/app"
 try {
     RegRead("HKEY_CLASSES_ROOT\discord\shell\open\command")
@@ -921,7 +964,7 @@ setBtn := MakeBtn("xm y+" VG " w" TW " h" SH, "Настройки", (*) => ShowS
 
 ; в самом низу - спрятать / закрыть
 g.SetFont(FS(10) " norm c" TXT_COLOR)
-hideBtn := MakeBtn("xm y+" VG " w" BW " h" BH, "", (*) => g.Hide())
+hideBtn := MakeBtn("xm y+" VG " w" BW " h" BH, "", HidePanel)
 lastBtn := MakeBtn("x+" GAP " w" BW " h" BH, "", (*) => ExitApp())
 
 ; высота окна - по нижней кнопке; картинку - по центру по высоте
@@ -931,8 +974,98 @@ WIN_H := sy + sh + P(12)
 bg.Move(0, 0, BG_W, WIN_H)
 bg.Value := "*w" BG_W " *h" WIN_H " HBITMAP:" RenderPic(BG_W, WIN_H, BgFile(), "FFFFFF")
 
-g.OnEvent("Close", (*) => g.Hide())
+g.OnEvent("Close", HidePanel)
 g.OnEvent("Size", WinSized)
+AddFrame(g, P(3), bg, () => [BgFile(), 0, 0, BG_W, WIN_H])
+
+; обводка 3 px по краю окна изнутри: 4 полоски цвета акцента поверх фона, ездят за размером окна
+; (растягивание, анимация редактора). Снаружи по заголовку - тонкая рамка Windows (SetBorder) того же цвета.
+; Углы скруглены изнутри: в каждом углу картинка c x c - тот же кусок фона и сглаженная дуга рамки
+; (регион окна дуги не сглаживает - была "лесенка" из лишних пикселей).
+; bgCtl - картинка фона окна (уголки встают сразу над ней, под подписями); imgFn() -> [файл, x, y, w, h] -
+; где в окне лежит фон (картинка вписана "обложкой" в этот прямоугольник).
+AddFrame(gui, t, bgCtl, imgFn, ri := 0) {
+    ri := ri ? ri : t + Round(t * 5 / 3)          ; радиус дуги изнутри (3 px рамки -> 8)
+    c := t + ri
+    f := []
+    Loop 4
+        f.Push(gui.AddText("x0 y0 w1 h1 Background" TXT_ACCENT))
+    ; Порядок важен: фон создан первым и стоит первым в списке окон - Windows рисует его раньше всех,
+    ; остальное ложится сверху. Уголки ставим сразу за фоном: рисуются после фона, но до подписей.
+    ; (Если фон переставить в конец списка - он закрашивает подписи и рамку.)
+    Loop 4 {
+        p := gui.AddPicture("x0 y0 w" c " h" c, "HBITMAP:" RenderPic(1, 1, "", "FFFFFF"))
+        DllCall("user32\SetWindowPos", "Ptr", p.Hwnd, "Ptr", bgCtl.Hwnd, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+        f.Push(p)
+    }
+    st := {w: 0, h: 0}
+    gui.OnEvent("Size", (gg, mm, *) => (mm = -1) ? 0 : PlaceFrame(gg, f, st, t, ri, c, imgFn))
+    return f
+}
+PlaceFrame(gui, f, st, t, ri, c, imgFn) {
+    ; размер берём сами: GetClientPos отдаёт его в тех же единицах, что и Move (с учётом масштаба Windows) -
+    ; так рамка не уезжает за край окна при 125-150%
+    gui.GetClientPos(, , &w, &h)
+    f[1].Move(0, 0, w, t), f[2].Move(0, h - t, w, t)
+    f[3].Move(0, 0, t, h), f[4].Move(w - t, 0, t, h)
+    if (st.w = w && st.h = h)
+        return
+    st.w := w, st.h := h
+    img := imgFn()
+    for i, xy in [[0, 0], [w - c, 0], [0, h - c], [w - c, h - c]] {
+        f[4 + i].Move(xy[1], xy[2], c, c)
+        f[4 + i].Value := "*w" c " *h" c " HBITMAP:" RenderCorner(c, xy[1], xy[2], w, h, t, ri, img)
+    }
+}
+
+; угол (ox, oy) окна w x h: кусок фона img = [файл, x, y, w, h] и сверху рамка толщиной t
+; со сглаженным скруглением радиуса ri изнутри
+RenderCorner(c, ox, oy, w, h, t, ri, img) {
+    static cache := Map()                         ; картинки фона не грузим с диска на каждый кадр анимации
+    GdipStart()
+    bmp := 0, gr := 0, attr := 0, hbm := 0, path := 0, br := 0
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", c, "Int", c, "Int", 0, "Int", 0x26200A, "Ptr", 0, "Ptr*", &bmp)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &gr)
+    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", gr, "Int", 7)
+    DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gr, "Int", 4)
+    DllCall("gdiplus\GdipGraphicsClear", "Ptr", gr, "UInt", 0xFFFFFFFF)
+    file := img[1]
+    if (file != "" && !cache.Has(file)) {
+        im := 0
+        cache[file] := (!DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", file, "Ptr*", &im) && im) ? im : 0
+    }
+    if (file != "" && cache[file]) {
+        im := cache[file], iw := 0, ih := 0
+        DllCall("gdiplus\GdipGetImageWidth", "Ptr", im, "UInt*", &iw)
+        DllCall("gdiplus\GdipGetImageHeight", "Ptr", im, "UInt*", &ih)
+        k := Max(img[4] / iw, img[5] / ih), dw := iw * k, dh := ih * k     ; как в RenderPic: "обложка"
+        DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &attr)
+        DllCall("gdiplus\GdipSetImageAttributesWrapMode", "Ptr", attr, "Int", 3, "UInt", 0, "Int", 0)
+        DllCall("gdiplus\GdipDrawImageRectRect", "Ptr", gr, "Ptr", im
+            , "Float", img[2] + (img[4] - dw) / 2 - ox, "Float", img[3] + (img[5] - dh) / 2 - oy, "Float", dw, "Float", dh
+            , "Float", 0, "Float", 0, "Float", iw, "Float", ih, "Int", 2, "Ptr", attr, "Ptr", 0, "Ptr", 0)
+        DllCall("gdiplus\GdipDisposeImageAttributes", "Ptr", attr)
+    }
+    ; рамка = прямоугольник окна минус скруглённый прямоугольник внутри (заливка "чётно-нечётно")
+    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gr, "Int", 4)       ; AntiAlias
+    DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path)
+    DllCall("gdiplus\GdipAddPathRectangle", "Ptr", path, "Float", -ox, "Float", -oy, "Float", w, "Float", h)
+    x := t - ox, y := t - oy, iw2 := w - 2 * t, ih2 := h - 2 * t, d := 2 * ri
+    DllCall("gdiplus\GdipStartPathFigure", "Ptr", path)
+    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x, "Float", y, "Float", d, "Float", d, "Float", 180, "Float", 90)
+    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x + iw2 - d, "Float", y, "Float", d, "Float", d, "Float", 270, "Float", 90)
+    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x + iw2 - d, "Float", y + ih2 - d, "Float", d, "Float", d, "Float", 0, "Float", 90)
+    DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", x, "Float", y + ih2 - d, "Float", d, "Float", d, "Float", 90, "Float", 90)
+    DllCall("gdiplus\GdipClosePathFigure", "Ptr", path)
+    DllCall("gdiplus\GdipCreateSolidFill", "UInt", 0xFF000000 | Integer("0x" TXT_ACCENT), "Ptr*", &br)
+    DllCall("gdiplus\GdipFillPath", "Ptr", gr, "Ptr", br, "Ptr", path)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    DllCall("gdiplus\GdipCreateHBITMAPFromBitmap", "Ptr", bmp, "Ptr*", &hbm, "UInt", 0xFFFFFFFF)
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
+    return hbm
+}
 
 ; спам/автоклик идёт - горит "Включить", остановлен - горит "Выключить"
 UpdateUI() {
@@ -975,10 +1108,21 @@ ToggleHide(*) {
     if hideHeld
         return
     hideHeld := true
-    if DllCall("user32\IsWindowVisible", "Ptr", g.Hwnd)
-        g.Hide()
+    if PanelShown()
+        HidePanel()
     else
-        ShowPanel()
+        ShowPanel()          ; спрятана или свёрнута - Show() заодно разворачивает
+}
+
+; панель на экране: видна и не свёрнута. Свёрнутое окно Windows тоже считает "видимым", но оно стоит
+; в -32000,-32000 с высотой 0 - настройки, открытые из трея, ставились рядом с ним, то есть за экран.
+PanelShown() => DllCall("user32\IsWindowVisible", "Ptr", g.Hwnd) && !DllCall("user32\IsIconic", "Ptr", g.Hwnd)
+
+; спрятать панель - и настройки вместе с ней (раньше они оставались висеть одни)
+HidePanel(*) {
+    if (sg && DllCall("user32\IsWindowVisible", "Ptr", sg.Hwnd))
+        CloseSettings()
+    g.Hide()
 }
 HideUp(*) {
     global hideHeld := false
@@ -1115,8 +1259,24 @@ ApplyResizeNow(hw) {
     }
 }
 
+; верх окна в x, y (экранные пиксели, как у Gui.GetPos/Show) виден на каком-нибудь мониторе.
+; Раньше x, y ещё умножались на масштаб Windows - а X/Y у Gui в пикселях и так (масштабируются только W/H):
+; при 125-150% панель после смены размера/цвета прыгала в центр экрана
+OnSomeMonitor(x, y) {
+    k := A_ScreenDPI / 96
+    px := x + 40 * k, py := y + 10 * k           ; точка в заголовке окна - за неё окно можно утащить
+    Loop MonitorGetCount() {
+        MonitorGet(A_Index, &mL, &mT, &mR, &mB)
+        if (px >= mL && px < mR && py >= mT && py < mB)
+            return true
+    }
+    return false
+}
+
 ; перед перезапуском запоминаем, где панель, чтобы она не прыгала в центр экрана
 SavePanelPos() {
+    if DllCall("user32\IsIconic", "Ptr", g.Hwnd)   ; свёрнута - там -32000: после перезапуска панель была бы за экраном
+        return
     g.GetPos(&x, &y)
     IniWrite x, INI, "Main", "PanelX"
     IniWrite y, INI, "Main", "PanelY"
@@ -1213,7 +1373,7 @@ ShowSettings(*) {
     opening := !sg || !DllCall("user32\IsWindowVisible", "Ptr", sg.Hwnd)
     if !sg
         BuildSettings()
-    if (opening && DllCall("user32\IsWindowVisible", "Ptr", g.Hwnd))
+    if (opening && PanelShown())
         return FitSettingsToPanel()
     RefreshSettings()
     sg.Show("w" SET_W() " h" SET_H)
@@ -1248,7 +1408,7 @@ NewSettings() {
 ; и обрезаем только если разница - пара пикселей округления; иначе окно своей высоты, но ничего не вылезает.
 FitVK() {
     global VK, SET_H, SET_BASE
-    if (SSCALE != SCALE || !DllCall("user32\IsWindowVisible", "Ptr", g.Hwnd))
+    if (SSCALE != SCALE || !PanelShown())
         return
     g.GetClientPos(, , , &panH)
     v0 := 0, h0 := 0
@@ -1319,6 +1479,7 @@ BuildSettings() {
     global sg, cbBtn, cmBtn, smBtn, SET_H, SET_BASE, edBtn, edBtns, botBtns, ED_ROW, BOT_Y0, edP, edShown
     sg := Gui("+Resize -MaximizeBox -MinimizeBox +Owner" g.Hwnd, "Настройки")
     sg.BackColor := "FFFFFF"
+    SetBorder(sg.Hwnd)
     sg.MarginX := SM(), sg.MarginY := QV(8)
 
     ; фон-картинка: сначала в натуральном размере (узнать пропорции), в самый низ; растянем в конце
@@ -1388,6 +1549,7 @@ BuildSettings() {
     pw := Round(natW * k), ph := Round(natH * k)
     sbg.Value := "*w" pw " *h" ph " " (hasSbg ? sbgFile : "HBITMAP:" RenderPic(pw, ph, "", "FFFFFF"))
     sbg.Move((SET_W() - pw) // 2, (bgH - ph) // 2, pw, ph)
+    sbgBox := [hasSbg ? sbgFile : "", (SET_W() - pw) // 2, (bgH - ph) // 2, pw, ph]   ; для уголков рамки
 
     SetEditorLook()
     BOT_Y0 := dy - ED_ROW            ; где "Сбросить всё / Готово" при закрытом редакторе
@@ -1403,6 +1565,7 @@ BuildSettings() {
     SET_H := SET_BASE + (EDITOR ? ED_ROW : 0)
     sg.OnEvent("Close", CloseSettings)
     sg.OnEvent("Size", WinSized)
+    AddFrame(sg, Q(3), sbg, () => sbgBox)
 }
 
 ; галочка редактора: ☑ и темнее, когда включён
@@ -1492,8 +1655,11 @@ CloseSettings(*) {
 }
 
 ScaleClick(v, *) {
-    if (v = SCALE)
+    if (v = SCALE) {          ; панель уже такая, а настройки другого размера - "оба вместе": подгоняем настройки
+        if (v != SSCALE)
+            SetScaleClick(v)
         return
+    }
     IniWrite v, INI, "Main", "Scale"
     IniWrite v, INI, "Main", "SetScale"       ; настройки - тот же процент
     IniWrite 1, INI, "Main", "OpenSettings"   ; после перезапуска снова открыть настройки
@@ -1593,6 +1759,7 @@ ReloadToSettings() {
 }
 
 PickBg(*) {
+    CancelCapture()          ; иначе в окне выбора файла не печатается (назначение клавиши глотает все нажатия)
     sg.Opt("+OwnDialogs")
     f := FileSelect(1, , "Картинка для фона панели", "Картинки (*.png; *.jpg; *.jpeg; *.bmp; *.gif)")
     if (f = "")
@@ -1622,6 +1789,7 @@ CR2RGB(cr) => Format("{:02X}{:02X}{:02X}", cr & 0xFF, (cr >> 8) & 0xFF, (cr >> 1
 ; стандартное окно выбора цвета Windows; внизу слева готовые пастельные варианты
 PickBtnColor(*) {
     static cust := 0
+    CancelCapture()
     if !cust {
         cust := Buffer(64, 0)
         for i, c in ["CDB8F0", "F4B6D2", "B8D4F4", "B8EED6", "F6E3B4", "F4BCBC", "D6D6DE", "8E6FD0"]
@@ -1641,6 +1809,7 @@ PickBtnColor(*) {
 
 ; вернуть родной фон и фиолетовые кнопки
 ResetLook(*) {
+    CancelCapture()
     IniDelete INI, "Main", "BtnColor"
     IniDelete INI, "Main", "Bg"
     Loop Files A_ScriptDir "\custom-bg.*"
@@ -1723,6 +1892,7 @@ ResetBinds(*) {
     CancelCapture()
     StopClick()
     StopSpam()
+    StopCombos()
     for k, v in DEFAULTS
         B[k] := v
     BindsChanged()
@@ -1743,13 +1913,16 @@ StartCapture(slot) {
     ih.Start()
 }
 
-CapEnd(*) {
-    if (capturing != "")
+; hook = ih - только от текущего назначения. Когда кликаешь другую кнопку бинда, пока первая ждёт ("жми…"),
+; старый InputHook останавливается, но его OnEnd срабатывает позже - уже во время нового назначения
+; и отменял его (кнопка сразу переставала ждать). Проверено тестом: OnEnd старого приходил с capturing нового.
+CapEnd(hook) {
+    if (hook = ih && capturing != "")
         FinishCapture("", "")
 }
 
 CapKey(hook, vk, sc) {
-    if (capturing = "")
+    if (hook != ih || capturing = "")
         return
     if (vk = 0x1B)                                        ; Esc - отмена
         return FinishCapture("", "")
@@ -1995,9 +2168,11 @@ UpdBanner(title, text, btnText, btnFn := 0, later := false) {
         ug.AddText("w" IW " Center y+" P(6), "Позже").OnEvent("Click", (*) => updBusy ? 0 : CloseUpdBanner())
     }
     ug.Show("Hide AutoSize")
-    ug.GetPos(, , &uw, &uh)
-    if DllCall("IsWindowVisible", "Ptr", g.Hwnd) {
-        g.GetPos(&px, &py, &pw, &ph)
+    if PanelShown() {
+        ; всё в настоящих пикселях (WinGetPos): у Gui.GetPos ширина/высота в масштабе Windows, а x/y нет -
+        ; при 125-150% плашка вставала не по центру панели
+        WinGetPos(&px, &py, &pw, &ph, "ahk_id " g.Hwnd)
+        WinGetPos(, , &uw, &uh, "ahk_id " ug.Hwnd)
         ug.Show("NoActivate x" (px + (pw - uw) // 2) " y" (py + (ph - uh) // 2))
     } else
         ug.Show("NoActivate xCenter yCenter")
@@ -2052,6 +2227,8 @@ ApplyBinds()
 panX := IniRead(INI, "Main", "PanelX", ""), panY := IniRead(INI, "Main", "PanelY", "")
 IniDelete INI, "Main", "PanelX"
 IniDelete INI, "Main", "PanelY"
+if !(IsInteger(panX) && IsInteger(panY) && OnSomeMonitor(panX, panY))   ; монитор отключили и т.п. - по центру
+    panX := panY := ""
 g.Show((panX != "" && panY != "" ? "x" panX " y" panY " " : "") "w" BG_W " h" WIN_H)
 Loop COMBOS                               ; цвета кнопок - уже после показа окна
     SetLook(comboOn[A_Index], false), SetLook(comboOff[A_Index], true)
