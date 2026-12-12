@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 28     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 29     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -2312,7 +2312,7 @@ DrawSettings(y) {
     y += ch + 18
 
     y := Section("ПЛАШКИ", y)
-    ch := 52 + 64 + 64 + 44 + 44 + 52 + 6
+    ch := 52 + 64 + 44 + 44 + 52 + 6
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 17)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3
@@ -2321,11 +2321,6 @@ DrawSettings(y) {
     Toggle("toasts", x + w - 14 - 40, ry + 15, TOASTS, () => ToggleToasts()
         , "Вкл/выкл, профиль, спам — плашкой на экране (в игре видно, кликам не мешает)")
     ry += 52
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Вид", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
-        Seg("tstyle", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень"], (TOAST_SEA = 5) ? 1 : TOAST_SEA + 1
-        , (j) => SetToastOpt("ToastSea", [5, 1, 2, 3, 4][j]), "Плашки по временам года: тянка, снег, сакура, солнце, листья")
-    ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Где", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
     Seg("tpos", x + 14, ry + 30, w - 28, 28, ["Сверху", "Снизу", "Слева", "Справа"], TOAST_POS
@@ -2362,7 +2357,7 @@ DrawSettings(y) {
     y += 36 + 22 + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
-    ch := 72 + 46 + 46 + 74 + 52 + 44 + 44 + 4
+    ch := 72 + 46 + 46 + 44 + 4
     GlassCard(x, y, w, ch)
     ry := y + 4
     Txt("Цвет", x + 16, ry + 2, 200, 26, ARGB(TEXT1), 12.5)
@@ -2383,26 +2378,41 @@ DrawSettings(y) {
     Seg("dim", x + w - 14 - 196, ry + 9, 196, 28, ["Светлее", "Средне", "Темнее"], DIM, (j) => SetDim(j), "Насколько затемнять картинку фона")
     ry += 46
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Время года", x + 16, ry + 4, 120, 28, ARGB(TEXT1), 12.5)
-    Seg("season", x + 14, ry + 36, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
+    Txt("Поверх всех окон", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
+    Toggle("pin2", x + w - 14 - 40, ry + 11, PIN, () => TogglePin(), "Панель всегда сверху (то же, что булавка в шапке)")
+    y += ch + 18
+
+    ; ВИД - все темы в одном месте: панель, плашки, визуалы в Roblox (у каждого своя)
+    y := Section("ВИД", y)
+    ch := 64 + 64 + 64 + 52 + 44 + 6
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 23)
+    ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
+    Txt("Панель", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Seg("season", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
         , (SEASON = 5) ? 1 : (SEASON = 0) ? 6 : SEASON + 1, (j) => SetSeason([5, 1, 2, 3, 4, 0][j])
-        , "Оформление: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
-    ry += 74
+        , "Тема панели: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
+    ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    vcl := (OVL && SEASON) ? TEXT1 : TEXT3
-    Txt("Визуалы в игре", x + 16, ry + 8, 230, 20, ARGB(SEASON ? TEXT1 : TEXT3), 12.5)
-    Txt(SEASON ? "снег, сакура, листья, тянки — поверх Roblox" : "сначала выбери время года выше", x + 16, ry + 27, 270, 16, ARGB(TEXT3), 10.5)
+    Txt("Плашки", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
+    Seg("tstyle", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень"], (TOAST_SEA = 5) ? 1 : TOAST_SEA + 1
+        , (j) => SetToastOpt("ToastSea", [5, 1, 2, 3, 4][j]), "Тема плашек: тянка, снег, сакура, солнце, листья")
+    ry += 64
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("В игре", x + 16, ry + 6, 200, 20, ARGB(vcl), 12.5)
+    Seg("gamefxsea", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень"], (OVL_SEA = 5) ? 1 : OVL_SEA + 1
+        , (j) => SetGameFxSea([5, 1, 2, 3, 4][j]), "Что падает на экране Roblox — своя тема, не зависит от панели")
+    ry += 64
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Визуалы в игре", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
+    Txt("падают поверх Roblox, кликам не мешают", x + 16, ry + 27, 270, 16, ARGB(TEXT3), 10.5)
     Toggle("gamefx", x + w - 14 - 40, ry + 15, OVL, () => ToggleGameFx()
-        , "То же, что падает на панели, — прямо на экране игры. Кликам и камере не мешает, видно только в Roblox")
+        , "Снег, сакура, листья или тянки прямо на экране Roblox. Видно только в игре")
     ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
     Seg("gamefxamt", x + w - 14 - 226, ry + 8, 226, 28, ["Мало", "Средне", "Много"], OVL_AMT
         , (j) => SetGameFxAmt(j), "Сколько снежинок / листьев / тянок на экране игры")
-    ry += 44
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Поверх всех окон", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
-    Toggle("pin2", x + w - 14 - 40, ry + 11, PIN, () => TogglePin(), "Панель всегда сверху (то же, что булавка в шапке)")
     y += ch + 18
 
     y := Section("ССЫЛКИ", y)
@@ -2642,7 +2652,8 @@ DrawPart(p, s, ov := false) {
             Leaf(px, p.y, p.r, p.rot, p.c, Cos(p.ph * 1.7))   ; переворачивается, пока падает
 }
 
-; ---------- визуалы в игре: те же снег / сакура / искорки / листья / тянки поверх окна Roblox ----------
+; ---------- визуалы в игре: снег / сакура / искорки / листья / тянки поверх окна Roblox ----------
+; Своя тема OVL_SEA (не зависит от оформления панели); выбирается в Настройках → «Вид» вместе с темами панели и плашек.
 ; Отдельное прозрачное окно ровно поверх Roblox: мышь проходит насквозь, фокус не берёт, в игру не лезет
 ; (как плашки). Видно, только пока активен Roblox; ушёл в другое окно - прячется.
 ; Рисует свой таймер OvTick (~30 кадров/с); общий DG он сохраняет и возвращает - как Tip,
@@ -2651,6 +2662,10 @@ global OVL := (IniRead(INI, "Main", "GameFx", 1) != "0")   ; вкл/выкл
 global OVL_AMT := IniInt("Main", "GameFxAmt", 2)           ; 1 мало, 2 средне, 3 много
 if (OVL_AMT < 1 || OVL_AMT > 3)
     OVL_AMT := 2
+; своя тема экрана (1 зима, 2 весна, 3 лето, 4 осень, 5 тянки) - по умолчанию как была у панели
+global OVL_SEA := IniInt("Main", "GameFxSea", SEASON ? SEASON : 5)
+if (OVL_SEA < 1 || OVL_SEA > 5)
+    OVL_SEA := 5
 global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: []}
 
 OvK() => A_ScreenDPI / 96 * 1.7                ; единица частиц на экране игры (крупнее, чем на панели)
@@ -2704,12 +2719,15 @@ OvPart(top, W, H, s) {
 
 OvTick() {
     global DG, ovG
-    hw := 0, s := Sea()
-    try hw := WinActive("ahk_exe " RB_EXE)
-    if (!OVL || !s || !hw || DllCall("user32\IsIconic", "Ptr", hw)) {
+    hw := 0, s := OVL_SEA
+    if !OVL {
+        OvHide(), OvFree()
+        SetTimer OvTick, 300
+        return
+    }
+    try hw := WinActive("ahk_exe " RB_EXE)          ; только поверх Roblox (пользователь так попросил)
+    if (!hw || DllCall("user32\IsIconic", "Ptr", hw)) {
         OvHide()
-        if (!OVL || !s)
-            OvFree()
         SetTimer OvTick, 300
         return
     }
@@ -2787,6 +2805,14 @@ ToggleGameFx() {
     global OVL := !OVL
     try IniWrite OVL ? 1 : 0, INI, "Main", "GameFx"
     Tip(OVL ? "Визуалы в игре включены" : "Визуалы в игре выключены")
+    SetTimer OvTick, -1
+    Invalidate()
+}
+SetGameFxSea(v) {
+    global OVL_SEA := v, OVL := true                ; частицы OvTick пересоздаст сам (видит другую тему)
+    try IniWrite v, INI, "Main", "GameFxSea"
+    try IniWrite 1, INI, "Main", "GameFx"
+    SetTimer OvTick, -1
     Invalidate()
 }
 SetGameFxAmt(j) {
@@ -4236,6 +4262,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [29, "Новая карточка «Вид» в настройках: темы панели, плашек и визуалов в игре — в одном месте. У визуалов в Roblox теперь своя тема, не зависит от панели"],
     [28, "Визуалы в игре: снег, сакура, искорки, листья или тянки падают прямо на экране Roblox — по выбранному времени года. Кликам не мешают; выключить или сделать меньше — в настройках, «Оформление»"],
     [26, "Окно ключа: вставленный ключ теперь видно в поле; если вставили несколько раз подряд — всё равно примется"],
     [25, "Ключ спрашивается у всех, кто его ещё не вводил"],
