@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 32     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 33     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1208,12 +1208,18 @@ AccentDerive() {                              ; светлый оттенок (�
 
 ; смесь двух цветов RRGGBB: t=0 - первый, t=1 - второй
 MixColor(c1, c2, t) {
+    static memo := Map()                         ; зовётся на каждой карточке каждый кадр - разбор строк дорогой
+    key := c1 "|" c2 "|" t
+    if memo.Has(key)
+        return memo[key]
+    if (memo.Count > 4000)
+        memo := Map()
     res := ""
     Loop 3 {
         v1 := Integer("0x" SubStr(c1, 2 * A_Index - 1, 2)), v2 := Integer("0x" SubStr(c2, 2 * A_Index - 1, 2))
         res .= Format("{:02X}", Round(v1 + (v2 - v1) * t))
     }
-    return res
+    return memo[key] := res
 }
 
 ; ---------- что запоминается в macros.ini ----------
@@ -1474,8 +1480,17 @@ MakeBrush(fill, x, y, w, h) {
     return br
 }
 
+; Видно ли то, что рисуется внутри вкладки (y, h - до прокрутки)? Всё, что за краем окна, не рисуем -
+; раньше каждый кадр прокрутки/наведения перерисовывал всю длинную вкладку (~10 мс) и анимация дёргалась.
+; Только для основы панели (DG = BASE_G) и не внутри поворота (там координаты свои);
+; плашки и слой в игре могут влезть посреди отрисовки панели - их не трогаем.
+global rotDepth := 0, cullY0 := 0, cullY1 := 99999
+Vis(y, h) => !inContent || rotDepth || DG != BASE_G || (y + h >= cullY0 && y <= cullY1)
+
 ; скруглённый прямоугольник: заливка fill (0 - без) и обводка line толщиной lw (0 - без)
 Box(x, y, w, h, r, fill, stroke := 0, lw := 1) {
+    if !Vis(y - lw, h + 2 * lw)
+        return
     path := RRPath(x, y, w, h, r)
     if fill {
         br := MakeBrush(fill, x, y, w, h)
@@ -1506,12 +1521,16 @@ GlassCard(x, y, w, h, r := 14, stroke := 0, lw := 1) {
 }
 
 Ellipse(x, y, w, h, fill) {
+    if !Vis(y, h)
+        return
     br := MakeBrush(fill, x, y, w, h)
     DllCall("gdiplus\GdipFillEllipse", "Ptr", DG, "Ptr", br, "Float", x, "Float", y, "Float", w, "Float", h)
     DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
 }
 
 EllipseLine(x, y, w, h, col, lw := 1) {
+    if !Vis(y - lw, h + 2 * lw)
+        return
     pen := 0
     DllCall("gdiplus\GdipCreatePen1", "UInt", col, "Float", lw, "Int", 0, "Ptr*", &pen)
     DllCall("gdiplus\GdipDrawEllipse", "Ptr", DG, "Ptr", pen, "Float", x, "Float", y, "Float", w, "Float", h)
@@ -1519,6 +1538,8 @@ EllipseLine(x, y, w, h, col, lw := 1) {
 }
 
 Line(x1, y1, x2, y2, col, lw := 1) {
+    if !Vis(Min(y1, y2) - lw, Abs(y2 - y1) + 2 * lw)
+        return
     pen := 0
     DllCall("gdiplus\GdipCreatePen1", "UInt", col, "Float", lw, "Int", 0, "Ptr*", &pen)
     DllCall("gdiplus\GdipDrawLine", "Ptr", DG, "Ptr", pen, "Float", x1, "Float", y1, "Float", x2, "Float", y2)
@@ -1536,7 +1557,7 @@ FillCurve(pts, col) {
     DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
 }
 
-DrawImg(im, x, y, w, h) => DllCall("gdiplus\GdipDrawImageRect", "Ptr", DG, "Ptr", im, "Float", x, "Float", y, "Float", w, "Float", h)
+DrawImg(im, x, y, w, h) => Vis(y, h) ? DllCall("gdiplus\GdipDrawImageRect", "Ptr", DG, "Ptr", im, "Float", x, "Float", y, "Float", w, "Float", h) : 0
 
 ; картинка "обложкой": пропорции сохраняются, лишнее за краем - поровну
 DrawCover(im, x, y, w, h) {
@@ -1589,6 +1610,8 @@ TxtFmt(align) {
 }
 
 Txt(str, x, y, w, h, col, size, wt := 0, align := 0, fam := "") {
+    if !Vis(y, h)
+        return
     rc := Buffer(16), br := 0
     NumPut("Float", x, "Float", y, "Float", w, "Float", h, rc)
     if IsObject(col)                              ; текст градиентом [цвет1, цвет2, направление]
@@ -1673,7 +1696,7 @@ EnsureFrame() {
     if (!uiReady || frameOn)
         return
     frameOn := true
-    SetTimer Frame, 15
+    SetTimer Frame, 10
 }
 
 ; анимации, которые идут сами (снег, пульс кнопки, идущий спам/клик)
@@ -1695,6 +1718,9 @@ Fx(row) {
     EnsureFrame()
 }
 
+; Таймеры AHK срабатывают только на "тиках" Windows - каждые 15,6 мс (timeBeginPeriod на них не влияет, проверено).
+; Поэтому период надо брать чуть МЕНЬШЕ нужного: 10 -> каждый тик (64 к/с), 20 -> через тик (32 к/с).
+; Было 15 / 40: 15 часто проскакивал тик (кадры 16 и 31 мс вперемешку - рывки), 40 давал 47 мс (21 к/с).
 Frame() {
     global frameOn, lastFrame, baseDirty, animBusy, needSurface, needBg
     if !PanelShown() {
@@ -1727,9 +1753,9 @@ Frame() {
     if partsSea
         StepParts(dt)
     Compose()
-    ; переходы - 60 кадров/с, остальное (снег, пульс) - 25, а когда активен Roblox - 15
-    period := (animBusy || baseDirty || needSurface || FxActive()) ? 15
-        : LiveFx() ? (WinActive("ahk_exe " RB_EXE) ? 66 : 40) : 0
+    ; переходы - 64 кадра/с, остальное (снег, пульс) - 32, а когда активен Roblox - 16 (см. выше про тики)
+    period := (animBusy || baseDirty || needSurface || FxActive()) ? 10
+        : LiveFx() ? (WinActive("ahk_exe " RB_EXE) ? 50 : 20) : 0
     if !period {
         SetTimer Frame, 0
         frameOn := false, lastFrame := 0
@@ -1773,6 +1799,7 @@ RenderBase() {
     global rTab := tab, secOpen := ""
     CTRLR[tab] := Map(), ANCH[tab] := Map()
     scrollNow := Anim("sc" tab, scrollTo[tab])
+    global cullY0 := scrollNow + VIEW_Y - 4, cullY1 := scrollNow + VIEW_Y + ViewH() + 4   ; видимая полоса вкладки (для Vis)
     st := 0
     DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
     DllCall("gdiplus\GdipSetClipRect", "Ptr", DG, "Float", 0, "Float", VIEW_Y, "Float", UI_W, "Float", ViewH(), "Int", 0)
@@ -2442,10 +2469,11 @@ DrawSettings(y) {
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
-    Txt("Панель", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Txt("Украшения окна", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Txt(SEASON ? "падают и висят на самом pomimakro" : "выключено — окно без украшений", x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
     Seg("season", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
         , (SEASON = 5) ? 1 : (SEASON = 0) ? 6 : SEASON + 1, (j) => SetSeason([5, 1, 2, 3, 4, 0][j])
-        , "Тема панели: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
+        , "Украшения окна pomimakro: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
     ry += 64
     if all.Length {                                ; какие тянки показывать: клик - убрать / вернуть
         Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
@@ -2688,7 +2716,7 @@ SearchIdx() {
         SItem("Фон панели", "картинка обои сменить как было", 3, "ОФОРМЛЕНИЕ", "bgpick", ST "Оформление"),
         SItem("Затемнение фона", "темнее светлее", 3, "ОФОРМЛЕНИЕ", "dim", ST "Оформление"),
         SItem("Поверх всех окон", "закрепить булавка", 3, "ОФОРМЛЕНИЕ", "pin2", ST "Оформление"),
-        SItem("Тема панели", "время года тянки зима весна лето осень снег сакура листья оформление", 3, "ВИД", "season", ST "Вид"),
+        SItem("Украшения окна", "тема панели время года тянки зима весна лето осень снег сакура листья оформление", 3, "ВИД", "season", ST "Вид"),
         SItem("Какие тянки", "выбрать тянок картинки аватарки", 3, "ВИД", "ty", ST "Вид"),
         SItem("Тема плашек", "тянки зима весна лето осень нет простые без украшений уведомления", 3, "ВИД", "tstyle", ST "Вид"),
         SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 3, "ВИД", "gamefxsea", ST "Вид"),
@@ -3085,7 +3113,7 @@ OvTick() {
         ovG.Show("NA")
         OV.shown := true
     }
-    SetTimer OvTick, 33
+    SetTimer OvTick, 20                             ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр
 }
 
 ; тянка для слоя в игре: заранее уменьшенные копии (64 пикс.) - рисовать каждый кадр дёшево
@@ -3137,6 +3165,8 @@ SetGameFxAmt(j) {
 
 ; повернуть (и сжать по x) всё, что рисуется дальше, вокруг точки x, y; потом RotEnd
 RotBegin(x, y, ang, sx := 1) {
+    global rotDepth
+    rotDepth += 1                                ; внутри поворота координаты свои - Vis не отсекает
     st := 0
     DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
     DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", x, "Float", y, "Int", 0)
@@ -3145,10 +3175,16 @@ RotBegin(x, y, ang, sx := 1) {
         DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", (Abs(sx) < 0.15) ? 0.15 : sx, "Float", 1, "Int", 0)
     return st
 }
-RotEnd(st) => DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+RotEnd(st) {
+    global rotDepth
+    rotDepth := Max(0, rotDepth - 1)
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+}
 
 ; лист: вытянутый с острыми концами, черенок и прожилка
 Leaf(x, y, r, ang, col, sx := 1) {
+    if !Vis(y - r, 2 * r)
+        return
     rs := RotBegin(x, y, ang, sx)
     FillCurve([[-r, 0], [-r * 0.15, -r * 0.55], [r, 0], [-r * 0.15, r * 0.55]], ARGB(col, 235))
     Line(-r * 0.85, 0, r * 0.8, 0, ARGB(MixColor(col, "000000", 0.35), 160), 0.7)
@@ -3261,6 +3297,8 @@ Tyan(i, cx, cy, size, ang := 0, alpha := 1) {
 
 ; одна конкретная тянка (элемент AllTyans)
 DrawTyanEntry(t, cx, cy, size, ang := 0, alpha := 1) {
+    if !Vis(cy - size * 0.75, size * 1.5)
+        return
     if (size * ZK <= 40)                          ; мелкая - из маленькой копии, сглаживание попроще
         t := [t[4], t[5], t[6]]
     k := size / Max(t[2], t[3])
@@ -3283,7 +3321,7 @@ DrawTyanEntry(t, cx, cy, size, ang := 0, alpha := 1) {
 
 ; тянки в случайных местах карточки - под текстом и кнопками (рисуется сразу после фона карточки)
 TyanUnder(x, y, w, h, seed) {
-    if (Sea() != 5)
+    if (Sea() != 5 || !Vis(y - 40, h + 60))
         return
     n := 1 + (Rh(seed * 1.7) > 0.55)
     Loop n {                                     ; выглядывают из-за верхнего края (по половинке ширины на каждую)
@@ -3308,6 +3346,8 @@ Flower(cx, cy, r, col) {
 
 ; украшение верхнего края карточки по сезону
 Decor(x, y, w, seed, which := "") {          ; which - сезон (для плашек), иначе как у панели
+    if !Vis(y - 40, 80)                          ; украшения по верхнему краю карточки
+        return
     switch (which != "") ? which : Sea() {
         case 1: SnowCap(x, y, w, seed)
         case 2:                                       ; веточки с цветами сакуры
@@ -4624,6 +4664,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [33, "Панель стала плавнее: прокрутка и переходы ~55–60 кадров/с вместо ~40, снег и прочее на панели и в игре — 32 кадра/с вместо 21. В «Виде» строка «Панель» теперь называется «Украшения окна»"],
     [32, "В «Виде» у плашек и визуалов в игре появилось «Нет»: простые плашки без украшений и выключение того, что падает в Roblox"],
     [31, "Поиск: лупа справа вверху (или Ctrl+F). Пишешь «громкость», «тянки», «спам» — клик или Enter, и панель сама откроет нужную вкладку, прокрутит и подсветит пункт"],
     [30, "Можно выбрать, каких тянок показывать: Настройки → «Вид» → «Какие тянки», клик по картинке — убрать или вернуть. Тянки больше не падают с неба — ни на панели, ни в игре"],
