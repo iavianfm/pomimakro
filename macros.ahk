@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 14     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 15     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -48,6 +48,13 @@ global PUB_KEY := "4543533120000000D0E5A60CACB2D65B89131BB8F514EDB1A05021F52FAFD
 ; отпечаток ПК владельца: SHA-256 от MachineGuid + имени компьютера + имени пользователя.
 ; Все три должны совпасть - иначе (другой ПК, даже со склонированной Windows) спросит ключ.
 global OWNER_PC := "2304516EB9033953"
+; ---------- продажа: где купить ключ, пробный режим ----------
+global BUY_URL    := ""          ; ссылка, где купить ключ (телеграм/тикток продавца); "" - кнопки "Купить" нет
+global BUY_PRICE  := "300 ₽"
+global TRIAL_MIN  := 15          ; пробный запуск без ключа, минут
+global TRIAL_RUNS := 3           ; сколько пробных запусков на одном ПК
+global LIC := "", LIC_ID := ""   ; owner (ПК автора) / key / trial; номер ключа (8 hex)
+global TRIAL := false, TRIAL_END := 0
 OwnerPrint() => SubStr(Sha256Hex(MachineId() "|" StrLower(A_ComputerName) "|" StrLower(A_UserName)), 1, 16)
 
 Sha256Hex(str) {
@@ -100,6 +107,13 @@ KeyOk(k) {
     DllCall("RtlMoveMemory", "Ptr", sig, "Ptr", raw.Ptr + 4, "UPtr", 64)
     return EcdsaVerify("pomimakro-key|" id, sig)
 }
+KeyId(k) {                                     ; номер ключа (первые 4 байта) - для отзыва и «О pomimakro»
+    raw := B64UrlDecode(KeyNorm(k)), id := ""
+    if (raw && raw.Size >= 4)
+        Loop 4
+            id .= Format("{:02X}", NumGet(raw, A_Index - 1, "UChar"))
+    return id
+}
 ActCode(k) => SubStr(Sha256Hex("pomimakro-act|" KeyNorm(k) "|" MachineId()), 1, 16)   ; привязка к этому ПК
 
 HexToBuf(hex) {
@@ -142,56 +156,134 @@ EcdsaVerify(msg, sig) {
 }
 
 CheckAccess() {
+    global LIC, LIC_ID
     guest := false
     for a in A_Args
         if (a = "--as-guest")                   ; проверить окно ключа на своём ПК
             guest := true
-    if (!guest && OwnerPrint() == OWNER_PC)
+    if (!guest && OwnerPrint() == OWNER_PC) {
+        LIC := "owner"
         return
+    }
     k := IniRead(INI, "Access", "Key", ""), act := IniRead(INI, "Access", "Act", "")
-    if (k != "" && KeyOk(k) && act == ActCode(k))
+    if (k != "" && KeyOk(k) && act == ActCode(k)) {
+        LIC := "key", LIC_ID := KeyId(k)
         return
+    }
     AskKey()
 }
 
-AskKey() {
-    kg := Gui("-MinimizeBox -MaximizeBox", "pomimakro — вход")
+; сколько пробных запусков осталось на этом ПК
+TrialLeft() {
+    used := 0
+    try used := RegRead("HKCU\Software\pomimakro", "TrialUsed")
+    return Max(0, TRIAL_RUNS - (IsInteger(used) ? Integer(used) : 0))
+}
+
+; Окно входа. mode: "" - первый запуск (можно попробовать бесплатно), "expired" - пробное время вышло,
+; "upgrade" - ввести ключ посреди пробы (закрыл - пробуешь дальше). Без ключа (кроме upgrade) закрыть = выход.
+AskKey(mode := "") {
+    static brush := 0
+    if !brush
+        brush := DllCall("gdi32\CreateSolidBrush", "UInt", 0x351D25, "Ptr")    ; 251D35 (в BGR)
+    W := 320
+    try TraySetIcon(A_ScriptDir "\pomimakro.ico", , true)   ; до Gui - тогда и у окна входа своя иконка
+    kg := Gui("-MinimizeBox -MaximizeBox +AlwaysOnTop", "pomimakro — вход")
     kg.BackColor := "15111D"                     ; в тон тёмной панели
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", kg.Hwnd, "UInt", 20, "Int*", 1, "UInt", 4)   ; тёмный заголовок окна
-    kg.MarginX := 18, kg.MarginY := 14
-    kg.SetFont("s12 bold cC4B5FD", "Segoe UI")
-    kg.AddText("w300", "Нужен ключ доступа")
+    kg.MarginX := 24, kg.MarginY := 20
+    av := 0
+    if FileExist(A_ScriptDir "\pomimakro.ico")
+        try av := kg.AddPicture("x" (24 + (W - 76) // 2) " w76 h76", A_ScriptDir "\pomimakro.ico")
+    kg.SetFont("s20 bold cF4F1FA", "Segoe UI")
+    kg.AddText("xm w" W " Center y+8", "pomimakro")
+    kg.SetFont("s9 norm c9C93B0")
+    kg.AddText("xm w" W " Center y+0", "комбо скиллов · спам клавиш · автокликер")
+    kg.SetFont("s11 bold cC4B5FD")
+    kg.AddText("xm w" W " y+20", (mode = "expired") ? "Пробные " TRIAL_MIN " минут закончились" : "Ключ доступа")
     kg.SetFont("s9 norm cB3ABC6")
-    kg.AddText("w300 y+4", "Вводится один раз — дальше макрос запускается сам.`nКлюч дают у автора: длинный, с PM- в начале.`nСкопируй и вставь его целиком (Ctrl+V).")
-    kg.SetFont("s10 norm c202020", "Consolas")
-    ed := kg.AddEdit("w300 y+12 r1 Limit300")
+    kg.AddText("xm w" W " y+4", (mode = "expired")
+        ? "Вставь ключ, чтобы пользоваться дальше. Твои бинды и настройки сохранены."
+        : "Вводится один раз на этом компьютере. Ключ длинный, начинается с PM- — вставь его целиком (Ctrl+V).")
+    fr := kg.AddText("xm w" W " h40 y+12 +E0x80000 Background251D35")
+    kg.SetFont("s10 norm cF4F1FA", "Consolas")
+    ed := kg.AddEdit("xp+12 yp+11 w" (W - 24) " h20 -E0x200 r1 Limit300")
     kg.SetFont("s9 norm cFF8A8D", "Segoe UI")
-    err := kg.AddText("w300 y+6 h16", "")
-    kg.SetFont("s10 norm c202020")
-    btn := kg.AddButton("w300 h32 y+2 Default", "Войти")
+    err := kg.AddText("xm w" W " y+14 h16", "")
+    kg.SetFont("s11 bold cFFFFFF")
+    btn := kg.AddText("xm w" W " h42 y+4 Center 0x200 +E0x80000 Background8B5CF6", "Войти")
     btn.OnEvent("Click", Submit)
-    kg.OnEvent("Close", (*) => ExitApp())
-    kg.OnEvent("Escape", (*) => ExitApp())
+    rounded := [[fr, 12], [btn, 14]]
+    if (mode = "") {
+        left := TrialLeft()
+        kg.SetFont("s10 norm " (left ? "cC4B5FD" : "c6E6680"))
+        tr := kg.AddText("xm w" W " h38 y+8 Center 0x200 +E0x80000 Background251D35"
+            , left ? "Попробовать бесплатно · " TRIAL_MIN " мин  (осталось " left ")" : "Пробные запуски закончились")
+        if left
+            tr.OnEvent("Click", StartTrial)
+        rounded.Push([tr, 14])
+    }
+    if (BUY_URL != "") {
+        kg.SetFont("s10 bold cF0ABFC")
+        kg.AddText("xm w" W " y+14 Center", "Купить ключ — " BUY_PRICE "  →").OnEvent("Click", (*) => Run(BUY_URL))
+    }
+    kg.SetFont("s8 norm c6E6680")
+    kg.AddText("xm w" W " y+14 Center", "ключ привязывается к этому компьютеру")
+    kg.AddButton("x-300 y-300 w10 h10 Default", "ok").OnEvent("Click", Submit)    ; Enter = «Войти»
+    kg.OnEvent("Close", Quit)
+    kg.OnEvent("Escape", Quit)
+    OnMessage(0x133, EdColor)                    ; тёмное поле ввода
+    kg.Show()
+    if av
+        RoundCtl(av, 76)                         ; аватарка - кружком
+    for r in rounded {
+        DllCall("user32\SetLayeredWindowAttributes", "Ptr", r[1].Hwnd, "UInt", 0, "UChar", 255, "UInt", 2)
+        RoundCtl(r[1], r[2])
+    }
+    ed.Focus()
+    WinWaitClose("ahk_id " kg.Hwnd)              ; дальше скрипт идёт только с верным ключом (или в пробе)
+
+    EdColor(wParam, lParam, *) {
+        if (lParam != ed.Hwnd)
+            return
+        DllCall("gdi32\SetTextColor", "Ptr", wParam, "UInt", 0xFAF1F4)
+        DllCall("gdi32\SetBkColor", "Ptr", wParam, "UInt", 0x351D25)
+        return brush
+    }
     Submit(*) {
+        global LIC, LIC_ID, TRIAL
         if KeyOk(ed.Value) {
             try {
                 IniWrite KeyFmt(ed.Value), INI, "Access", "Key"
                 IniWrite ActCode(ed.Value), INI, "Access", "Act"
-            } catch {    ; папка только для чтения (Program Files и т.п.) - раньше тут вылетала ошибка AHK
+            } catch {    ; папка только для чтения (Program Files и т.п.)
                 MsgBox "Ключ верный, но запомнить его не получилось: в папку макроса нельзя записывать.`n"
                     . "Перенеси папку pomimakro, например, на рабочий стол - иначе ключ спросит при каждом запуске."
                     , "pomimakro", "Icon! Owner" kg.Hwnd
             }
-            kg.Destroy()
+            LIC := "key", LIC_ID := KeyId(ed.Value), TRIAL := false
+            Done()
         } else {
             err.Value := "Неверный ключ — проверь, что скопирован целиком"
             ed.Focus()
         }
     }
-    kg.Show()
-    WinWaitClose("ahk_id " kg.Hwnd)              ; дальше скрипт идёт только с верным ключом
+    StartTrial(*) {
+        global LIC, TRIAL, TRIAL_END
+        try RegWrite TRIAL_RUNS - TrialLeft() + 1, "REG_DWORD", "HKCU\Software\pomimakro", "TrialUsed"
+        LIC := "trial", TRIAL := true, TRIAL_END := A_TickCount + TRIAL_MIN * 60000
+        Done()
+    }
+    Quit(*) {
+        if (mode = "upgrade")
+            return Done()
+        ExitApp
+    }
+    Done() {
+        OnMessage(0x133, EdColor, 0)
+        kg.Destroy()
+    }
 }
-
 CheckAccess()
 
 ; бинды по умолчанию. Клавиши хранятся скан-кодами (scXXX) - работают на любой раскладке.
@@ -438,11 +530,14 @@ TapSecond() {
 
 TapUp() {
     global tapDownKey
-    Critical
-    if (tapDownKey = "")
-        return
-    Send "{Blind}{" tapDownKey " up}"
-    tapDownKey := ""
+    wasC := A_IsCritical                          ; зовут и из других потоков (StopCombos) - Critical им не оставляем:
+    Critical                                      ; иначе, например, окно ключа после пробы не закрывалось
+    if (tapDownKey != "") {
+        Send "{Blind}{" tapDownKey " up}"
+        tapDownKey := ""
+    }
+    if !wasC
+        Critical "Off"
 }
 
 ; остановить идущее комбо (строку отключили, сбросили бинды): раньше второй скилл ещё 1,5 с тыкался сам
@@ -1575,6 +1670,8 @@ RenderBase() {
     }
     DrawScrollbar()
     DrawFooter()
+    if (MODAL != "")
+        DrawModal()
     HITS := HITS_NEW
     if mouseIn {                                   ; под мышью теперь другое (прокрутили, сменили вкладку)
         ht := HitAt(mouseX, mouseY), nid := ht ? ht.id : ""
@@ -1590,6 +1687,11 @@ DrawHeader() {
     Txt("pomimakro", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
     Box(48 + tw + 6, 17, 28, 15, 7.5, ARGB(ACCENT, 70), ARGB(ACCENT, 170), 1)
     Txt("v" APP_VER, 48 + tw + 6, 17, 28, 15, ARGB(ACC_L), 9.5, 1, 1)
+    if TRIAL {                                     ; пробная версия - сколько осталось
+        bx := 48 + tw + 38
+        Box(bx, 17, 72, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
+        Txt("проба " TrialLeftStr(), bx, 17, 72, 15, ARGB("FDBA74"), 9, 1, 1)
+    }
     HdrBtn("pin", 266, PIN ? 0xE840 : 0xE718, () => TogglePin()
         , PIN ? "Открепить: обычное окно" : "Закрепить поверх всех окон (и поверх игры в окне)", PIN)
     HdrBtn("min", 298, 0xE921, () => g.Minimize(), "Свернуть в панель задач")
@@ -1761,6 +1863,10 @@ Btn(id, x, y, w, h, label, fn, hint, kind := "") {
     if (kind = "danger") {
         Box(x, y, w, h, 10, ARGB(RED, 36 + 70 * hv), ARGB(RED, 150 + 90 * hv), 1)
         col := MixARGB(ARGB("FFB4B6"), ARGB("FFFFFF"), hv)
+    } else if (kind = "primary") {                ; главная кнопка - залита акцентом и светится
+        Box(x - 2, y - 2, w + 4, h + 4, 12, ARGB(ACCENT, 40 + 40 * hv))
+        Box(x, y, w, h, 10, [ARGB(MixColor(ACC_HI, "FFFFFF", 0.1 * hv)), ARGB(ACCENT), 1], ARGB("FFFFFF", 50 + 40 * hv), 1)
+        col := ARGB("FFFFFF")
     } else {
         Box(x, y, w, h, 10, ARGB("FFFFFF", 14 + 18 * hv), ARGB("FFFFFF", 32 + 36 * hv), 1)
         col := MixARGB(ARGB(TEXT1), ARGB("FFFFFF"), hv)
@@ -2189,12 +2295,27 @@ DrawSettings(y) {
         LogoChip("lg" j, x + (j - 1) * (lw + 8), y, lw, 40, L[1], L[2], L[3])
     y += 40 + 18
 
-    y := Section("ОБНОВЛЕНИЯ", y)
-    GlassCard(x, y, w, 54)
-    Txt("pomimakro", x + 16, y + 8, 200, 20, ARGB(TEXT1), 12.5, 1)
-    Txt("версия " APP_VER, x + 16, y + 27, 200, 18, ARGB(TEXT3), 11)
-    Btn("upd", x + w - 14 - 128, y + 13, 128, 28, "Проверить", () => CheckUpdate(true), "Проверить, нет ли новой версии")
-    y += 54 + 18
+    y := Section("О POMIMAKRO", y)
+    ch := TRIAL ? 172 : 126
+    GlassCard(x, y, w, ch)
+    Avatar(x + 16, y + 14, 40)
+    Txt("pomimakro", x + 66, y + 12, 200, 22, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 14.5, 1)
+    Txt("версия " APP_VER, x + 66, y + 34, 200, 18, ARGB(TEXT3), 11)
+    licTxt := (LIC = "owner") ? "Версия автора" : TRIAL ? "Пробная версия · осталось " TrialLeftStr()
+        : (LIC = "key") ? "Лицензия активна · ключ #" LIC_ID : "Лицензия"
+    Ellipse(x + 19, y + 67, 8, 8, ARGB(TRIAL ? "FB923C" : "34D399"))
+    Txt(licTxt, x + 34, y + 58, w - 50, 26, ARGB(TEXT2), 11.5)
+    bw := (w - 32 - 12) / 3, by := y + 88
+    Btn("news", x + 16, by, bw, 30, "Что нового", () => ShowModal("news"), "Что появилось в последних версиях")
+    Btn("tour", x + 16 + bw + 6, by, bw, 30, "Знакомство", () => ShowModal("welcome"), "Коротко: как пользоваться pomimakro")
+    Btn("upd", x + 16 + 2 * (bw + 6), by, bw, 30, "Обновить", () => CheckUpdate(true), "Проверить, нет ли новой версии")
+    if TRIAL {
+        hw2 := (BUY_URL != "") ? (w - 32 - 6) / 2 : w - 32
+        Btn("enterkey", x + 16, by + 40, hw2, 34, "Ввести ключ", () => SetTimer(EnterKey, -1), "Уже купил ключ — вставь его", "primary")
+        if (BUY_URL != "")
+            Btn("buy", x + 16 + hw2 + 6, by + 40, hw2, 34, "Купить · " BUY_PRICE, () => Run(BUY_URL), "Где купить ключ")
+    }
+    y += ch + 18
 
     hw := (w - 8) / 2
     Btn("reset", x, y, hw, 36, "Сбросить бинды", () => ResetBinds(), "Вернуть все клавиши и скорости как были по умолчанию")
@@ -2256,6 +2377,8 @@ DefaultHint() {
 
 ; ---------- поверх: снег, пульс, вспышки (рисуется каждый кадр) ----------
 DrawOverlay() {
+    if (MODAL != "")                               ; поверх знакомства/«Что нового» - без снега и пульса
+        return
     t := A_TickCount
     if MASTER {                                    ; волна от кнопки вкл/выкл
         ph := Mod(t, 2400) / 2400, d := 46 + 26 * ph
@@ -3469,6 +3592,8 @@ UpdPoll() {
     }
     updReq := 0
     info := (st = 200) ? ParseManifest(txt) : 0
+    if (info && LIC = "key" && LIC_ID != "" && InStr("," info.revoked ",", "," LIC_ID ","))
+        return KeyRevoked()
     if !info {
         if updManual
             UpdBanner("Обновления", "Нет связи с сервером обновлений", "Ок")
@@ -3492,7 +3617,7 @@ BodyText(req) {
 }
 
 ParseManifest(txt) {
-    info := {ver: 0, notes: "", files: []}
+    info := {ver: 0, notes: "", files: [], revoked: ""}
     Loop Parse txt, "`n", "`r" {
         line := Trim(A_LoopField)
         if !(p := InStr(line, "="))
@@ -3502,6 +3627,8 @@ ParseManifest(txt) {
             info.ver := Integer(v)
         else if (k = "notes")
             info.notes := StrReplace(v, "\n", "`n")
+        else if (k = "revoked")                   ; отозванные ключи (номера через запятую)
+            info.revoked := StrUpper(RegExReplace(v, "[^0-9A-Fa-f,]"))
         else if (k = "file" && RegExMatch(v, "^(\S+)\s+([0-9A-Fa-f]{64})(?:\s+(\S+))?$", &m)) {
             rel := StrReplace(m[1], "/", "\")
             ; только внутрь папки макроса, и macros.ini не трогаем никогда (там ключ и настройки)
@@ -3648,11 +3775,182 @@ UpdAfterStart() {
         if (f != "" && SubStr(f, -4) = ".old")
             try FileDelete f
     try IniDelete INI, "Update"
-    UpdBanner("Обновление установлено", "Версия " APP_VER ". Ключ и настройки на месте", "Ок")
-    ; закрыть через 6 с только эту плашку: если за это время всплыла другая ("Доступно новое обновление"
-    ; или ответ на "Проверить обновления") - её не трогаем, раньше она пропадала сама
-    mine := updGui ? updGui.Hwnd : 0
-    SetTimer () => ((updGui && updGui.Hwnd = mine) ? CloseUpdBanner() : 0), -6000
+    ShowModal("news", false)                    ; «Что нового» прямо в панели (ключ и настройки на месте)
+    Tip("Обновлено до версии " APP_VER, "on")
+}
+
+; ---------- пробная версия, отзыв ключа ----------
+TrialLeftStr() {
+    s := Max(0, (TRIAL_END - A_TickCount) // 1000)
+    return Format("{}:{:02}", s // 60, Mod(s, 60))
+}
+TrialTick() {
+    static warned := false
+    if !TRIAL
+        return SetTimer(TrialTick, 0)
+    left := TRIAL_END - A_TickCount
+    if (left <= 60000 && !warned) {
+        warned := true
+        Tip("Пробная версия: осталась 1 минута", "warn")
+    }
+    if (uiReady && PanelShown())
+        Invalidate()                              ; часики в шапке
+    if (left > 0)
+        return
+    SetTimer TrialTick, 0
+    StopSpam(), StopClick(), StopCombos()
+    Suspend true                                  ; пока ключа нет - бинды молчат
+    Critical "Off"                                ; окно ключа должно отвечать на клики
+    AskKey("expired")                             ; закрыл - выход, ввёл ключ - работаем дальше
+    Suspend false
+    ReleaseHolds()
+    Invalidate()
+    Tip("Ключ принят — спасибо!", "on")
+}
+EnterKey() {                                       ; «Ввести ключ» посреди пробы
+    AskKey("upgrade")
+    if !TRIAL {
+        SetTimer TrialTick, 0
+        Invalidate()
+        Tip("Ключ принят — спасибо!", "on")
+    }
+}
+KeyRevoked() {
+    try IniDelete INI, "Access"
+    StopSpam(), StopClick(), StopCombos()
+    Suspend true
+    Critical "Off"
+    MsgBox "Этот ключ отключён автором pomimakro (например, его выложили в открытый доступ).`n`n"
+        . "Если ты покупал ключ сам — напиши продавцу, тебе выдадут новый.", "pomimakro", "Icon! 0x40000"
+    Reload
+}
+
+; ---------- «Что нового» и знакомство (окно поверх панели) ----------
+global MODAL := "", MODAL_PG := 1
+global CHANGELOG := [
+    [15, "Окно входа в стиле панели, пробные 15 минут без ключа, «Что нового», знакомство для новичков, карточка «О pomimakro»"],
+    [14, "Плашки настраиваются: вид (стекло, неон, светлая, тянка), место на экране, размер, сколько висят, значки и цвета по типам"],
+    [13, "Стеклянные карточки, свечение переключателей, новая плавная плашка; исправлено много багов"],
+    [12, "Плашка на каждый бинд: комбо, спам, автоклик, спрятать панель"],
+    [11, "Пауза в чате Roblox, анти-АФК, запуск вместе с Windows"],
+    [10, "Названия профилей, «Поделиться биндами», статистика за всё время"],
+    [8, "Профили биндов 1/2/3, режим «Только в Roblox», звуки"]]
+
+ShowModal(m, show := true) {
+    global MODAL := m, MODAL_PG := 1
+    if (show && uiReady && !PanelShown())
+        ShowPanel()
+    Invalidate()
+}
+CloseModal() {
+    global MODAL := ""
+    if (IniRead(INI, "Main", "Welcomed", "") = "")
+        try IniWrite 1, INI, "Main", "Welcomed"
+    Invalidate()
+}
+WelcomeNext() {
+    global MODAL_PG
+    if (MODAL_PG >= WelcomePages().Length)
+        return CloseModal()
+    MODAL_PG += 1
+    Invalidate()
+}
+KeyTitle(slot) => (B[slot] = "") ? "не назначено" : MOUSE_SHORT.Has(B[slot]) ? MOUSE_SHORT[B[slot]] : B[slot "n"]
+WelcomePages() => [
+    [0xE899, "Привет! Это pomimakro", "Комбо скиллов, спам клавиш и автокликер для Roblox — всё на одной панели. Покажу главное за минуту."],
+    [0xE962, "Бинды", "Комбо 1 — " KeyTitle("m1t") ", комбо 2 — " KeyTitle("m2t") ", спам " B["skn"] " — " KeyTitle("st") ", автоклик — " KeyTitle("ct")
+        ". Клик по клавише в карточке — назначить свою, правый клик по кнопке запуска — убрать."],
+    [0xE7E8, "Вкл / выкл одной кнопкой", "Большая кнопка вверху или " KeyTitle("mt") " — включить или выключить всё сразу. "
+        KeyTitle("ht") " — спрятать панель: макрос продолжит работать из трея."],
+    [0xE713, "Настрой под себя", "Во вкладке «Настройки»: профили биндов, плашки, звуки, пауза в чате, анти-АФК, цвет и оформление. Удачной игры!"]]
+
+DrawModal() {
+    global HITS_NEW := []
+    AddHit(0, 0, UI_W, UI_H, "modalbg")           ; клики мимо окошка никуда не попадают
+    AddHit(0, 0, UI_W - 110, HDR_H, "drag")       ; а таскать панель можно
+    Box(0, 0, UI_W, UI_H, 0, ARGB("07050C", 180))
+    if (MODAL = "news")
+        DrawNews()
+    else
+        DrawWelcome()
+}
+
+DrawWelcome() {
+    pages := WelcomePages(), n := pages.Length, pg := Min(MODAL_PG, n), p := pages[pg]
+    x := 20, w := UI_W - 40, h := 340, y := Round((UI_H - h) / 2), cx := x + w / 2
+    Box(x, y, w, h, 18, ARGB("120D1A", 240))
+    GlassCard(x, y, w, h, 18, [ARGB(ACC_L, 210), ARGB(ACCENT, 50), 1], 1.3)
+    if (Sea() = 5)
+        Tyan(pg * 2 + 1, x + w - 34, y + 4, 62, 12)
+    Ellipse(cx - 38, y + 26, 76, 76, ARGB(ACCENT, 45))
+    Ellipse(cx - 30, y + 34, 60, 60, [ARGB(ACC_HI), ARGB(ACCENT), 2])
+    Icon(p[1], cx - 30, y + 34, 60, 60, ARGB("FFFFFF"), 21)
+    Txt(p[2], x + 12, y + 112, w - 24, 32, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 17, 1, 1)
+    TxtWrap(p[3], x + 24, y + 152, w - 48, 110, ARGB(TEXT2), 12, 0, 1)
+    dw := n * 18 - 8, dx := cx - dw / 2               ; точки страниц
+    Loop n {
+        a := (A_Index = pg)
+        Box(dx + (A_Index - 1) * 18 - (a ? 4 : 0), y + h - 76, a ? 18 : 10, 6, 3, ARGB(a ? ACC_L : "FFFFFF", a ? 255 : 50))
+    }
+    Btn("wskip", x + 16, y + h - 54, 112, 38, (pg < n) ? "Пропустить" : "Назад", (pg < n) ? () => CloseModal() : () => WelcomeBack(), "")
+    Btn("wnext", x + w - 16 - 150, y + h - 54, 150, 38, (pg < n) ? "Дальше  →" : "Начать!", () => WelcomeNext(), "", "primary")
+}
+WelcomeBack() {
+    global MODAL_PG := Max(1, MODAL_PG - 1)
+    Invalidate()
+}
+
+DrawNews() {
+    x := 20, w := UI_W - 40, tw := w - 82
+    avail := UI_H - 80 - 150, items := [], hh := 0
+    for i, c in CHANGELOG {
+        th := Max(18, TxtH(c[2], 11.5, tw))
+        if (hh + th + 14 > avail)
+            break
+        items.Push([c, th]), hh += th + 14
+    }
+    h := 80 + hh + 64, y := Round((UI_H - h) / 2)
+    Box(x, y, w, h, 18, ARGB("120D1A", 240))
+    GlassCard(x, y, w, h, 18, [ARGB(ACC_L, 210), ARGB(ACCENT, 50), 1], 1.3)
+    Ellipse(x + 18, y + 18, 40, 40, [ARGB(ACC_HI), ARGB(ACCENT), 2])
+    Icon(0xE734, x + 18, y + 18, 40, 40, ARGB("FFFFFF"), 14)
+    Txt("Что нового", x + 68, y + 16, w - 80, 26, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
+    Txt("pomimakro · версия " APP_VER, x + 68, y + 40, w - 80, 18, ARGB(TEXT3), 11)
+    ry := y + 76
+    for i, it in items {
+        top := (i = 1)
+        Box(x + 16, ry + 1, 40, 19, 9.5, top ? [ARGB(ACC_HI), ARGB(ACCENT), 1] : ARGB("FFFFFF", 16), top ? 0 : ARGB("FFFFFF", 30), 1)
+        Txt("v" it[1][1], x + 16, ry + 1, 40, 19, ARGB(top ? "FFFFFF" : TEXT2), 10, 1, 1)
+        TxtWrap(it[1][2], x + 66, ry, tw, it[2] + 4, ARGB(top ? TEXT1 : TEXT2), 11.5)
+        ry += it[2] + 14
+    }
+    Btn("newsok", x + 16, y + h - 54, w - 32, 38, "Круто!", () => CloseModal(), "", "primary")
+}
+
+; текст с переносом строк (в отличие от Txt) и его высота
+TxtFmtWrap(align) {
+    static fmts := Map()
+    if !fmts.Has(align) {
+        f := 0
+        DllCall("gdiplus\GdipCreateStringFormat", "Int", 0, "Int", 0, "Ptr*", &f)
+        DllCall("gdiplus\GdipSetStringFormatAlign", "Ptr", f, "Int", align)
+        fmts[align] := f
+    }
+    return fmts[align]
+}
+TxtWrap(str, x, y, w, h, col, size, wt := 0, align := 0) {
+    rc := Buffer(16), br := 0
+    NumPut("Float", x, "Float", y, "Float", w, "Float", h, rc)
+    DllCall("gdiplus\GdipCreateSolidFill", "UInt", col, "Ptr*", &br)
+    DllCall("gdiplus\GdipDrawString", "Ptr", DG, "WStr", String(str), "Int", -1, "Ptr", Font(size, wt), "Ptr", rc, "Ptr", TxtFmtWrap(align), "Ptr", br)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+}
+TxtH(str, size, w, wt := 0) {
+    rc := Buffer(16, 0), out := Buffer(16, 0)
+    NumPut("Float", 0, "Float", 0, "Float", w, "Float", 2000, rc)
+    DllCall("gdiplus\GdipMeasureString", "Ptr", DG, "WStr", String(str), "Int", -1, "Ptr", Font(size, wt), "Ptr", rc
+        , "Ptr", TxtFmtWrap(0), "Ptr", out, "Ptr", 0, "Ptr", 0)
+    return NumGet(out, 12, "Float")
 }
 
 ; ---------- запуск ----------
@@ -3660,7 +3958,8 @@ A_TrayMenu.Insert("1&", "Открыть панель", ShowPanel)
 A_TrayMenu.Insert("2&", "Настройки", ShowSettings)
 A_TrayMenu.Insert("3&", "Вкл / выкл макрос", (*) => ToggleMaster())
 A_TrayMenu.Insert("4&", "Проверить обновления", (*) => CheckUpdate(true))
-A_TrayMenu.Insert("5&")
+A_TrayMenu.Insert("5&", "Что нового", (*) => ShowModal("news"))
+A_TrayMenu.Insert("6&")
 A_TrayMenu.Default := "Открыть панель"
 A_TrayMenu.ClickCount := 1
 
@@ -3678,6 +3977,14 @@ HotIf
 
 UpdAfterStart()
 SetTimer () => CheckUpdate(), -2000
+if TRIAL
+    SetTimer TrialTick, 1000
+if (IniRead(INI, "Main", "Welcomed", "") = "") {       ; первый запуск - знакомство; у старых пользователей - нет
+    if (IniRead(INI, "Main", "Tab", "") != "" || IniRead(INI, "Main", "PosX", "") != "") {
+        try IniWrite 1, INI, "Main", "Welcomed"
+    } else if (MODAL = "")
+        ShowModal("welcome", false)
+}
 
 ; ---------- выход на всякий случай (не меняется в настройках) ----------
 ^!x::ExitApp
