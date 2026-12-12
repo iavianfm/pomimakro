@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 29     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 30     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -2384,7 +2384,9 @@ DrawSettings(y) {
 
     ; ВИД - все темы в одном месте: панель, плашки, визуалы в Roblox (у каждого своя)
     y := Section("ВИД", y)
-    ch := 64 + 64 + 64 + 52 + 44 + 6
+    all := AllTyans(), tc := 44, cols := Max(1, Floor((w - 28) / tc))
+    tyRows := Ceil(all.Length / cols), tyH := all.Length ? 32 + tyRows * tc + 6 : 0
+    ch := 64 + tyH + 64 + 64 + 52 + 44 + 6
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
@@ -2393,6 +2395,26 @@ DrawSettings(y) {
         , (SEASON = 5) ? 1 : (SEASON = 0) ? 6 : SEASON + 1, (j) => SetSeason([5, 1, 2, 3, 4, 0][j])
         , "Тема панели: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
     ry += 64
+    if all.Length {                                ; какие тянки показывать: клик - убрать / вернуть
+        Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+        n := 0
+        for t in all
+            n += TyanOn(t)
+        Txt("Какие тянки", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+        Txt(n " из " all.Length, x + w - 116, ry + 6, 100, 20, ARGB(TEXT3), 11, 0, 2)
+        gx := x + 14 + (w - 28 - cols * tc) / 2
+        for i, t in all {
+            cx := gx + Mod(i - 1, cols) * tc, cy := ry + 32 + (i - 1) // cols * tc
+            on := TyanOn(t), id := "ty:" t[7], hv := HoverT(id)
+            Box(cx + 2, cy + 2, tc - 4, tc - 4, 10, ARGB(on ? ACCENT : "FFFFFF", on ? 40 + 30 * hv : 8 + 14 * hv)
+                , ARGB(on ? ACC_L : "FFFFFF", on ? 200 : 30 + 60 * hv), on ? 1.6 : 1)
+            DrawTyanEntry(t, cx + tc / 2, cy + tc / 2, tc - 10, 0, on ? 1 : 0.3)
+            if on
+                Ellipse(cx + tc - 15, cy + 4, 11, 11, ARGB(ACCENT)), Icon(0xE73E, cx + tc - 15, cy + 4, 11, 11, ARGB("FFFFFF"), 6.5)
+            AddHit(cx, cy, tc, tc, id, ToggleTyan.Bind(t[7]), on ? "Клик — убрать эту тянку" : "Клик — вернуть эту тянку")
+        }
+        ry += tyH
+    }
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Плашки", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
     Seg("tstyle", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень"], (TOAST_SEA = 5) ? 1 : TOAST_SEA + 1
@@ -2564,7 +2586,7 @@ Sea() => SEASON
 
 ; частица текущего сезона; top - появляется у края (сверху, а искорки лета - снизу)
 ; W, H, s - для слоя поверх игры (у него свой размер и сезон); girlPct - сколько из частиц тянки (%)
-NewPart(top := false, W := 0, H := 0, s := -1, girlPct := 15) {
+NewPart(top := false, W := 0, H := 0, s := -1, girlPct := 0) {   ; падающие тянки убраны по просьбе (было 15)
     if !W
         W := UI_W, H := UI_H
     if (s < 0)
@@ -2711,7 +2733,7 @@ OvInit(s) {
         OV.parts.Push(OvPart(false, W, H, s))
 }
 OvPart(top, W, H, s) {
-    p := NewPart(top, W, H, s, 22)
+    p := NewPart(top, W, H, s, 0)                    ; тянки с неба не падают (было 22%)
     if p.HasOwnProp("girl")                          ; падающие тянки в игре - покрупнее
         p.r *= 1.7, p.y -= top ? p.r : 0
     return p
@@ -2866,8 +2888,50 @@ Star4(x, y, r, col) {
     FillPoly([[x, y - r], [x + k, y - k], [x + r, y], [x + k, y + k], [x, y + r], [x - k, y + k], [x - r, y], [x - k, y - k]], col)
 }
 
-; наклейки с тянками: все png из папки tyans (можно докинуть свои картинки с прозрачностью)
+; наклейки с тянками: все png из папки tyans (можно докинуть свои картинки с прозрачностью);
+; в Настройках → «Вид» → «Какие тянки» можно убрать ненужных (Main/TyansOff - имена файлов через |)
+global TYANS_OFF := "|" IniRead(INI, "Main", "TyansOff", "") "|"
+global tyanPoolCache := 0
+
+TyanOn(t) => !InStr(TYANS_OFF, "|" t[7] "|")
+
+; только выбранные тянки (если вдруг выключены все - все)
 TyanPool() {
+    global tyanPoolCache
+    if !tyanPoolCache {
+        tyanPoolCache := []
+        for t in AllTyans()
+            if TyanOn(t)
+                tyanPoolCache.Push(t)
+        if !tyanPoolCache.Length
+            tyanPoolCache := AllTyans()
+    }
+    return tyanPoolCache
+}
+
+ToggleTyan(name) {
+    global TYANS_OFF, tyanPoolCache, needBg
+    key := "|" name "|"
+    if InStr(TYANS_OFF, key)
+        TYANS_OFF := StrReplace(TYANS_OFF, key, "|")
+    else {
+        n := 0
+        for t in AllTyans()
+            n += TyanOn(t)
+        if (n <= 1) {
+            Tip("Хотя бы одна тянка должна остаться", "warn")
+            return
+        }
+        TYANS_OFF := RTrim(TYANS_OFF, "|") key
+    }
+    tyanPoolCache := 0, needBg := true            ; фон с тянками перерисуется
+    v := Trim(TYANS_OFF, "|")
+    try (v = "") ? IniDelete(INI, "Main", "TyansOff") : IniWrite(v, INI, "Main", "TyansOff")
+    Invalidate()
+}
+
+; все тянки из папки: [картинка, ш, в, маленькая копия, ш, в, имя файла]
+AllTyans() {
     static pool := 0
     if !pool {
         pool := []
@@ -2884,7 +2948,7 @@ TyanPool() {
                 DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", sg, "Int", 4)
                 DllCall("gdiplus\GdipDrawImageRectI", "Ptr", sg, "Ptr", im, "Int", 0, "Int", 0, "Int", sw, "Int", sh)
                 DllCall("gdiplus\GdipDeleteGraphics", "Ptr", sg)
-                pool.Push([im, iw, ih, sm, sw, sh])
+                pool.Push([im, iw, ih, sm, sw, sh, A_LoopFileName])
             }
     }
     return pool
@@ -2901,7 +2965,11 @@ Tyan(i, cx, cy, size, ang := 0, alpha := 1) {
     pool := TyanPool()
     if !pool.Length
         return
-    t := pool[Mod(Integer(i), pool.Length) + 1]
+    DrawTyanEntry(pool[Mod(Integer(i), pool.Length) + 1], cx, cy, size, ang, alpha)
+}
+
+; одна конкретная тянка (элемент AllTyans)
+DrawTyanEntry(t, cx, cy, size, ang := 0, alpha := 1) {
     if (size * ZK <= 40)                          ; мелкая - из маленькой копии, сглаживание попроще
         t := [t[4], t[5], t[6]]
     k := size / Max(t[2], t[3])
@@ -4262,6 +4330,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [30, "Можно выбрать, каких тянок показывать: Настройки → «Вид» → «Какие тянки», клик по картинке — убрать или вернуть. Тянки больше не падают с неба — ни на панели, ни в игре"],
     [29, "Новая карточка «Вид» в настройках: темы панели, плашек и визуалов в игре — в одном месте. У визуалов в Roblox теперь своя тема, не зависит от панели"],
     [28, "Визуалы в игре: снег, сакура, искорки, листья или тянки падают прямо на экране Roblox — по выбранному времени года. Кликам не мешают; выключить или сделать меньше — в настройках, «Оформление»"],
     [26, "Окно ключа: вставленный ключ теперь видно в поле; если вставили несколько раз подряд — всё равно примется"],
