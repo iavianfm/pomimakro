@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 31     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 32     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -801,7 +801,7 @@ global TOAST_SIZE := IniInt("Main", "ToastSize", 2)         ; 1 мелкие, 2 
 global TOAST_MS := IniInt("Main", "ToastTime", 1000)
 global TOAST_COLOR := (IniRead(INI, "Main", "ToastColor", 1) != "0")
 global TOAST_TIMES := [500, 1000, 2000, 3000]
-TOAST_SEA := (TOAST_SEA >= 1 && TOAST_SEA <= 5) ? TOAST_SEA : 5
+TOAST_SEA := (TOAST_SEA >= 0 && TOAST_SEA <= 5) ? TOAST_SEA : 5   ; 0 - "Нет": простая плашка без украшений
 try IniDelete INI, "Main", "ToastStyle"                       ; старая настройка (стекло/неон/светлая) больше не нужна
 TOAST_POS := (TOAST_POS >= 1 && TOAST_POS <= 4) ? TOAST_POS : 1
 TOAST_SIZE := (TOAST_SIZE >= 1 && TOAST_SIZE <= 3) ? TOAST_SIZE : 2
@@ -844,7 +844,7 @@ Tip(text, kind := "") {
     DG := sv
     k := A_ScreenDPI / 96 * [0.85, 1, 1.25][TOAST_SIZE]
     lead := hasTy ? 58 : 40                       ; место слева под значок / тянку
-    lw := Max(170, Ceil(tw) + lead + 22), lh := 40, pad := 14, top := hasTy ? 24 : 20   ; сверху - место под украшения
+    lw := Max(170, Ceil(tw) + lead + 22), lh := 40, pad := 14, top := hasTy ? 24 : st ? 20 : 10   ; сверху - место под украшения
     W := Ceil((lw + 2 * pad) * k), H := Ceil((lh + top + pad) * k)
     ToastFree()
     bi := Buffer(40, 0), bits := 0, bmp := 0, gg := 0
@@ -864,7 +864,7 @@ Tip(text, kind := "") {
     ; цвета сезона: фон сверху, фон снизу, светлый акцент, акцент
     pal := Map(1, ["1C2A45", "0D1528", "BFDBFE", "60A5FA"], 2, ["3A1B33", "1C0D1A", "FBCFE8", "F472B6"]
         , 3, ["3A2A10", "1B1407", "FDE68A", "F59E0B"], 4, ["3B1D10", "1C0D07", "FDBA74", "EA580C"]
-        , 5, ["251D35", "130F1C", ACC_L, ACCENT])[st]
+        , 5, ["251D35", "130F1C", ACC_L, ACCENT], 0, ["1F1A2A", "110E18", ACC_L, ACCENT])[st]
     if (!TOAST_COLOR || kind = "info" || kd.col = ACC_L)   ; значок без своего цвета - в цвет сезона
         c := pal[4]
     tcol := ARGB(MixColor(pal[3], "FFFFFF", 0.75))
@@ -897,7 +897,8 @@ Tip(text, kind := "") {
         Ellipse(x0 + 9, y0 + r - 11, 22, 22, [ARGB(MixColor(c, "FFFFFF", 0.25)), ARGB(c), 2])
         Icon(kd.glyph, x0 + 9, y0, 22, lh, ARGB("FFFFFF"), 10.5)
     }
-    Decor(x0 + 6, y0, lw - 12, seed, st)         ; по верхнему краю - как на карточках панели: снег, сакура, солнце, листья
+    if st
+        Decor(x0 + 6, y0, lw - 12, seed, st)     ; по верхнему краю - как на карточках панели: снег, сакура, солнце, листья
     Txt(text, x0 + lead, y0, tw + 10, lh, tcol, 11.5, 1)
     DG := sv
     DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gg)
@@ -2437,7 +2438,7 @@ DrawSettings(y) {
     y := Section("ВИД", y)
     all := AllTyans(), tc := 44, cols := Max(1, Floor((w - 28) / tc))
     tyRows := Ceil(all.Length / cols), tyH := all.Length ? 32 + tyRows * tc + 6 : 0
-    ch := 64 + tyH + 64 + 64 + 52 + 44 + 6
+    ch := 64 + tyH + 64 + 64 + 44 + 6
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
@@ -2468,20 +2469,17 @@ DrawSettings(y) {
     }
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Плашки", x + 16, ry + 6, 200, 20, ARGB(tcl), 12.5)
-    Seg("tstyle", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень"], (TOAST_SEA = 5) ? 1 : TOAST_SEA + 1
-        , (j) => SetToastOpt("ToastSea", [5, 1, 2, 3, 4][j]), "Тема плашек: тянка, снег, сакура, солнце, листья")
+    Seg("tstyle", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
+        , (TOAST_SEA = 5) ? 1 : (TOAST_SEA = 0) ? 6 : TOAST_SEA + 1, (j) => SetToastOpt("ToastSea", [5, 1, 2, 3, 4, 0][j])
+        , "Тема плашек: тянка, снег, сакура, солнце, листья; «Нет» — простая плашка без украшений")
     ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("В игре", x + 16, ry + 6, 200, 20, ARGB(vcl), 12.5)
-    Seg("gamefxsea", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень"], (OVL_SEA = 5) ? 1 : OVL_SEA + 1
-        , (j) => SetGameFxSea([5, 1, 2, 3, 4][j]), "Что падает на экране Roblox — своя тема, не зависит от панели")
+    Txt("В игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Txt(OVL ? "падают поверх Roblox, кликам не мешают" : "выключено — в игре ничего не падает", x + 90, ry + 8, w - 106, 18, ARGB(TEXT3), 10.5, 0, 2)
+    Seg("gamefxsea", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
+        , !OVL ? 6 : (OVL_SEA = 5) ? 1 : OVL_SEA + 1, (j) => (j = 6) ? (OVL ? ToggleGameFx() : 0) : SetGameFxSea([5, 1, 2, 3, 4][j])
+        , "Что падает на экране Roblox — своя тема, не зависит от панели; «Нет» — выключить визуалы в игре")
     ry += 64
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Визуалы в игре", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
-    Txt("падают поверх Roblox, кликам не мешают", x + 16, ry + 27, 270, 16, ARGB(TEXT3), 10.5)
-    Toggle("gamefx", x + w - 14 - 40, ry + 15, OVL, () => ToggleGameFx()
-        , "Снег, сакура, листья или тянки прямо на экране Roblox. Видно только в игре")
-    ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
     Seg("gamefxamt", x + w - 14 - 226, ry + 8, 226, 28, ["Мало", "Средне", "Много"], OVL_AMT
@@ -2692,9 +2690,9 @@ SearchIdx() {
         SItem("Поверх всех окон", "закрепить булавка", 3, "ОФОРМЛЕНИЕ", "pin2", ST "Оформление"),
         SItem("Тема панели", "время года тянки зима весна лето осень снег сакура листья оформление", 3, "ВИД", "season", ST "Вид"),
         SItem("Какие тянки", "выбрать тянок картинки аватарки", 3, "ВИД", "ty", ST "Вид"),
-        SItem("Тема плашек", "тянки зима весна лето осень уведомления", 3, "ВИД", "tstyle", ST "Вид"),
+        SItem("Тема плашек", "тянки зима весна лето осень нет простые без украшений уведомления", 3, "ВИД", "tstyle", ST "Вид"),
         SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 3, "ВИД", "gamefxsea", ST "Вид"),
-        SItem("Визуалы в игре", "снег на экране roblox роблокс частицы падают", 3, "ВИД", "gamefx", ST "Вид"),
+        SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 3, "ВИД", "gamefxsea", ST "Вид"),
         SItem("Сколько визуалов", "мало средне много снег", 3, "ВИД", "gamefxamt", ST "Вид"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
         SItem("Что нового", "обновления список изменений версия", 3, "О POMIMAKRO", "news", ST "О pomimakro"),
@@ -4626,6 +4624,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [32, "В «Виде» у плашек и визуалов в игре появилось «Нет»: простые плашки без украшений и выключение того, что падает в Roblox"],
     [31, "Поиск: лупа справа вверху (или Ctrl+F). Пишешь «громкость», «тянки», «спам» — клик или Enter, и панель сама откроет нужную вкладку, прокрутит и подсветит пункт"],
     [30, "Можно выбрать, каких тянок показывать: Настройки → «Вид» → «Какие тянки», клик по картинке — убрать или вернуть. Тянки больше не падают с неба — ни на панели, ни в игре"],
     [29, "Новая карточка «Вид» в настройках: темы панели, плашек и визуалов в игре — в одном месте. У визуалов в Roblox теперь своя тема, не зависит от панели"],
