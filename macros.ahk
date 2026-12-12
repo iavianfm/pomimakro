@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 5     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 6     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -743,7 +743,7 @@ MixColor(c1, c2, t) {
 global DIM := IniInt("Main", "Dim", 2)                          ; затемнение фона 1-3
 if (DIM < 1 || DIM > 3)
     DIM := 2
-; время года (см. "времена года"): по умолчанию авто; кто раньше выключил новогоднее оформление - без него
+; оформление (см. "времена года"): по умолчанию тянки; кто раньше выключил новогоднее оформление - без него
 global SEASON := IniInt("Main", "Season", (IniRead(INI, "Main", "Festive", 1) = "0") ? 0 : 5)
 if (SEASON < 0 || SEASON > 5)
     SEASON := 5
@@ -881,7 +881,7 @@ BuildBg() {
     Box(0, 0, UI_W, UI_H, 0, [ARGB(BG_DARK, 255 * dm[1]), ARGB(BG_DARK, 255 * dm[2]), 1])
     Box(0, 0, UI_W, 210, 0, [ARGB(ACCENT, 56), ARGB(ACCENT, 0), 1])
     if (sn := Sea()) {                            ; оттенок времени года сверху
-        tint := ["A5D8FF", "F9A8D4", "FFD166", "F97316"][sn]
+        tint := ["A5D8FF", "F9A8D4", "FFD166", "F97316", "F0ABFC"][sn]
         Box(0, 0, UI_W, 170, 0, [ARGB(tint, 38), ARGB(tint, 0), 1])
         if (sn = 3)                               ; летом - солнце из правого верхнего угла
             Loop 7
@@ -1247,7 +1247,7 @@ RenderBase() {
     DllCall("gdiplus\GdipSetClipRect", "Ptr", DG, "Float", 0, "Float", VIEW_Y, "Float", UI_W, "Float", ViewH(), "Int", 0)
     DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -scrollNow, "Int", 0)
     inContent := true
-    y0 := VIEW_Y + 4
+    y0 := VIEW_Y + 16                            ; запас сверху: украшения первой карточки (наклейка, шапка снега) не обрезаются
     yEnd := (curTab = 1) ? DrawBinds(y0) : (curTab = 2) ? DrawMonitor(y0) : DrawSettings(y0)
     inContent := false
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
@@ -1734,10 +1734,9 @@ DrawSettings(y) {
     ry += 46
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Время года", x + 16, ry + 4, 120, 28, ARGB(TEXT1), 12.5)
-    Txt(SEASON = 5 ? "сейчас " SeasonName(Sea()) : "", x + 140, ry + 4, w - 156, 28, ARGB(TEXT3), 11, 0, 2)
-    Seg("season", x + 14, ry + 36, w - 28, 28, ["Авто", "Зима", "Весна", "Лето", "Осень", "Нет"]
+    Seg("season", x + 14, ry + 36, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
         , (SEASON = 5) ? 1 : (SEASON = 0) ? 6 : SEASON + 1, (j) => SetSeason([5, 1, 2, 3, 4, 0][j])
-        , "Оформление: зима — снег, весна — сакура, лето — искорки, осень — листья; авто — по месяцу")
+        , "Оформление: тянки — сердечки и наклейки с девочками, зима — снег, весна — сакура, лето — искорки, осень — листья")
     ry += 74
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Поверх всех окон", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
@@ -1855,11 +1854,12 @@ DrawOverlay() {
 }
 
 ; ---------- времена года ----------
-; Оформление: 0 нет, 1 зима, 2 весна, 3 лето, 4 осень, 5 авто (по месяцу). Main/Season в macros.ini.
+; Оформление: 0 нет, 1 зима, 2 весна, 3 лето, 4 осень, 5 тянки. Main/Season в macros.ini.
 ; Зима - снег, снежные шапки, колпак; весна - лепестки сакуры, цветочки, венок; лето - тёплые искорки,
-; солнышки, соломенная шляпа; осень - падающие листья, листья на карточках, берет.
-Sea() => (SEASON = 5) ? [1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 1][Integer(A_MM)] : SEASON
-SeasonName(s) => s ? ["зима", "весна", "лето", "осень"][s] : "нет"
+; солнышки, соломенная шляпа; осень - падающие листья, листья на карточках, берет;
+; тянки - сердечки и блёстки, наклейки с девочками с фонов на карточках, кошачьи ушки на аватарке.
+; (До этого пятым было "авто" - по месяцу; пользователь попросил вместо него тянок.)
+Sea() => SEASON
 
 ; частица текущего сезона; top - появляется у края (сверху, а искорки лета - снизу)
 NewPart(top := false) {
@@ -1874,6 +1874,11 @@ NewPart(top := false) {
     } else if (s = 3) {                                ; тёплая искорка - летит вверх и мерцает
         p.r := Random(0.8, 2.2), p.v := -Random(6.0, 16.0), p.sw := Random(4.0, 12.0)
         p.c := ["FFE08A", "FFD166", "FFF3C4"][Random(1, 3)]
+    } else if (s = 5) {                                ; сердечко или блёстка
+        p.heart := Random(1, 10) <= 7
+        p.r := p.heart ? Random(2.6, 4.6) : Random(2.0, 3.6), p.v := p.heart ? Random(10.0, 22.0) : Random(6.0, 12.0)
+        p.sw := Random(6.0, 12.0)
+        p.c := p.heart ? ["F9A8D4", "F472B6", "E879F9", ACC_L][Random(1, 4)] : ["FFFFFF", "FDE68A", "FBCFE8"][Random(1, 3)]
     } else {                                           ; осенний лист
         p.r := Random(4.0, 7.5), p.v := Random(16.0, 32.0), p.sw := Random(10.0, 20.0)
         p.vr := Random(60.0, 160.0) * (Random(0, 1) ? 1 : -1)
@@ -1887,7 +1892,7 @@ NewPart(top := false) {
 InitParts() {
     global FLAKES := [], partsSea := Sea()
     if partsSea
-        Loop [44, 26, 34, 18][partsSea]
+        Loop [44, 26, 34, 18, 30][partsSea]
             FLAKES.Push(NewPart())
 }
 
@@ -1920,6 +1925,13 @@ DrawParts() {
             a := 0.35 + 0.65 * (0.5 + 0.5 * Sin(p.ph * 3))
             Ellipse(px - p.r * 2.2, p.y - p.r * 2.2, p.r * 4.4, p.r * 4.4, ARGB(p.c, 45 * a))
             Ellipse(px - p.r, p.y - p.r, p.r * 2, p.r * 2, ARGB(p.c, 230 * a))
+        } else if (partsSea = 5) {
+            if p.heart {
+                rs := RotBegin(px, p.y, Sin(p.ph * 1.4) * 22)
+                Heart(0, 0, p.r, ARGB(p.c, 225))
+                RotEnd(rs)
+            } else
+                Star4(px, p.y, p.r * (0.6 + 0.4 * Abs(Sin(p.ph * 2.5))), ARGB(p.c, 120 + 120 * Abs(Sin(p.ph * 2.5))))
         } else
             Leaf(px, p.y, p.r, p.rot, p.c, Cos(p.ph * 1.7))   ; переворачивается, пока падает
     }
@@ -1945,6 +1957,46 @@ Leaf(x, y, r, ang, col, sx := 1) {
     Line(-r * 0.85, 0, r * 0.8, 0, ARGB(MixColor(col, "000000", 0.35), 160), 0.7)
     Line(-r * 1.45, 0.3, -r * 0.9, 0, ARGB("7C4A1E", 220), 0.9)
     RotEnd(rs)
+}
+
+; многоугольник с острыми углами
+FillPoly(pts, col) {
+    buf := Buffer(8 * pts.Length), br := 0
+    for i, pt in pts
+        NumPut("Float", pt[1], "Float", pt[2], buf, (i - 1) * 8)
+    DllCall("gdiplus\GdipCreateSolidFill", "UInt", col, "Ptr*", &br)
+    DllCall("gdiplus\GdipFillPolygon", "Ptr", DG, "Ptr", br, "Ptr", buf, "Int", pts.Length, "Int", 0)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+}
+
+; сердечко с центром x, y
+Heart(x, y, r, col) {
+    Ellipse(x - r, y - r * 0.85, r * 1.1, r * 1.1, col)
+    Ellipse(x - r * 0.1, y - r * 0.85, r * 1.1, r * 1.1, col)
+    FillPoly([[x - r * 0.93, y - r * 0.05], [x + r * 0.93, y - r * 0.05], [x, y + r * 1.05]], col)
+}
+
+; блёстка-звёздочка с четырьмя лучами
+Star4(x, y, r, col) {
+    k := r * 0.3
+    FillPoly([[x, y - r], [x + k, y - k], [x + r, y], [x + k, y + k], [x, y + r], [x - k, y + k], [x - r, y], [x - k, y - k]], col)
+}
+
+; круглая наклейка: кусок картинки im с центром cx, cy и радиусом cr (в пикселях картинки) - в круг x, y, d
+Sticker(im, cx, cy, cr, x, y, d) {
+    Ellipse(x - 1, y + 1.5, d + 2, d + 2, ARGB("000000", 70))                 ; тень
+    Ellipse(x - 2.5, y - 2.5, d + 5, d + 5, ARGB("FFFFFF", 250))              ; белая кайма, как у наклейки
+    if im {
+        br := 0, sc := d / (2 * cr)
+        DllCall("gdiplus\GdipCreateTexture", "Ptr", im, "Int", 0, "Ptr*", &br)
+        DllCall("gdiplus\GdipTranslateTextureTransform", "Ptr", br, "Float", x, "Float", y, "Int", 0)
+        DllCall("gdiplus\GdipScaleTextureTransform", "Ptr", br, "Float", sc, "Float", sc, "Int", 0)
+        DllCall("gdiplus\GdipTranslateTextureTransform", "Ptr", br, "Float", -(cx - cr), "Float", -(cy - cr), "Int", 0)
+        DllCall("gdiplus\GdipFillEllipse", "Ptr", DG, "Ptr", br, "Float", x, "Float", y, "Float", d, "Float", d)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    } else
+        Ellipse(x, y, d, d, ARGB(ACCENT))
+    EllipseLine(x - 2.5, y - 2.5, d + 5, d + 5, ARGB(ACCENT, 200), 1.2)
 }
 
 ; цветочек из пяти лепестков
@@ -1986,6 +2038,14 @@ Decor(x, y, w, seed) {
                 Leaf(cx, y - 1, 5 + Mod(seed + i, 3), Mod(seed * 41 + i * 77, 360)
                     , ["F97316", "DC2626", "EAB308", "EA580C", "B45309"][Mod(seed + i, 5) + 1])
             }
+        case 5:                                       ; наклейка с девочкой (по очереди с двух фонов) и сердечки
+            girls := [[A_ScriptDir "\macros-bg.png", 160, 108, 74], [A_ScriptDir "\settings-bg.png", 158, 102, 70]]
+            gl := girls[Mod(seed, 2) + 1]
+            sx := x + w * 0.48 + Mod(seed * 37, 41) - 20
+            Sticker(Img(gl[1]), gl[2], gl[3], gl[4], sx - 14, y - 14, 28)
+            Heart(sx + 22, y - 4, 3.8, ARGB("F472B6", 240))
+            Heart(sx + 29, y - 9, 2.6, ARGB("F9A8D4", 230))
+            Star4(sx - 21, y - 6, 3.4, ARGB("FFFFFF", 230))
     }
 }
 
@@ -2011,6 +2071,12 @@ AvatarDecor(x, y, d) {
             Box(-1, -8, 2, 4, 1, ARGB("7F1D1D"))
             RotEnd(rs)
             Leaf(x + d - 1, y + 4, 4.6, 35, "EAB308")
+        case 5:                                       ; кошачьи ушки и сердечко
+            FillPoly([[x + 1, y + 9], [x + 2, y - 7], [x + 13, y + 1]], ARGB("CDBBD0"))
+            FillPoly([[x + 3.5, y + 6.5], [x + 4.2, y - 2.5], [x + 10.5, y + 2]], ARGB("F9A8D4"))
+            FillPoly([[x + d - 1, y + 9], [x + d - 2, y - 7], [x + d - 13, y + 1]], ARGB("CDBBD0"))
+            FillPoly([[x + d - 3.5, y + 6.5], [x + d - 4.2, y - 2.5], [x + d - 10.5, y + 2]], ARGB("F9A8D4"))
+            Heart(x + d - 1, y + d - 2, 4.2, ARGB("F472B6"))
     }
 }
 
@@ -2165,7 +2231,7 @@ TogglePin(*) {
 }
 
 SetSeason(v) {
-    global SEASON := v                           ; частицы и фон Frame пересоздаст сам (видит, что сезон другой)
+    global SEASON := v                           ; частицы и фон Frame пересоздаст сам (видит, что оформление другое)
     IniWrite v, INI, "Main", "Season"
     try IniDelete INI, "Main", "Festive"
     Invalidate()
