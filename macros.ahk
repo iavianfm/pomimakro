@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 33     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 34     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1241,10 +1241,15 @@ global PANEL_H := IniInt("Main", "PanelH", 690)                  ; высота 
 ; ---------- размеры (в "единицах" макета; на экране x ZK) ----------
 global UI_W := 372, HDR_H := 48, VIEW_Y := 176, FOOT_H := 32
 global UI_H := PANEL_H, ZK := 1.0, PX_W := 0, PX_H := 0
+; на весь экран (кнопка в шапке / F11): окно во весь монитор, панель увеличена и стоит по центру,
+; фон и падающее - на весь экран. OX/OY - где на окне начинается панель (пиксели),
+; FX0/FY0/FW/FH - весь холст в единицах макета (для частиц), ulwPt - куда поставить окно при следующем кадре
+global FULL := false, OX := 0, OY := 0, FS_X := 0, FS_Y := 0, FX0 := 0, FY0 := 0, FW := UI_W, FH := UI_H
+global ulwPt := 0, preFull := 0
 ViewH() => UI_H - VIEW_Y - FOOT_H
 
 global SURF_DC := 0, SURF_BM := 0, SURF_OLD := 0, FR_BMP := 0, FR_G := 0
-global BASE_BMP := 0, BASE_G := 0, BGC_BMP := 0, BGC_G := 0
+global BASE_BMP := 0, BASE_G := 0, BGC_BMP := 0, BGC_G := 0, BASE_BUF := 0, SURF_BITS := 0
 global DG := 0                                ; на чём сейчас рисуют функции ниже
 
 global uiReady := false, frameOn := false, lastFrame := 0
@@ -1277,14 +1282,38 @@ GdipStart() {
 }
 
 ComputeSize() {
-    global ZK, UI_H, PX_W, PX_H
-    ZK := SCALE / 100 * A_ScreenDPI / 96
-    UI_H := Round(Min(Max(PANEL_H, 440), MaxUiH()))
-    PX_W := Round(UI_W * ZK), PX_H := Round(UI_H * ZK)
+    global ZK, UI_H, PX_W, PX_H, OX, OY, FS_X, FS_Y, FX0, FY0, FW, FH
+    if FULL {                                    ; весь монитор (вместе с панелью задач - как F11 в браузере)
+        MonitorGet(PanelMon(), &monL, &monT, &monR, &monB)
+        FS_X := monL, FS_Y := monT, PX_W := monR - monL, PX_H := monB - monT
+        UI_H := Round(Min(Max(PANEL_H, 440), 900))
+        ZK := Min(PX_H * 0.94 / UI_H, PX_W * 0.94 / UI_W)
+        OX := Round((PX_W - UI_W * ZK) / 2), OY := Round((PX_H - UI_H * ZK) / 2)
+    } else {
+        ZK := SCALE / 100 * A_ScreenDPI / 96
+        UI_H := Round(Min(Max(PANEL_H, 440), MaxUiH()))
+        PX_W := Round(UI_W * ZK), PX_H := Round(UI_H * ZK)
+        OX := OY := 0
+    }
+    FX0 := -OX / ZK, FY0 := -OY / ZK, FW := PX_W / ZK, FH := PX_H / ZK
+}
+
+; рисовать панель: сдвиг (на весь экран - панель по центру) и масштаб
+PanelXf(gg) {
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", gg)
+    if (OX || OY)
+        DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", gg, "Float", OX, "Float", OY, "Int", 0)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", gg, "Float", ZK, "Float", ZK, "Int", 0)
 }
 
 ; не выше рабочей области монитора, на котором стоит панель
 MaxUiH() {
+    MonitorGetWorkArea(PanelMon(), , &monT, , &monB)
+    return Max(300, Floor((monB - monT) / ZK) - 8)      ; раньше не меньше 440 - на большом масштабе низ уходил за экран
+}
+
+; монитор, на котором стоит панель (по середине окна)
+PanelMon() {
     mon := MonitorGetPrimary(), cx := ""
     if uiReady {
         WinGetPos(&wx, , &ww, , "ahk_id " g.Hwnd)
@@ -1300,8 +1329,7 @@ MaxUiH() {
             }
         }
     }
-    MonitorGetWorkArea(mon, , &monT, , &monB)
-    return Max(300, Floor((monB - monT) / ZK) - 8)      ; раньше не меньше 440 - на большом масштабе низ уходил за экран
+    return mon
 }
 
 ; три картинки размером с окно: кадр (из него - на экран), основа (всё, кроме анимации) и фон
@@ -1318,7 +1346,10 @@ MakeSurface() {
     ; кадр рисуется прямо в память DIB (PARGB - как и ждёт UpdateLayeredWindow)
     DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", PX_W, "Int", PX_H, "Int", PX_W * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &FR_BMP)
     DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", FR_BMP, "Ptr*", &FR_G)
-    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", PX_W, "Int", PX_H, "Int", 0, "Int", 0xE200B, "Ptr", 0, "Ptr*", &BASE_BMP)
+    ; основа - в своей памяти того же вида, что кадр: на каждый кадр она копируется в кадр простым memcpy
+    ; (GDI+ DrawImage на весь экран ел ~10% ядра)
+    global SURF_BITS := bits, BASE_BUF := Buffer(PX_W * PX_H * 4, 0)
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", PX_W, "Int", PX_H, "Int", PX_W * 4, "Int", 0xE200B, "Ptr", BASE_BUF.Ptr, "Ptr*", &BASE_BMP)
     DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", BASE_BMP, "Ptr*", &BASE_G)
     DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", PX_W, "Int", PX_H, "Int", 0, "Int", 0xE200B, "Ptr", 0, "Ptr*", &BGC_BMP)
     DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", BGC_BMP, "Ptr*", &BGC_G)
@@ -1364,36 +1395,47 @@ BuildBg() {
     DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", tg, "Int", 4)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", tg, "Float", ZK, "Float", ZK, "Int", 0)
     DG := tg
-    Box(0, 0, UI_W, UI_H, 0, ARGB(BG_DARK))
+    bw := FW, bh := FH                            ; весь холст: панель или (на весь экран) весь монитор
+    Box(0, 0, bw, bh, 0, ARGB(BG_DARK))
     if (im := BgImg())
-        DrawCover(im, 0, 0, UI_W, UI_H)
+        DrawCover(im, 0, 0, bw, bh)
     dm := [[0.40, 0.78], [0.62, 0.90], [0.80, 0.96]][DIM]
-    Box(0, 0, UI_W, UI_H, 0, [ARGB(BG_DARK, 255 * dm[1]), ARGB(BG_DARK, 255 * dm[2]), 1])
-    Box(0, 0, UI_W, 210, 0, [ARGB(ACCENT, 56), ARGB(ACCENT, 0), 1])
+    if FULL                                       ; на весь экран картинка сильно растянута - темнее, чтобы не резала глаз
+        dm := [dm[1] + (1 - dm[1]) * 0.35, dm[2]]
+    Box(0, 0, bw, bh, 0, [ARGB(BG_DARK, 255 * dm[1]), ARGB(BG_DARK, 255 * dm[2]), 1])
+    Box(0, 0, bw, 210, 0, [ARGB(ACCENT, 56), ARGB(ACCENT, 0), 1])
     if (sn := Sea()) {                            ; оттенок времени года сверху
         tint := ["A5D8FF", "F9A8D4", "FFD166", "F97316", "F0ABFC"][sn]
-        Box(0, 0, UI_W, 170, 0, [ARGB(tint, 38), ARGB(tint, 0), 1])
+        Box(0, 0, bw, 170, 0, [ARGB(tint, 38), ARGB(tint, 0), 1])
         if (sn = 3)                               ; летом - солнце из правого верхнего угла
             Loop 7
-                Ellipse(UI_W - 30 - A_Index * 22, -30 - A_Index * 22, A_Index * 44, A_Index * 44, ARGB("FFD166", 9))
-        if (sn = 5)                               ; тянки, раскиданные по всему фону
-            Loop 10
-                Tyan(Floor(Rh(500 + A_Index) * 997), Rh(600 + A_Index) * UI_W, 40 + Rh(700 + A_Index) * (UI_H - 60)
+                Ellipse(bw - 30 - A_Index * 22, -30 - A_Index * 22, A_Index * 44, A_Index * 44, ARGB("FFD166", 9))
+        if (sn = 5)                               ; тянки, раскиданные по всему фону (на весь экран - больше)
+            Loop Round(10 * Min(2.5, bw * bh / (UI_W * UI_H)))
+                Tyan(Floor(Rh(500 + A_Index) * 997), Rh(600 + A_Index) * bw, 40 + Rh(700 + A_Index) * (bh - 60)
                     , 44 + Rh(800 + A_Index) * 40, (Rh(900 + A_Index) - 0.5) * 60, 0.6)       ; на фоне - полупрозрачные
     }
     DllCall("gdiplus\GdipDeleteGraphics", "Ptr", tg)
-    ; на окно - скруглённым прямоугольником со сглаживанием (обрезка по контуру дала бы "лесенку")
     DG := BGC_G
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", DG, "UInt", 0)
-    tex := 0
-    DllCall("gdiplus\GdipCreateTexture", "Ptr", tb, "Int", 0, "Ptr*", &tex)
-    path := RRPath(0, 0, PX_W, PX_H, 16 * ZK)
-    DllCall("gdiplus\GdipFillPath", "Ptr", DG, "Ptr", tex, "Ptr", path)
-    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
-    DllCall("gdiplus\GdipDeleteBrush", "Ptr", tex)
-    DllCall("gdiplus\GdipDisposeImage", "Ptr", tb)
-    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", ZK, "Float", ZK, "Int", 0)
+    if FULL {                                     ; на весь экран - фон целиком, панель - тёмным стеклом поверх
+        DllCall("gdiplus\GdipDrawImageRectI", "Ptr", DG, "Ptr", tb, "Int", 0, "Int", 0, "Int", PX_W, "Int", PX_H)
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", tb)
+        PanelXf(DG)
+        Box(-6, -4, UI_W + 12, UI_H + 14, 22, ARGB("000000", 50))               ; мягкая тень
+        Box(0, 0, UI_W, UI_H, 16, [ARGB(BG_DARK, 150), ARGB(BG_DARK, 205), 1])
+        Box(0, 0, UI_W, 210, 16, [ARGB(ACCENT, 40), ARGB(ACCENT, 0), 1])
+    } else {                                      ; на окно - скруглённым прямоугольником со сглаживанием (обрезка по контуру дала бы "лесенку")
+        tex := 0
+        DllCall("gdiplus\GdipCreateTexture", "Ptr", tb, "Int", 0, "Ptr*", &tex)
+        path := RRPath(0, 0, PX_W, PX_H, 16 * ZK)
+        DllCall("gdiplus\GdipFillPath", "Ptr", DG, "Ptr", tex, "Ptr", path)
+        DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", tex)
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", tb)
+        PanelXf(DG)
+    }
     Box(0.5, 0.5, UI_W - 1, UI_H - 1, 15.5, 0, ARGB(ACCENT, 140), 1)
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
 }
@@ -1765,19 +1807,22 @@ Frame() {
 
 ; кадр = основа + анимация поверх -> на экран
 Compose() {
-    global DG
-    DllCall("gdiplus\GdipSetCompositingMode", "Ptr", FR_G, "Int", 1)
-    DllCall("gdiplus\GdipDrawImageRectI", "Ptr", FR_G, "Ptr", BASE_BMP, "Int", 0, "Int", 0, "Int", PX_W, "Int", PX_H)
-    DllCall("gdiplus\GdipSetCompositingMode", "Ptr", FR_G, "Int", 0)
+    global DG, ulwPt
+    DllCall("gdiplus\GdipFlush", "Ptr", BASE_G, "Int", 1)
+    DllCall("RtlMoveMemory", "Ptr", SURF_BITS, "Ptr", BASE_BUF.Ptr, "UPtr", PX_W * PX_H * 4)
     DG := FR_G
-    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
-    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", ZK, "Float", ZK, "Int", 0)
+    PanelXf(DG)
     DrawOverlay()
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
-    sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4)
+    sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4), dst := 0
     NumPut("Int", PX_W, "Int", PX_H, sz)
     NumPut("UChar", 0, "UChar", 0, "UChar", 255, "UChar", 1, bl)   ; AC_SRC_OVER, прозрачность из картинки
-    DllCall("UpdateLayeredWindow", "Ptr", g.Hwnd, "Ptr", 0, "Ptr", 0, "Ptr", sz, "Ptr", SURF_DC, "Ptr", src
+    if IsObject(ulwPt) {                           ; вошли/вышли из "на весь экран" - окно встаёт на новое место
+        dst := Buffer(8)
+        NumPut("Int", ulwPt[1], "Int", ulwPt[2], dst)
+        ulwPt := 0
+    }
+    DllCall("UpdateLayeredWindow", "Ptr", g.Hwnd, "Ptr", 0, "Ptr", dst, "Ptr", sz, "Ptr", SURF_DC, "Ptr", src
         , "UInt", 0, "Ptr", bl, "UInt", 2)
 }
 
@@ -1788,7 +1833,7 @@ RenderBase() {
     DllCall("gdiplus\GdipSetCompositingMode", "Ptr", DG, "Int", 1)
     DllCall("gdiplus\GdipDrawImageRectI", "Ptr", DG, "Ptr", BGC_BMP, "Int", 0, "Int", 0, "Int", PX_W, "Int", PX_H)
     DllCall("gdiplus\GdipSetCompositingMode", "Ptr", DG, "Int", 0)
-    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", ZK, "Float", ZK, "Int", 0)
+    PanelXf(DG)
     HITS_NEW := [], cardR := Map(), chipR := Map()
     AddHit(0, 0, UI_W, HDR_H, "drag")
     DrawHeader()
@@ -1835,38 +1880,41 @@ RenderBase() {
 ; ---------- шапка ----------
 DrawHeader() {
     if searchOpen {                                ; поиск: поле ввода на месте названия
-        Box(14, 10, 246, 28, 9, ARGB("120D1C", 235), ARGB(ACC_L, 200), 1.2)
+        Box(14, 10, 214, 28, 9, ARGB("120D1C", 235), ARGB(ACC_L, 200), 1.2)
         Icon(0xE721, 16, 10, 26, 28, ARGB(ACC_L), 10.5)
         q := searchQ, tw := TxtW(q "|", 12.5) - TxtW("|", 12.5)   ; (так учитываются пробелы в конце)
-        while (tw > 178 && StrLen(q) > 1)          ; длинный запрос - видно конец
+        while (tw > 146 && StrLen(q) > 1)          ; длинный запрос - видно конец
             q := SubStr(q, 2), tw := TxtW(q "|", 12.5) - TxtW("|", 12.5)
         if (q = "")
-            Txt("Поиск по настройкам…", 46, 10, 184, 28, ARGB(TEXT2), 12)
+            Txt("Поиск по настройкам…", 46, 10, 154, 28, ARGB(TEXT2), 12)
         else
-            Txt(q, 42, 10, 200, 28, ARGB(TEXT1), 12.5)
+            Txt(q, 42, 10, 168, 28, ARGB(TEXT1), 12.5)
         Box(43 + Max(tw, 0), 16, 1.6, 16, 0.8, ARGB(ACC_L))   ; курсор
-        AddHit(14, 10, 216, 28, "sfield", 0, "Пиши, что ищешь · ↑↓ — выбрать · Enter — перейти · Esc — закрыть")
+        AddHit(14, 10, 184, 28, "sfield", 0, "Пиши, что ищешь · ↑↓ — выбрать · Enter — перейти · Esc — закрыть")
         hv := HoverT("sclear")
-        Box(233, 13, 22, 22, 6, ARGB("FFFFFF", 24 * hv))
-        Icon(0xE711, 233, 13, 22, 22, MixARGB(ARGB(TEXT2), ARGB("FFFFFF"), hv), 9)
-        AddHit(233, 13, 22, 22, "sclear", () => (searchQ != "") ? SetSearchQ("") : CloseSearch()
+        Box(201, 13, 22, 22, 6, ARGB("FFFFFF", 24 * hv))
+        Icon(0xE711, 201, 13, 22, 22, MixARGB(ARGB(TEXT2), ARGB("FFFFFF"), hv), 9)
+        AddHit(201, 13, 22, 22, "sclear", () => (searchQ != "") ? SetSearchQ("") : CloseSearch()
             , (searchQ != "") ? "Стереть" : "Закрыть поиск (Esc)")
     } else {
         Avatar(14, 11, 26)
         tw := TxtW("pomimakro", 16, 1)
         Txt("pomimakro", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
         if TRIAL {                                 ; пробная версия - сколько осталось (вместо номера версии, чтобы влезла лупа)
-            bx := 48 + tw + 6
-            Box(bx, 17, 72, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
-            Txt("проба " TrialLeftStr(), bx, 17, 72, 15, ARGB("FDBA74"), 9, 1, 1)
+            bx := 48 + tw + 6, bw := Min(72, 197 - bx)  ; правее - лупа; не влезает "проба" - только время
+            Box(bx, 17, bw, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
+            Txt((bw >= 66 ? "проба " : "") TrialLeftStr(), bx, 17, bw, 15, ARGB("FDBA74"), 9, 1, 1)
+            AddHit(bx, 17, bw, 15, "trialb", 0, "Пробная версия: осталось " TrialLeftStr())
         } else {
             Box(48 + tw + 6, 17, 28, 15, 7.5, ARGB(ACCENT, 70), ARGB(ACCENT, 170), 1)
             Txt("v" APP_VER, 48 + tw + 6, 17, 28, 15, ARGB(ACC_L), 9.5, 1, 1)
         }
-        HdrBtn("search", 234, 0xE721, () => OpenSearch(), "Поиск по настройкам (Ctrl+F)")
+        HdrBtn("search", 202, 0xE721, () => OpenSearch(), "Поиск по настройкам (Ctrl+F)")
     }
-    HdrBtn("pin", 266, PIN ? 0xE840 : 0xE718, () => TogglePin()
+    HdrBtn("pin", 234, PIN ? 0xE840 : 0xE718, () => TogglePin()
         , PIN ? "Открепить: обычное окно" : "Закрепить поверх всех окон (и поверх игры в окне)", PIN)
+    HdrBtn("full", 266, FULL ? 0xE73F : 0xE740, () => ToggleFull()
+        , FULL ? "Обычное окно (F11 или Esc)" : "На весь экран (F11)", FULL)
     HdrBtn("min", 298, 0xE921, () => g.Minimize(), "Свернуть в панель задач")
     HdrBtn("close", 330, 0xE8BB, () => HidePanel()
         , "Спрятать в трей" ShortKey("ht") " — макрос продолжит работать")
@@ -2436,7 +2484,7 @@ DrawSettings(y) {
     y += 36 + 22 + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
-    ch := 72 + 46 + 46 + 44 + 4
+    ch := 72 + 46 + 46 + 44 + 44 + 4
     GlassCard(x, y, w, ch)
     ry := y + 4
     Txt("Цвет", x + 16, ry + 2, 200, 26, ARGB(TEXT1), 12.5)
@@ -2459,6 +2507,12 @@ DrawSettings(y) {
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Поверх всех окон", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
     Toggle("pin2", x + w - 14 - 40, ry + 11, PIN, () => TogglePin(), "Панель всегда сверху (то же, что булавка в шапке)")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("На весь экран", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
+    Txt("F11", x + 16 + TxtW("На весь экран", 12.5) + 8, ry, 60, 44, ARGB(TEXT3), 10.5)
+    Toggle("full2", x + w - 14 - 40, ry + 11, FULL, () => ToggleFull()
+        , "Панель крупно по центру экрана, фон на весь экран (то же, что кнопка в шапке; выйти — F11 или Esc)")
     y += ch + 18
 
     ; ВИД - все темы в одном месте: панель, плашки, визуалы в Roblox (у каждого своя)
@@ -2599,6 +2653,8 @@ DrawFooter() {
     AddHit(0, y, UI_W - 30, FOOT_H, "drag")
     Txt((hoverHint != "") ? hoverHint : DefaultHint(), 16, y + 1, UI_W - 50, FOOT_H - 2
         , ARGB((hoverHint != "") ? TEXT2 : TEXT3), 11)
+    if FULL                                        ; на весь экран высота своя - уголка нет
+        return
     hv := HoverT("grip"), col := MixARGB(ARGB(TEXT3), ARGB(ACC_L), Max(hv, gripY != "" ? 1 : 0))
     for p in [[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]]
         Ellipse(UI_W - 13 - p[1] * 4.5, UI_H - 12 - p[2] * 4.5, 2.6, 2.6, col)
@@ -2716,6 +2772,7 @@ SearchIdx() {
         SItem("Фон панели", "картинка обои сменить как было", 3, "ОФОРМЛЕНИЕ", "bgpick", ST "Оформление"),
         SItem("Затемнение фона", "темнее светлее", 3, "ОФОРМЛЕНИЕ", "dim", ST "Оформление"),
         SItem("Поверх всех окон", "закрепить булавка", 3, "ОФОРМЛЕНИЕ", "pin2", ST "Оформление"),
+        SItem("На весь экран", "полный экран развернуть растянуть большой f11 фулскрин", 3, "ОФОРМЛЕНИЕ", "full2", ST "Оформление"),
         SItem("Украшения окна", "тема панели время года тянки зима весна лето осень снег сакура листья оформление", 3, "ВИД", "season", ST "Вид"),
         SItem("Какие тянки", "выбрать тянок картинки аватарки", 3, "ВИД", "ty", ST "Вид"),
         SItem("Тема плашек", "тянки зима весна лето осень нет простые без украшений уведомления", 3, "ВИД", "tstyle", ST "Вид"),
@@ -2861,6 +2918,10 @@ UiKey(wParam, lParam, msg, hwnd) {
             OpenSearch()
             return 0
         }
+        if (wParam = 0x7A || (wParam = 27 && FULL && MODAL = "")) {   ; F11 - на весь экран / обратно, Esc - выйти
+            SetTimer ToggleFull, -1
+            return 0
+        }
         return
     }
     switch wParam {
@@ -2890,8 +2951,16 @@ UiChar(wParam, lParam, msg, hwnd) {
 }
 ; панель потеряла фокус (Alt+Tab, клик в игру) - поиск закрыть
 UiAct(wParam, lParam, msg, hwnd) {
-    if (hwnd = g.Hwnd && !(wParam & 0xFFFF) && searchOpen)
+    if (hwnd != g.Hwnd)
+        return
+    if (!(wParam & 0xFFFF) && searchOpen)
         SetTimer CloseSearch, -1
+    if (FULL && !PIN)                              ; на весь экран: пока панель активна - поверх панели задач,
+        SetTimer FullTop, -1                       ; ушёл в игру (Alt+Tab) - обычное окно, игру не закрывает
+}
+FullTop() {
+    if (FULL && !PIN)
+        try WinSetAlwaysOnTop WinActive("ahk_id " g.Hwnd) ? 1 : 0, g
 }
 
 ; ---------- времена года ----------
@@ -2906,8 +2975,9 @@ Sea() => SEASON
 ; частица текущего сезона; top - появляется у края (сверху, а искорки лета - снизу)
 ; W, H, s - для слоя поверх игры (у него свой размер и сезон); girlPct - сколько из частиц тянки (%)
 NewPart(top := false, W := 0, H := 0, s := -1, girlPct := 0) {   ; падающие тянки убраны по просьбе (было 15)
-    if !W
-        W := UI_W, H := UI_H
+    sx0 := 0, sy0 := 0
+    if !W                                              ; частица панели - на весь холст (на весь экран - весь монитор)
+        W := FW, H := FH, sx0 := FX0, sy0 := FY0
     if (s < 0)
         s := partsSea
     p := {ph: Random(0.0, 6.28), sp: Random(0.5, 1.5), rot: Random(0.0, 360.0)}
@@ -2935,13 +3005,14 @@ NewPart(top := false, W := 0, H := 0, s := -1, girlPct := 0) {   ; падающ�
     }
     if top
         p.y := (p.v > 0) ? Random(-16.0, -6.0) - (p.HasOwnProp("girl") ? p.r * 2 : 0) : H + Random(4.0, 14.0)
+    p.x += sx0, p.y += sy0
     return p
 }
 
 InitParts() {
     global FLAKES := [], partsSea := Sea()
-    if partsSea
-        Loop [44, 26, 34, 18, 30][partsSea]
+    if partsSea                                        ; на весь экран - больше, но не больше чем в 1,5 раза (каждая частица - заметная доля CPU)
+        Loop Round([44, 26, 34, 18, 30][partsSea] * Min(1.5, FW * FH / (UI_W * UI_H)))
             FLAKES.Push(NewPart())
 }
 
@@ -2951,7 +3022,7 @@ StepParts(dt) {
         p.ph += p.sp * dt / 1000
         if p.HasOwnProp("vr")
             p.rot += p.vr * dt / 1000
-        if ((p.v > 0 && p.y > UI_H + 12) || (p.v < 0 && p.y < -12))
+        if ((p.v > 0 && p.y > FY0 + FH + 12) || (p.v < 0 && p.y < FY0 - 12))
             FLAKES[i] := NewPart(true)
     }
 }
@@ -2959,9 +3030,11 @@ StepParts(dt) {
 DrawParts() {
     st := 0
     DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
-    path := RRPath(1, 1, UI_W - 2, UI_H - 2, 15)
-    DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 0)
-    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    if !FULL {                                         ; на весь экран - по всему монитору, без обрезки
+        path := RRPath(1, 1, UI_W - 2, UI_H - 2, 15)
+        DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 0)
+        DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    }
     for p in FLAKES
         DrawPart(p, partsSea)
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
@@ -3430,7 +3503,7 @@ OnMessage(0x102, UiChar)      ; WM_CHAR - буквы в поле поиска
 OnMessage(0x6, UiAct)         ; WM_ACTIVATE - ушёл с панели - поиск закрывается
 
 MsgXY(lParam, &ux, &uy) {
-    ux := (lParam << 48 >> 48) / ZK, uy := (lParam << 32 >> 48) / ZK
+    ux := ((lParam << 48 >> 48) - OX) / ZK, uy := ((lParam << 32 >> 48) - OY) / ZK
 }
 
 UiMove(wParam, lParam, msg, hwnd) {
@@ -3486,11 +3559,14 @@ UiDown(wParam, lParam, msg, hwnd) {
     pressId := ""
     if !ht
         return 0
-    if (ht.id = "drag") {                          ; за шапку/подвал - перетаскивать окно
-        PostMessage 0xA1, 2, 0, , "ahk_id " hwnd   ; WM_NCLBUTTONDOWN, HTCAPTION
+    if (ht.id = "drag") {                          ; за шапку/подвал - перетаскивать окно (на весь экран - некуда)
+        if (msg = 0x203 && uy < HDR_H)             ; двойной клик по шапке - на весь экран / обратно
+            SetTimer ToggleFull, -1
+        else if !FULL
+            PostMessage 0xA1, 2, 0, , "ahk_id " hwnd   ; WM_NCLBUTTONDOWN, HTCAPTION
         return 0
     }
-    if (ht.id = "grip") {
+    if (ht.id = "grip" && !FULL) {
         pt := Buffer(8)
         DllCall("GetCursorPos", "Ptr", pt)
         gripY := NumGet(pt, 4, "Int"), gripH0 := UI_H
@@ -3534,8 +3610,9 @@ UiWheel(wParam, lParam, msg, hwnd) {
     if (!uiReady || hwnd != g.Hwnd)
         return
     delta := wParam << 32 >> 48
-    if (wParam & 0x8) {                            ; Ctrl + колесо - размер панели
-        SetScale(Round(SCALE / 5) * 5 + (delta > 0 ? 5 : -5))
+    if (wParam & 0x8) {                            ; Ctrl + колесо - размер панели (на весь экран размер свой)
+        if !FULL
+            SetScale(Round(SCALE / 5) * 5 + (delta > 0 ? 5 : -5))
         return 0
     }
     scrollTo[curTab] := Max(0, Min(scrollTo[curTab] - delta / 120 * 64, Max(0, contentH - ViewH())))
@@ -3553,7 +3630,7 @@ UiCursor(wParam, lParam, msg, hwnd) {
 }
 
 UiMoved(wParam, lParam, msg, hwnd) {
-    if (!uiReady || hwnd != g.Hwnd || DllCall("IsIconic", "Ptr", hwnd))
+    if (!uiReady || hwnd != g.Hwnd || FULL || DllCall("IsIconic", "Ptr", hwnd))
         return
     WinGetPos(&wx, &wy, , , "ahk_id " hwnd)
     try IniWrite wx, INI, "Main", "PosX"
@@ -3570,8 +3647,42 @@ SetTab(i, *) {
 TogglePin(*) {
     global PIN := !PIN
     WinSetAlwaysOnTop PIN, g
+    FullTop()
     try IniWrite PIN ? 1 : 0, INI, "Main", "Pin"
     Invalidate()
+}
+
+; на весь экран (кнопка в шапке, F11, двойной клик по шапке) и обратно - на прежнее место.
+; Окно растягивается на весь монитор, где стоит панель; панель увеличивается и встаёт по центру,
+; фон и всё, что падает, - на весь экран. Не запоминается: при следующем запуске - обычное окно.
+ToggleFull(*) {
+    global FULL, preFull, ulwPt, needSurface, partsSea, gripY
+    if !uiReady
+        return
+    if !PanelShown()
+        ShowPanel()
+    if (gripY != "") {                             ; тянули уголок - бросить
+        gripY := ""
+        DllCall("ReleaseCapture")
+    }
+    if !FULL {
+        WinGetPos(&wx, &wy, , , g.Hwnd)
+        preFull := [wx, wy]
+        FULL := true
+        ComputeSize()                              ; узнать монитор и его угол (окно ещё на старом месте)
+        ulwPt := [FS_X, FS_Y]
+    } else {
+        FULL := false
+        ComputeSize()                              ; размеры обычного окна - для частиц (Frame пересоздаст их раньше холста)
+        ulwPt := IsObject(preFull) ? preFull : [FS_X + 40, FS_Y + 40]
+    }
+    needSurface := true, partsSea := -1            ; холст другого размера, частицы - заново по новому холсту
+    Invalidate()
+    if FULL {
+        try WinActivate g                          ; чтобы сразу работали Esc / F11
+        FullTop()
+    } else if !PIN
+        try WinSetAlwaysOnTop 0, g
 }
 
 SetSeason(v) {
@@ -4664,6 +4775,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [34, "Панель можно открыть на весь экран: кнопка ⛶ в шапке, F11 или двойной клик по шапке. Панель становится крупной по центру, фон и снег — на весь экран. Обратно — та же кнопка, F11 или Esc"],
     [33, "Панель стала плавнее: прокрутка и переходы ~55–60 кадров/с вместо ~40, снег и прочее на панели и в игре — 32 кадра/с вместо 21. В «Виде» строка «Панель» теперь называется «Украшения окна»"],
     [32, "В «Виде» у плашек и визуалов в игре появилось «Нет»: простые плашки без украшений и выключение того, что падает в Roblox"],
     [31, "Поиск: лупа справа вверху (или Ctrl+F). Пишешь «громкость», «тянки», «спам» — клик или Enter, и панель сама откроет нужную вкладку, прокрутит и подсветит пункт"],
