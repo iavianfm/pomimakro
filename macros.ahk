@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 17     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 18     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -166,11 +166,25 @@ CheckAccess() {
         return
     }
     k := IniRead(INI, "Access", "Key", ""), act := IniRead(INI, "Access", "Act", "")
-    if (k != "" && KeyOk(k) && act == ActCode(k)) {
+    if (k != "" && KeyOk(k) && act == ActCode(k) && !KeyBanned(KeyId(k))) {
         LIC := "key", LIC_ID := KeyId(k)
         return
     }
     AskKey()
+}
+
+; отозванные ключи, о которых этот ПК уже знает (реестр) - такой ключ не примется и без интернета
+KeyBanned(id) {
+    s := ""
+    try s := RegRead("HKCU\Software\pomimakro", "Revoked")
+    return (id != "" && InStr("," s ",", "," id ","))
+}
+BanKey(id) {
+    if (id = "" || KeyBanned(id))
+        return
+    s := ""
+    try s := RegRead("HKCU\Software\pomimakro", "Revoked")
+    try RegWrite Trim(s "," id, ","), "REG_SZ", "HKCU\Software\pomimakro", "Revoked"
 }
 
 ; сколько пробных запусков осталось на этом ПК
@@ -252,7 +266,10 @@ AskKey(mode := "") {
     }
     Submit(*) {
         global LIC, LIC_ID, TRIAL
-        if KeyOk(ed.Value) {
+        if (KeyOk(ed.Value) && KeyBanned(KeyId(ed.Value))) {
+            err.Value := "Этот ключ отозван — напиши продавцу за новым"
+            ed.Focus()
+        } else if KeyOk(ed.Value) {
             try {
                 IniWrite KeyFmt(ed.Value), INI, "Access", "Key"
                 IniWrite ActCode(ed.Value), INI, "Access", "Act"
@@ -2311,8 +2328,8 @@ DrawSettings(y) {
     Txt("pomimakro", x + 66, y + 12, 200, 22, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 14.5, 1)
     Txt("версия " APP_VER, x + 66, y + 34, 200, 18, ARGB(TEXT3), 11)
     licTxt := (LIC = "owner") ? "Версия автора" : TRIAL ? "Пробная версия · осталось " TrialLeftStr()
-        : (LIC = "key") ? "Лицензия активна · ключ #" LIC_ID : "Лицензия"
-    Ellipse(x + 19, y + 67, 8, 8, ARGB(TRIAL ? "FB923C" : "34D399"))
+        : (LIC = "key") ? (KEY_OFF ? "Доступ отключён · ключ #" : "Лицензия активна · ключ #") LIC_ID : "Лицензия"
+    Ellipse(x + 19, y + 67, 8, 8, ARGB((TRIAL || KEY_OFF) ? "FB923C" : "34D399"))
     Txt(licTxt, x + 34, y + 58, w - 50, 26, ARGB(TEXT2), 11.5)
     bw := (w - 32 - 12) / 3, by := y + 88
     Btn("news", x + 16, by, bw, 30, "Что нового", () => ShowModal("news"), "Что появилось в последних версиях")
@@ -3514,7 +3531,7 @@ FinishCapture(code, name) {
     slot := capturing
     capturing := ""
     try ih.Stop()
-    Suspend false
+    Unsuspend()
     if (code != "" && slot != "") {
         if (slot = "ct" || B["ct"] = code)
             StopClick()
@@ -3614,7 +3631,14 @@ UpdPoll() {
     info := (st = 200) ? ParseManifest(txt) : 0
     if (info && LIC = "key" && LIC_ID != "" && InStr("," info.revoked ",", "," LIC_ID ","))
         return KeyRevoked()
+    wasOff := KEY_OFF
+    if (info && LIC = "key" && LIC_ID != "") {
+        SetKeyOff(InStr("," info.off ",", "," LIC_ID ","))
+        if (KEY_OFF && updManual)
+            UpdSet("Пока ещё отключён — проверю снова через минуту", "")
+    }
     if !info {
+        global updAuto := false
         if updManual
             UpdBanner("Обновления", "Нет связи с сервером обновлений", "Ок")
         return
@@ -3626,10 +3650,16 @@ UpdPoll() {
             return ApplyUpdate()
         if (LIC != "owner")                       ; у всех, кроме автора, старая версия больше не работает
             return SetOutdated()
-        UpdBanner("Доступно новое обновление"
-            , "Версия " APP_VER " → " info.ver (info.notes != "" ? "`n" info.notes : ""), "Применить", ApplyUpdate, true)
-    } else if updManual
-        UpdBanner("Обновления", "У тебя последняя версия (" APP_VER ")", "Ок")
+        static shownVer := 0                      ; автору - плашка один раз на версию, а не каждую проверку
+        if (updManual || shownVer != info.ver)
+            UpdBanner("Доступно новое обновление"
+                , "Версия " APP_VER " → " info.ver (info.notes != "" ? "`n" info.notes : ""), "Применить", ApplyUpdate, true)
+        shownVer := info.ver
+    } else {
+        global updAuto := false
+        if (updManual && !KEY_OFF && !wasOff)
+            UpdBanner("Обновления", "У тебя последняя версия (" APP_VER ")", "Ок")
+    }
 }
 
 ; ответ сервера как текст UTF-8 (WinHttp сам кодировку не всегда угадывает)
@@ -3642,7 +3672,7 @@ BodyText(req) {
 }
 
 ParseManifest(txt) {
-    info := {ver: 0, notes: "", files: [], revoked: ""}
+    info := {ver: 0, notes: "", files: [], revoked: "", off: ""}
     Loop Parse txt, "`n", "`r" {
         line := Trim(A_LoopField)
         if !(p := InStr(line, "="))
@@ -3654,6 +3684,8 @@ ParseManifest(txt) {
             info.notes := StrReplace(v, "\n", "`n")
         else if (k = "revoked")                   ; отозванные ключи (номера через запятую)
             info.revoked := StrUpper(RegExReplace(v, "[^0-9A-Fa-f,]"))
+        else if (k = "off")                       ; ключи, которым доступ временно отключён
+            info.off := StrUpper(RegExReplace(v, "[^0-9A-Fa-f,]"))
         else if (k = "file" && RegExMatch(v, "^(\S+)\s+([0-9A-Fa-f]{64})(?:\s+(\S+))?$", &m)) {
             rel := StrReplace(m[1], "/", "\")
             ; только внутрь папки макроса, и macros.ini не трогаем никогда (там ключ и настройки)
@@ -3778,7 +3810,7 @@ UpdBanner(title, text, btnText, btnFn := 0, later := false) {
 
 UpdSet(msg, btn) {
     global UPD_MSG := msg
-    if (MODAL = "update" || curTab = 3) {         ; ход обновления - и в окошке панели / на кнопке в настройках
+    if (MODAL = "update" || MODAL = "keyoff" || curTab = 3) {         ; ход обновления - и в окошке панели / на кнопке в настройках
         Invalidate()
         Sleep 40
     }
@@ -3833,7 +3865,7 @@ TrialTick() {
     Suspend true                                  ; пока ключа нет - бинды молчат
     Critical "Off"                                ; окно ключа должно отвечать на клики
     AskKey("expired")                             ; закрыл - выход, ввёл ключ - работаем дальше
-    Suspend false
+    Unsuspend()
     ReleaseHolds()
     Invalidate()
     Tip("Ключ принят — спасибо!", "on")
@@ -3847,6 +3879,8 @@ EnterKey() {                                       ; «Ввести ключ» �
     }
 }
 KeyRevoked() {
+    BanKey(LIC_ID)
+    try RegDelete "HKCU\Software\pomimakro", "KeyOff"
     try IniDelete INI, "Access"
     StopSpam(), StopClick(), StopCombos()
     Suspend true
@@ -3886,6 +3920,42 @@ SetOutdated() {
     }
     Tip("Вышла новая версия — обнови pomimakro", "warn")
 }
+; доступ по ключу отключён/включён автором (строка off= в манифесте). Помнится в реестре - и без интернета.
+global KEY_OFF := false
+SetKeyOff(on) {
+    global KEY_OFF, MODAL
+    if (on = KEY_OFF)
+        return
+    KEY_OFF := on
+    if on {
+        try RegWrite LIC_ID, "REG_SZ", "HKCU\Software\pomimakro", "KeyOff"
+        StopSpam(), StopClick(), StopCombos()
+        Suspend true
+        if !OUTDATED
+            ShowModal("keyoff", false)
+        if (uiReady && !PanelShown()) {
+            g.Show("NA")
+            Invalidate()
+        }
+        Tip("Доступ к pomimakro отключён автором", "warn")
+        SetTimer KeyOffPoll, 60000                    ; пока отключён - проверяем каждую минуту
+    } else {
+        try RegDelete "HKCU\Software\pomimakro", "KeyOff"
+        SetTimer KeyOffPoll, 0
+        if (MODAL = "keyoff")
+            MODAL := ""
+        global UPD_MSG := ""
+        Unsuspend()
+        ReleaseHolds()
+        Invalidate()
+        Tip("Доступ снова включён", "on")
+    }
+}
+KeyOffPoll() => CheckUpdate()
+; снять паузу биндов - только если макрос не заблокирован (старая версия / доступ отключён)
+Unsuspend() {
+    Suspend (OUTDATED || KEY_OFF) ? true : false
+}
 UpdateNow(*) {
     global updAuto := true
     if updBusy
@@ -3899,6 +3969,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [18, "Автор может временно отключать и включать доступ по ключу; отозванный ключ больше не вводится заново; проверка каждые 5 минут"],
     [17, "Обязательные обновления: вышла новая версия — старая перестаёт работать, в конце настроек кнопка «Обновить»"],
     [16, "Плашки по временам года: тянки, зима, весна, лето, осень — со снегом, сакурой, солнцем и листьями"],
     [15, "Окно входа в стиле панели, пробные 15 минут без ключа, «Что нового», знакомство для новичков, карточка «О pomimakro»"],
@@ -3913,6 +3984,8 @@ ShowModal(m, show := true) {
     global MODAL, MODAL_PG
     if (OUTDATED && m != "update")                ; пока не обновился - только окошко обновления
         m := "update"
+    else if (KEY_OFF && !OUTDATED)                ; доступ отключён - только окошко про это
+        m := "keyoff"
     MODAL := m, MODAL_PG := 1
     if (show && uiReady && !PanelShown())
         ShowPanel()
@@ -3920,7 +3993,7 @@ ShowModal(m, show := true) {
 }
 CloseModal() {
     global MODAL
-    if OUTDATED
+    if (OUTDATED || KEY_OFF)
         return
     MODAL := ""
     if (IniRead(INI, "Main", "Welcomed", "") = "")
@@ -3953,6 +4026,8 @@ DrawModal() {
     Box(0, 0, UI_W, UI_H, 0, ARGB("07050C", 180))
     if (MODAL = "update")
         DrawUpdModal()
+    else if (MODAL = "keyoff")
+        DrawKeyOffModal()
     else if (MODAL = "news")
         DrawNews()
     else
@@ -4034,6 +4109,22 @@ DrawUpdModal() {
     Btn("updnow", x + 16, y + h - 56, w - 32, 40, updBusy ? "Скачиваю…" : "Обновить", () => UpdateNow(), "", "primary")
 }
 
+; автор отключил доступ этому ключу (временно): бинды молчат, пока не включит обратно
+DrawKeyOffModal() {
+    x := 20, w := UI_W - 40, h := 268, y := Round((UI_H - h) / 2), cx := x + w / 2
+    Box(x, y, w, h, 18, ARGB("120D1A", 240))
+    GlassCard(x, y, w, h, 18, [ARGB("FB923C", 190), ARGB(ACCENT, 50), 1], 1.3)
+    Ellipse(cx - 36, y + 22, 72, 72, ARGB("FB923C", 40))
+    Ellipse(cx - 28, y + 30, 56, 56, [ARGB("FDBA74"), ARGB("EA580C"), 2])
+    Icon(0xE72E, cx - 28, y + 30, 56, 56, ARGB("FFFFFF"), 20)
+    Txt("Доступ отключён", x + 12, y + 100, w - 24, 30, [ARGB("FFFFFF"), ARGB("FDBA74"), 0], 17, 1, 1)
+    TxtWrap("Автор pomimakro временно отключил доступ по ключу #" LIC_ID ". Как только его включат — всё заработает само, бинды и настройки на месте."
+        , x + 24, y + 134, w - 48, 62, ARGB(TEXT2), 11.5, 0, 1)
+    if (UPD_MSG != "")
+        Txt(UPD_MSG, x + 12, y + h - 82, w - 24, 20, ARGB(ACC_L), 11, 0, 1)
+    Btn("offchk", x + 16, y + h - 56, w - 32, 40, "Проверить ещё раз", () => (UpdSet("Проверяю…", ""), CheckUpdate(true)), "", "primary")
+}
+
 ; текст с переносом строк (в отличие от Txt) и его высота
 TxtFmtWrap(align) {
     static fmts := Map()
@@ -4084,9 +4175,15 @@ HotIf
 
 UpdAfterStart()
 SetTimer () => CheckUpdate(), -2000
-SetTimer () => CheckUpdate(), 1200000                  ; и каждые 20 минут: вышла новая - старая перестаёт работать
+SetTimer () => CheckUpdate(), 300000                   ; и каждые 5 минут: новая версия, отзыв или отключение ключа
 if (LIC != "owner" && LatestSeen() > APP_VER)
     SetOutdated()
+if (LIC = "key") {                                     ; доступ был отключён - и без интернета остаётся отключённым
+    offId := ""
+    try offId := RegRead("HKCU\Software\pomimakro", "KeyOff")
+    if (offId = LIC_ID)
+        SetKeyOff(true)
+}
 if TRIAL
     SetTimer TrialTick, 1000
 if (IniRead(INI, "Main", "Welcomed", "") = "") {       ; первый запуск - знакомство; у старых пользователей - нет
