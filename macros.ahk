@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 23     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 24     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -52,7 +52,7 @@ global OWNER_PC := "2304516EB9033953"
 global BUY_URL    := ""          ; ссылка, где купить ключ (телеграм/тикток продавца); "" - кнопки "Купить" нет
 global BUY_PRICE  := "300 ₽"
 global TRIAL_MIN  := 15          ; пробный запуск без ключа, минут
-global TRIAL_RUNS := 3           ; сколько пробных запусков на одном ПК
+global TRIAL_RUNS := 2           ; сколько пробных запусков на одном ПК
 global LIC := "", LIC_ID := ""   ; owner (ПК автора) / key / trial; номер ключа (8 hex)
 global TRIAL := false, TRIAL_END := 0
 OwnerPrint() => SubStr(Sha256Hex(MachineId() "|" StrLower(A_ComputerName) "|" StrLower(A_UserName)), 1, 16)
@@ -4038,6 +4038,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [24, "Пробных запусков без ключа теперь 2 (по 15 минут)"],
     [22, "Звуки стали приятнее — мягкий низкий «бульк» пузырьками"],
     [21, "Щелчок на каждое комбо (боковушки) — можно выключить в настройках"],
     [20, "Свои громкие звуки вкл/выкл вместо тихих стандартных Windows — теперь их слышно в игре"],
