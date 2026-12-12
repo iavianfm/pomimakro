@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 19     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 20     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -979,16 +979,48 @@ ToggleToastColor() {
 ; плашка после того, как хоткей доделает своё (окно плашки рисуется пару мс - комбо и спам не должны их ждать)
 TipLater(text, kind := "") => SetTimer(Tip.Bind(text, kind), -1)
 
-; тихий звук (стандартные звуки Windows, играют в фоне - макрос не ждёт)
+; короткий звук (свой «дзынь», играет в фоне - макрос не ждёт). Стандартные звуки Windows (Speech On/Off)
+; сами по себе очень тихие - в игре их не было слышно; теперь вкл - два тона вверх, выкл - вниз, профиль - двойной
 Snd(kind) {
     if !SOUNDS
         return
-    f := Map("on", "Speech On.wav", "off", "Speech Off.wav", "prof", "Windows Navigation Start.wav")[kind]
+    f := SndFile(kind)
     ; громкость только нашего процесса (общий звук Windows не трогаем). Шкала - по слуху: напрямую 25% было
     ; почти не слышно (особенно в Bluetooth-наушниках), теперь 10% ≈ 45%, 25% ≈ 62%, 50% ≈ 78% силы звука
     v := Round(0xFFFF * (SND_VOL / 100) ** 0.35)
     DllCall("winmm\waveOutSetVolume", "Ptr", 0, "UInt", v | (v << 16))
-    try SoundPlay A_WinDir "\Media\" f
+    try SoundPlay f
+}
+SndFile(kind) {
+    static tones := Map("on", [[659, 70], [988, 110]], "off", [[784, 70], [523, 120]], "prof", [[880, 60], [880, 60]])
+    f := A_Temp "\pomimakro-snd2-" kind ".wav"
+    if !FileExist(f)
+        try MakeChime(f, tones[kind])
+    return FileExist(f) ? f : A_WinDir "\Media\" Map("on", "Speech On.wav", "off", "Speech Off.wav", "prof", "Windows Navigation Start.wav")[kind]
+}
+; WAV 22050 Гц, 16 бит, моно: тоны [частота, мс] с плавным началом/концом и паузой 25 мс между ними
+MakeChime(path, tones) {
+    rate := 22050, lead := Round(rate * 0.02), gap := Round(rate * 0.025)
+    n := lead
+    for tn in tones
+        n += Round(rate * tn[2] / 1000) + gap
+    buf := Buffer(44 + n * 2, 0)
+    StrPut("RIFF", buf.Ptr, 4, "CP0"), NumPut("UInt", 36 + n * 2, buf, 4), StrPut("WAVE", buf.Ptr + 8, 4, "CP0")
+    StrPut("fmt ", buf.Ptr + 12, 4, "CP0"), NumPut("UInt", 16, "UShort", 1, "UShort", 1, "UInt", rate, "UInt", rate * 2
+        , "UShort", 2, "UShort", 16, buf, 16)
+    StrPut("data", buf.Ptr + 36, 4, "CP0"), NumPut("UInt", n * 2, buf, 40)
+    pos := lead
+    for tn in tones {
+        len := Round(rate * tn[2] / 1000), fade := Round(rate * 0.008), w := 2 * 3.14159265 * tn[1] / rate
+        Loop len {
+            i := A_Index - 1
+            env := Min(1, i / fade, (len - i) / fade) * (1 - 0.45 * i / len)   ; мягко, с затуханием
+            s := Sin(w * i) * 0.75 + Sin(2 * w * i) * 0.12                    ; чуть «колокольчика»
+            NumPut("Short", Round(s * env * 26000), buf, 44 + (pos + i) * 2)
+        }
+        pos += len + gap
+    }
+    FileOpen(path, "w").RawWrite(buf, buf.Size)
 }
 
 ; окно Roblox активно (или наша панель - чтобы "Старт" на панели не гас сразу)
@@ -3972,6 +4004,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [20, "Свои громкие звуки вкл/выкл вместо тихих стандартных Windows — теперь их слышно в игре"],
     [19, "Звук слышно и при включении/выключении бинда в строке; тихие уровни громкости стали громче"],
     [18, "Автор может временно отключать и включать доступ по ключу; отозванный ключ больше не вводится заново; проверка каждые 5 минут"],
     [17, "Обязательные обновления: вышла новая версия — старая перестаёт работать, в конце настроек кнопка «Обновить»"],
