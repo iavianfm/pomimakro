@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 30     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 31     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1123,8 +1123,10 @@ TrigOk(hk) {
         trigDown.Delete(base)                   ; тоже здесь, а не в потоке - иначе серия быстрых нажатий путается
         return true
     }
+    if (searchOpen && SubStr(hk, 1, 1) != "*" && WinActive("ahk_id " g.Hwnd))   ; печатаешь в поиске - клавиши в поле, а не в бинды
+        return false
     ; Alt/Win - только для клавиатуры (мышь сюда попадает лишь в режиме "только в Roblox", её имя с "*")
-    ok := (SubStr(hk, 1, 1) = "*") || !(GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin"))
+    ok :=(SubStr(hk, 1, 1) = "*") || !(GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin"))
     if (ok && ONLY_RB && rowHk.Has(hk) && !RbOk())   ; не в игре - клавиша работает как обычно
         ok := false
     if (ok && inChat && rowHk.Has(hk))                 ; пишешь в чат - клавиша идёт в чат, а не в бинд
@@ -1244,6 +1246,11 @@ global HITS := [], HITS_NEW := [], inContent := false, scrollNow := 0, contentH 
 global scrollTo := [0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
 global mouseIn := false, mouseX := 0, mouseY := 0, hoverId := "", hoverHint := "", pressId := ""
 global gripY := "", gripH0 := 0
+; поиск (лупа в шапке): строка запроса, выбранный результат, куда прыгнуть после смены вкладки;
+; где что нарисовано на каждой вкладке (для прыжка): CTRLR - кнопки по id, ANCH - разделы и карточки
+global searchOpen := false, searchQ := "", searchSel := 1, searchJump := 0
+global CTRLR := [Map(), Map(), Map()], ANCH := [Map(), Map(), Map()], rTab := 1, secOpen := ""
+global hlT := 0, hlTab := 0, hlRect := 0, HL_MS := 2000
 global rbRunning := 0
 global histSpam := [], histClick := [], histCombo := [], lastSpam := 0, lastClick := 0, lastCombo := 0
 global startTick := A_TickCount
@@ -1625,6 +1632,13 @@ StepAnims(dt) {
 ; x, y, w, h - в единицах окна; внутри вкладки - с учётом прокрутки и только видимая часть
 AddHit(x, y, w, h, id, fn := 0, hint := "", rfn := 0) {
     if inContent {
+        hk := (cpos := InStr(id, ":")) ? SubStr(id, 1, cpos - 1) : id   ; для поиска: где на вкладке эта кнопка (сегменты - целиком)
+        hm := CTRLR[rTab]
+        if hm.Has(hk) {
+            hr := hm[hk], x2 := Max(hr[1] + hr[3], x + w), y2 := Max(hr[2] + hr[4], y + h)
+            hr[1] := Min(hr[1], x), hr[2] := Min(hr[2], y), hr[3] := x2 - hr[1], hr[4] := y2 - hr[2]
+        } else
+            hm[hk] := [x, y, w, h]
         y -= scrollNow
         y1 := Max(y, VIEW_Y), y2 := Min(y + h, VIEW_Y + ViewH())
         if (y2 <= y1)
@@ -1666,6 +1680,8 @@ EnsureFrame() {
 LiveFx() => (Sea() || MASTER || spamming || clicking) && (PIN || !WinActive("ahk_exe " RB_EXE))
 
 FxActive() {
+    if (hlT && A_TickCount - hlT < HL_MS)         ; подсветка найденного поиском
+        return true
     for row, t0 in fxT
         if (A_TickCount - t0 < 450)
             return true
@@ -1753,6 +1769,8 @@ RenderBase() {
     DrawTabs()
     ; вкладка - со сдвигом прокрутки и обрезкой по окну просмотра
     tab := curTab                                 ; смена вкладки может прийти посреди отрисовки - берём одну
+    global rTab := tab, secOpen := ""
+    CTRLR[tab] := Map(), ANCH[tab] := Map()
     scrollNow := Anim("sc" tab, scrollTo[tab])
     st := 0
     DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
@@ -1763,14 +1781,19 @@ RenderBase() {
     yEnd := (tab = 1) ? DrawBinds(y0) : (tab = 2) ? DrawMonitor(y0) : DrawSettings(y0)
     inContent := false
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    if (secOpen != "" && ANCH[tab].Has(secOpen))      ; последний раздел - до конца вкладки
+        ANCH[tab][secOpen][2] := yEnd - ANCH[tab][secOpen][1]
     contentH := yEnd - VIEW_Y + 12
     mxs := Max(0, contentH - ViewH())
     if (scrollTo[tab] > mxs) {                      ; панель стала выше / вкладка короче
         scrollTo[tab] := mxs
         animBusy := true
     }
+    ApplyJump(tab)                                  ; выбрали результат поиска - прокрутить к нему
     DrawScrollbar()
     DrawFooter()
+    if searchOpen
+        DrawSearch()
     if (MODAL != "")
         DrawModal()
     HITS := HITS_NEW
@@ -1783,15 +1806,36 @@ RenderBase() {
 
 ; ---------- шапка ----------
 DrawHeader() {
-    Avatar(14, 11, 26)
-    tw := TxtW("pomimakro", 16, 1)
-    Txt("pomimakro", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
-    Box(48 + tw + 6, 17, 28, 15, 7.5, ARGB(ACCENT, 70), ARGB(ACCENT, 170), 1)
-    Txt("v" APP_VER, 48 + tw + 6, 17, 28, 15, ARGB(ACC_L), 9.5, 1, 1)
-    if TRIAL {                                     ; пробная версия - сколько осталось
-        bx := 48 + tw + 38
-        Box(bx, 17, 72, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
-        Txt("проба " TrialLeftStr(), bx, 17, 72, 15, ARGB("FDBA74"), 9, 1, 1)
+    if searchOpen {                                ; поиск: поле ввода на месте названия
+        Box(14, 10, 246, 28, 9, ARGB("120D1C", 235), ARGB(ACC_L, 200), 1.2)
+        Icon(0xE721, 16, 10, 26, 28, ARGB(ACC_L), 10.5)
+        q := searchQ, tw := TxtW(q "|", 12.5) - TxtW("|", 12.5)   ; (так учитываются пробелы в конце)
+        while (tw > 178 && StrLen(q) > 1)          ; длинный запрос - видно конец
+            q := SubStr(q, 2), tw := TxtW(q "|", 12.5) - TxtW("|", 12.5)
+        if (q = "")
+            Txt("Поиск по настройкам…", 46, 10, 184, 28, ARGB(TEXT2), 12)
+        else
+            Txt(q, 42, 10, 200, 28, ARGB(TEXT1), 12.5)
+        Box(43 + Max(tw, 0), 16, 1.6, 16, 0.8, ARGB(ACC_L))   ; курсор
+        AddHit(14, 10, 216, 28, "sfield", 0, "Пиши, что ищешь · ↑↓ — выбрать · Enter — перейти · Esc — закрыть")
+        hv := HoverT("sclear")
+        Box(233, 13, 22, 22, 6, ARGB("FFFFFF", 24 * hv))
+        Icon(0xE711, 233, 13, 22, 22, MixARGB(ARGB(TEXT2), ARGB("FFFFFF"), hv), 9)
+        AddHit(233, 13, 22, 22, "sclear", () => (searchQ != "") ? SetSearchQ("") : CloseSearch()
+            , (searchQ != "") ? "Стереть" : "Закрыть поиск (Esc)")
+    } else {
+        Avatar(14, 11, 26)
+        tw := TxtW("pomimakro", 16, 1)
+        Txt("pomimakro", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
+        if TRIAL {                                 ; пробная версия - сколько осталось (вместо номера версии, чтобы влезла лупа)
+            bx := 48 + tw + 6
+            Box(bx, 17, 72, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
+            Txt("проба " TrialLeftStr(), bx, 17, 72, 15, ARGB("FDBA74"), 9, 1, 1)
+        } else {
+            Box(48 + tw + 6, 17, 28, 15, 7.5, ARGB(ACCENT, 70), ARGB(ACCENT, 170), 1)
+            Txt("v" APP_VER, 48 + tw + 6, 17, 28, 15, ARGB(ACC_L), 9.5, 1, 1)
+        }
+        HdrBtn("search", 234, 0xE721, () => OpenSearch(), "Поиск по настройкам (Ctrl+F)")
     }
     HdrBtn("pin", 266, PIN ? 0xE840 : 0xE718, () => TogglePin()
         , PIN ? "Открепить: обычное окно" : "Закрепить поверх всех окон (и поверх игры в окне)", PIN)
@@ -1998,6 +2042,7 @@ CardBox(row, x, y, w, h, title, status, scol, seed) {
     Txt(status, x + w - 230, y + 10, 204, 18, ARGB(scol), 11, 0, 2)
     Decor(x, y, w, seed)
     cardR[row] := [x, y - scrollNow, w, h]
+    Anchor("card:" row, y, h)
 }
 
 ; ---------- вкладка "Бинды" ----------
@@ -2085,6 +2130,7 @@ ClickCard(y) {
 ; ---------- вкладка "Монитор" ----------
 DrawMonitor(y) {
     x := 14, w := 344, tw := (w - 16) / 3
+    Anchor("mon", y, 78), Anchor("graph", y + 88, 170), Anchor("stats", y + 268, 330)
     Tile(x, y, tw, 78, "Спам", histSpam[histSpam.Length], "/с", ACCENT)
     Tile(x + tw + 8, y, tw, 78, "Клики", histClick[histClick.Length], "/с", PINK)
     Tile(x + 2 * (tw + 8), y, tw, 78, "Комбо", SumCombo(), "раз", CYAN)
@@ -2233,6 +2279,11 @@ FmtHours(sec) => (sec >= 3600) ? (sec // 3600) " ч " Mod(sec // 60, 60) " ми�
 
 ; ---------- вкладка "Настройки" ----------
 Section(title, y) {
+    global secOpen
+    an := ANCH[rTab]                               ; для поиска: раздел тянется до следующего
+    if (secOpen != "" && an.Has(secOpen))
+        an[secOpen][2] := y - 18 - an[secOpen][1]
+    an[title] := [y, 0], secOpen := title
     Box(16, y + 4, 3, 11, 1.5, [ARGB(ACC_L), ARGB(ACCENT), 1])
     Txt(title, 25, y, 300, 18, ARGB(TEXT2), 10.5, 1)
     return y + 24
@@ -2571,8 +2622,250 @@ DrawOverlay() {
         }
         DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     }
+    if (hlT && hlTab = curTab && IsObject(hlRect) && (el := A_TickCount - hlT) < HL_MS) {   ; найденное поиском мигает
+        a := (1 - el / HL_MS) ** 0.7 * (0.6 + 0.4 * Cos(el / 650 * 6.2832))
+        st := 0
+        DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+        DllCall("gdiplus\GdipSetClipRect", "Ptr", DG, "Float", 0, "Float", VIEW_Y, "Float", UI_W, "Float", ViewH(), "Int", 0)
+        r := hlRect
+        Box(r[1] - 3, r[2] - scrollNow - 3, r[3] + 6, r[4] + 6, 14, 0, ARGB(ACCENT, 90 * a), 4)
+        Box(r[1], r[2] - scrollNow, r[3], r[4], 11, ARGB(ACCENT, 38 * a), ARGB(ACC_L, 255 * a), 2)
+        DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    }
     if (partsSea && FLAKES.Length)
         DrawParts()
+}
+
+; ---------- поиск (лупа справа вверху) ----------
+; Ищет по списку пунктов (название + слова-подсказки + где лежит); клик/Enter - открывает нужную вкладку,
+; прокручивает к пункту и подсвечивает его. Печатать можно и в английской раскладке - сам переведёт.
+; Ctrl+F - открыть (когда панель активна), Esc или клик мимо - закрыть.
+Anchor(name, y, h) => ANCH[rTab][name] := [y, h]
+
+SItem(label, kw, tab, sec, ctrl, where) => {label: label, kw: kw, tab: tab, sec: sec, ctrl: ctrl, where: where}
+
+SearchIdx() {
+    static idx := 0
+    if idx
+        return idx
+    B1 := "Бинды", MN := "Монитор", ST := "Настройки › "
+    idx := [
+        SItem("Профили биндов", "профиль 1 2 3 набор фрукт переименовать", 1, "", "prof", B1),
+        SItem("Комбо 1", "боковушка скилл кнопка запуска z x", 1, "card:m1", "", B1),
+        SItem("Комбо 2", "боковушка скилл кнопка запуска z x", 1, "card:m2", "", B1),
+        SItem("Комбо 3", "скилл кнопка запуска c v", 1, "card:m3", "", B1),
+        SItem("Сколько держать 1-й скилл (мс)", "тайминг задержка мс держать комбо", 1, "card:m1", "xh1", B1 " › Комбо 1"),
+        SItem("Спам клавиши", "спам r tab", 1, "card:s", "", B1),
+        SItem("Скорость спама", "спам в секунду быстрее медленнее", 1, "card:s", "sps", B1 " › Спам"),
+        SItem("Авто-стоп спама", "спам выключится сам секунд", 1, "card:s", "sx", B1 " › Спам"),
+        SItem("Режим спама", "спам держать вкл выкл", 1, "card:s", "sm", B1 " › Спам"),
+        SItem("Автокликер", "клик мышь лкм пкм кликер", 1, "card:c", "", B1),
+        SItem("Кликов в секунду", "автокликер скорость cps", 1, "card:c", "cps", B1 " › Автокликер"),
+        SItem("Режим автоклика", "автокликер держать вкл выкл", 1, "card:c", "cm", B1 " › Автокликер"),
+        SItem("Чем кликать", "автокликер левая правая кнопка мыши лкм пкм", 1, "card:c", "cb", B1 " › Автокликер"),
+        SItem("Скорость сейчас", "спам клики комбо в секунду", 2, "mon", "", MN),
+        SItem("График за минуту", "активность", 2, "graph", "", MN),
+        SItem("Счётчики и время работы", "статистика всего нажатий roblox запущен анти-афк", 2, "stats", "", MN),
+        SItem("Размер панели", "масштаб больше меньше увеличить 100 200 ctrl колесо высота", 3, "РАЗМЕР ПАНЕЛИ", "scale", ST "Размер панели"),
+        SItem("Клавиша вкл/выкл макроса", "горячие клавиши f4 включить выключить", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_mt", ST "Горячие клавиши"),
+        SItem("Клавиша смены профиля", "горячие клавиши профиль", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_pt", ST "Горячие клавиши"),
+        SItem("Клавиша «спрятать панель»", "горячие клавиши скрыть показать f2", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_ht", ST "Горячие клавиши"),
+        SItem("Клавиша «закрыть pomimakro»", "горячие клавиши выход f1", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_xt", ST "Горячие клавиши"),
+        SItem("Только в Roblox", "вне игры роблокс", 3, "РАБОТА", "onlyrb", ST "Работа"),
+        SItem("Пауза в чате", "чат писать", 3, "РАБОТА", "chatp", ST "Работа"),
+        SItem("Анти-АФК", "афк кик прыжок отошёл", 3, "РАБОТА", "afk", ST "Работа"),
+        SItem("Запуск вместе с Windows", "автозапуск автозагрузка виндовс", 3, "РАБОТА", "autorun", ST "Работа"),
+        SItem("Звуки", "звук", 3, "РАБОТА", "snd", ST "Работа"),
+        SItem("Звук на комбо", "щелчок бульк звук", 3, "РАБОТА", "sndc", ST "Работа"),
+        SItem("Громкость звуков", "тише громче звук", 3, "РАБОТА", "sndvol", ST "Работа"),
+        SItem("Плашки на экране", "уведомления", 3, "ПЛАШКИ", "toasts", ST "Плашки"),
+        SItem("Где появляются плашки", "сверху снизу слева справа место уведомления", 3, "ПЛАШКИ", "tpos", ST "Плашки"),
+        SItem("Размер плашек", "мелкие крупные уведомления", 3, "ПЛАШКИ", "tsize", ST "Плашки"),
+        SItem("Сколько висит плашка", "время секунды уведомления", 3, "ПЛАШКИ", "ttime", ST "Плашки"),
+        SItem("Цветные значки плашек", "иконки цвет уведомления", 3, "ПЛАШКИ", "tcolor", ST "Плашки"),
+        SItem("Пример плашки", "показать уведомления", 3, "ПЛАШКИ", "tdemo", ST "Плашки"),
+        SItem("Скопировать код биндов", "поделиться отправить другу", 3, "ПОДЕЛИТЬСЯ БИНДАМИ", "bexp", ST "Поделиться биндами"),
+        SItem("Вставить код биндов", "поделиться импорт от друга", 3, "ПОДЕЛИТЬСЯ БИНДАМИ", "bimp", ST "Поделиться биндами"),
+        SItem("Цвет кнопок", "акцент цвет фиолетовый розовый свой", 3, "ОФОРМЛЕНИЕ", "", ST "Оформление"),
+        SItem("Фон панели", "картинка обои сменить как было", 3, "ОФОРМЛЕНИЕ", "bgpick", ST "Оформление"),
+        SItem("Затемнение фона", "темнее светлее", 3, "ОФОРМЛЕНИЕ", "dim", ST "Оформление"),
+        SItem("Поверх всех окон", "закрепить булавка", 3, "ОФОРМЛЕНИЕ", "pin2", ST "Оформление"),
+        SItem("Тема панели", "время года тянки зима весна лето осень снег сакура листья оформление", 3, "ВИД", "season", ST "Вид"),
+        SItem("Какие тянки", "выбрать тянок картинки аватарки", 3, "ВИД", "ty", ST "Вид"),
+        SItem("Тема плашек", "тянки зима весна лето осень уведомления", 3, "ВИД", "tstyle", ST "Вид"),
+        SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 3, "ВИД", "gamefxsea", ST "Вид"),
+        SItem("Визуалы в игре", "снег на экране roblox роблокс частицы падают", 3, "ВИД", "gamefx", ST "Вид"),
+        SItem("Сколько визуалов", "мало средне много снег", 3, "ВИД", "gamefxamt", ST "Вид"),
+        SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
+        SItem("Что нового", "обновления список изменений версия", 3, "О POMIMAKRO", "news", ST "О pomimakro"),
+        SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMIMAKRO", "tour", ST "О pomimakro"),
+        SItem("Проверить обновления", "обновить новая версия", 3, "О POMIMAKRO", "upd", ST "О pomimakro"),
+        SItem("Ключ и лицензия", "ключ доступ проба купить версия", 3, "О POMIMAKRO", "", ST "О pomimakro"),
+        SItem("Сбросить бинды", "по умолчанию сброс", 3, "О POMIMAKRO", "reset", ST "в самом низу"),
+        SItem("Выйти из pomimakro", "закрыть выход", 3, "О POMIMAKRO", "quit", ST "в самом низу")
+    ]
+    return idx
+}
+
+SNorm(s) => StrReplace(StrLower(s), "ё", "е")
+
+; набрано в английской раскладке - перевести в русскую ("uhjvrjcnm" -> "громкость")
+EnToRu(s) {
+    en := "qwertyuiop[]asdfghjkl;'zxcvbnm,.``", ru := "йцукенгшщзхъфывапролджэячсмитьбюё"
+    out := ""
+    Loop Parse, s {
+        i := InStr(en, A_LoopField, true)
+        out .= i ? SubStr(ru, i, 1) : A_LoopField
+    }
+    return out
+}
+
+SearchFind(q) {
+    q := SNorm(Trim(RegExReplace(q, "\s+", " ")))
+    if (q = "")
+        return []
+    res := SearchMatch(q)
+    if (!res.Length && RegExMatch(q, "[a-z\[\];',.``]"))
+        res := SearchMatch(EnToRu(q))
+    return res
+}
+SearchMatch(q) {
+    words := StrSplit(q, " "), buckets := [[], [], []]
+    for it in SearchIdx() {
+        lab := SNorm(it.label)                     ; ищем с начала слов: «ключ» не находит «выключить»
+        hay := " " RegExReplace(lab " " SNorm(it.kw) " " SNorm(it.where), "[^\pL\d]+", " ")
+        ok := true
+        for wd in words
+            if !InStr(hay, " " wd) {
+                ok := false
+                break
+            }
+        if ok
+            buckets[(SubStr(lab, 1, StrLen(q)) = q) ? 1 : InStr(lab, words[1]) ? 2 : 3].Push(it)
+    }
+    res := []
+    for bk in buckets
+        for it in bk
+            if (res.Length < 8)
+                res.Push(it)
+    return res
+}
+
+OpenSearch() {
+    global searchOpen, searchQ, searchSel
+    if (MODAL != "" || capturing != "")
+        return
+    searchOpen := true, searchQ := "", searchSel := 1
+    try WinActivate("ahk_id " g.Hwnd)              ; чтобы буквы шли в поле
+    Invalidate()
+}
+CloseSearch() {
+    global searchOpen := false
+    Invalidate()
+}
+SetSearchQ(q) {
+    global searchQ := SubStr(q, 1, 40), searchSel := 1
+    Invalidate()
+}
+SearchGo(it, *) {
+    global searchJump
+    CloseSearch()
+    if (curTab != it.tab)
+        SetTab(it.tab)
+    searchJump := it
+    Invalidate()
+}
+
+; после отрисовки вкладки: прокрутить к выбранному в поиске и подсветить его
+ApplyJump(tab) {
+    global searchJump, hlT, hlTab, hlRect, animBusy
+    it := searchJump
+    if (!IsObject(it) || it.tab != tab)
+        return
+    searchJump := 0, r := 0, kind := ""
+    if (it.ctrl != "" && CTRLR[tab].Has(it.ctrl))
+        r := CTRLR[tab][it.ctrl], kind := "c"
+    else if (it.sec != "" && ANCH[tab].Has(it.sec))
+        r := ANCH[tab][it.sec], kind := "s"
+    if !r {
+        scrollTo[tab] := 0, animBusy := true
+        return
+    }
+    target := (kind = "c") ? r[2] + r[4] / 2 - VIEW_Y - ViewH() * 0.42 : r[1] - VIEW_Y - 10
+    scrollTo[tab] := Round(Max(0, Min(target, Max(0, contentH - ViewH()))))
+    hlRect := (kind = "c") ? [r[1] - 5, r[2] - 5, r[3] + 10, r[4] + 10] : [10, r[1] - 6, UI_W - 20, r[2] + 12]
+    hlTab := tab, hlT := A_TickCount, animBusy := true
+}
+
+; выпадающий список результатов под шапкой
+DrawSearch() {
+    global searchSel
+    res := SearchFind(searchQ)
+    Box(1, HDR_H, UI_W - 2, UI_H - HDR_H - 1, 14, ARGB(BG_DARK, 170))
+    AddHit(0, HDR_H, UI_W, UI_H - HDR_H, "scatch", () => CloseSearch(), "Клик мимо — закрыть поиск")
+    x := 14, y := HDR_H + 4, w := UI_W - 28
+    if !res.Length {
+        Box(x, y, w, 60, 12, ARGB("1A1424", 248), ARGB(ACCENT, 150), 1.2)
+        Txt((searchQ = "") ? "Что найти?" : "Ничего не нашлось", x + 16, y + 9, w - 32, 20, ARGB(TEXT1), 12.5, 1)
+        Txt((searchQ = "") ? "например: громкость, тянки, спам, ключ, размер" : "попробуй другое слово", x + 16, y + 31, w - 32, 18, ARGB(TEXT3), 11)
+        AddHit(x, y, w, 60, "sbox")
+        return
+    }
+    searchSel := Max(1, Min(searchSel, res.Length))
+    rh := 40
+    Box(x, y, w, res.Length * rh + 8, 12, ARGB("1A1424", 248), ARGB(ACCENT, 150), 1.2)
+    for i, it in res {
+        ry := y + 4 + (i - 1) * rh, id := "sr" i, hv := HoverT(id), sel := (i = searchSel)
+        if (sel || hv > 0.01)
+            Box(x + 4, ry, w - 8, rh, 9, ARGB(ACCENT, sel ? 70 : 30 * hv), sel ? ARGB(ACC_L, 120) : 0, 1)
+        Icon([0xE765, 0xE9D9, 0xE713][it.tab], x + 10, ry, 26, rh, ARGB(sel ? ACC_L : TEXT2), 11)
+        Txt(it.label, x + 42, ry + 3, w - 54, 19, ARGB(TEXT1), 12.5, 1)
+        Txt(it.where, x + 42, ry + 21, w - 54, 15, ARGB(TEXT3), 10.5)
+        AddHit(x + 4, ry, w - 8, rh, id, SearchGo.Bind(it), "Перейти · Enter")
+    }
+}
+
+; клавиатура в поле поиска (панель активна)
+UiKey(wParam, lParam, msg, hwnd) {
+    global searchSel
+    if (!uiReady || hwnd != g.Hwnd)
+        return
+    if !searchOpen {
+        if (wParam = 0x46 && GetKeyState("Ctrl")) {   ; Ctrl+F
+            OpenSearch()
+            return 0
+        }
+        return
+    }
+    switch wParam {
+        case 27: CloseSearch()                                    ; Esc
+        case 13:                                                  ; Enter - первый/выбранный
+            res := SearchFind(searchQ)
+            if res.Length
+                SearchGo(res[Max(1, Min(searchSel, res.Length))])
+        case 38: searchSel := Max(1, searchSel - 1), Invalidate() ; ↑
+        case 40: searchSel += 1, Invalidate()                     ; ↓ (лишнее обрежет DrawSearch)
+        case 8: SetSearchQ(GetKeyState("Ctrl") ? "" : SubStr(searchQ, 1, -1))   ; Backspace (Ctrl - всё)
+        case 46: SetSearchQ("")                                   ; Delete
+        default: return                                           ; буквы - дальше, придут как WM_CHAR
+    }
+    return 0
+}
+UiChar(wParam, lParam, msg, hwnd) {
+    if (!uiReady || hwnd != g.Hwnd || !searchOpen)
+        return
+    if (wParam = 22) {                                            ; Ctrl+V
+        try SetSearchQ(searchQ StrSplit(Trim(A_Clipboard, " `t`r`n"), "`n", "`r")[1])
+        return 0
+    }
+    if (wParam >= 32 && wParam != 127)
+        SetSearchQ(searchQ Chr(wParam))
+    return 0
+}
+; панель потеряла фокус (Alt+Tab, клик в игру) - поиск закрыть
+UiAct(wParam, lParam, msg, hwnd) {
+    if (hwnd = g.Hwnd && !(wParam & 0xFFFF) && searchOpen)
+        SetTimer CloseSearch, -1
 }
 
 ; ---------- времена года ----------
@@ -3094,6 +3387,9 @@ OnMessage(0x20A, UiWheel)     ; WM_MOUSEWHEEL
 OnMessage(0x2A3, UiLeave)     ; WM_MOUSELEAVE
 OnMessage(0x20, UiCursor)     ; WM_SETCURSOR
 OnMessage(0x232, UiMoved)     ; WM_EXITSIZEMOVE - панель перетащили: запомнить место
+OnMessage(0x100, UiKey)       ; WM_KEYDOWN - поиск: Esc, Enter, стрелки, Backspace; Ctrl+F
+OnMessage(0x102, UiChar)      ; WM_CHAR - буквы в поле поиска
+OnMessage(0x6, UiAct)         ; WM_ACTIVATE - ушёл с панели - поиск закрывается
 
 MsgXY(lParam, &ux, &uy) {
     ux := (lParam << 48 >> 48) / ZK, uy := (lParam << 32 >> 48) / ZK
@@ -4330,6 +4626,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [31, "Поиск: лупа справа вверху (или Ctrl+F). Пишешь «громкость», «тянки», «спам» — клик или Enter, и панель сама откроет нужную вкладку, прокрутит и подсветит пункт"],
     [30, "Можно выбрать, каких тянок показывать: Настройки → «Вид» → «Какие тянки», клик по картинке — убрать или вернуть. Тянки больше не падают с неба — ни на панели, ни в игре"],
     [29, "Новая карточка «Вид» в настройках: темы панели, плашек и визуалов в игре — в одном месте. У визуалов в Roblox теперь своя тема, не зависит от панели"],
     [28, "Визуалы в игре: снег, сакура, искорки, листья или тянки падают прямо на экране Roblox — по выбранному времени года. Кликам не мешают; выключить или сделать меньше — в настройках, «Оформление»"],
