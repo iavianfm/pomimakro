@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 20     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 21     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -389,6 +389,7 @@ InList(arr, val) {
 
 if (PROF < 1 || PROF > 3)
     PROF := 1
+global SND_COMBO := (IniRead(INI, "Main", "SoundCombo", 1) != "0")   ; щелчок на каждое комбо (боковушки)
 global SND_VOLS := [10, 25, 50, 75, 100]
 global SND_VOL := IniInt("Main", "SoundVol", 50)                ; громкость звуков, % (только у макроса, не всей Windows)
 if !InList(SND_VOLS, SND_VOL)
@@ -490,6 +491,8 @@ PressCombo(first, second, row, hold) {
     Fx(row)                              ; карточка комбо на панели вспыхивает
     statCombo[Integer(SubStr(row, 2))] += 1
     TipLater("Комбо " SubStr(row, 2) ": " B[row "an"] " + " B[row "bn"], "combo")   ; плашка - потом, комбо не ждёт
+    if SND_COMBO
+        SetTimer(() => Snd("combo"), -1)              ; щелчок - тоже потом, тайминг комбо не трогает
     ; Critical - после вспышки. Иначе второе комбо, нажатое через пару мс,
     ; влезало посреди ожидания первого: потом первое отпускало "пустую" клавишу и второй скилл
     ; прожимался вдвое меньше (проверено: 15 нажатий вместо 33). Теперь второе ждёт максимум ~35 мс.
@@ -992,11 +995,12 @@ Snd(kind) {
     try SoundPlay f
 }
 SndFile(kind) {
-    static tones := Map("on", [[659, 70], [988, 110]], "off", [[784, 70], [523, 120]], "prof", [[880, 60], [880, 60]])
+    static tones := Map("on", [[659, 70], [988, 110]], "off", [[784, 70], [523, 120]], "prof", [[880, 60], [880, 60]]
+        , "combo", [[1175, 45]])
     f := A_Temp "\pomimakro-snd2-" kind ".wav"
     if !FileExist(f)
         try MakeChime(f, tones[kind])
-    return FileExist(f) ? f : A_WinDir "\Media\" Map("on", "Speech On.wav", "off", "Speech Off.wav", "prof", "Windows Navigation Start.wav")[kind]
+    return FileExist(f) ? f : A_WinDir "\Media\" Map("on", "Speech On.wav", "off", "Speech Off.wav", "prof", "Windows Navigation Start.wav").Get(kind, "Windows Navigation Start.wav")
 }
 ; WAV 22050 Гц, 16 бит, моно: тоны [частота, мс] с плавным началом/концом и паузой 25 мс между ними
 MakeChime(path, tones) {
@@ -2224,7 +2228,7 @@ DrawSettings(y) {
     y += ch + 18
 
     y := Section("РАБОТА", y)
-    ch := 5 * 52 + 46 + 4
+    ch := 6 * 52 + 46 + 4
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 13)
     ry := y + 2
@@ -2254,7 +2258,12 @@ DrawSettings(y) {
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Звуки", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
     Txt("вкл/выкл макроса, спама, автоклика, профиль", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
-    Toggle("snd", x + w - 14 - 40, ry + 15, SOUNDS, () => ToggleSounds(), "Тихий звук Windows при включении и выключении")
+    Toggle("snd", x + w - 14 - 40, ry + 15, SOUNDS, () => ToggleSounds(), "Короткий звук при включении и выключении")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Звук на комбо", x + 16, ry + 8, 230, 20, ARGB(SOUNDS ? TEXT1 : TEXT3), 12.5)
+    Txt("щелчок на каждое нажатие боковушки", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
+    Toggle("sndc", x + w - 14 - 40, ry + 15, SND_COMBO, () => ToggleComboSnd(), "Короткий щелчок, когда срабатывает комбо")
     ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Громкость", x + 16, ry, 100, 46, ARGB(SOUNDS ? TEXT1 : TEXT3), 12.5)
@@ -3325,6 +3334,17 @@ ToggleSounds() {
     Snd("on")
     Invalidate()
 }
+ToggleComboSnd() {
+    global SND_COMBO := !SND_COMBO, SOUNDS
+    try IniWrite SND_COMBO ? 1 : 0, INI, "Main", "SoundCombo"
+    if (SND_COMBO && !SOUNDS) {                     ; включил щелчок - значит, звуки нужны
+        SOUNDS := true
+        try IniWrite 1, INI, "Main", "Sounds"
+    }
+    if SND_COMBO
+        Snd("combo")
+    Invalidate()
+}
 
 ; Discord: если стоит приложение - открываем его ссылкой discord:// (иначе сайт).
 ; Запуск Update.exe --processStart не годится: когда Discord уже сидит в трее, второй запуск просто
@@ -4004,6 +4024,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [21, "Щелчок на каждое комбо (боковушки) — можно выключить в настройках"],
     [20, "Свои громкие звуки вкл/выкл вместо тихих стандартных Windows — теперь их слышно в игре"],
     [19, "Звук слышно и при включении/выключении бинда в строке; тихие уровни громкости стали громче"],
     [18, "Автор может временно отключать и включать доступ по ключу; отозванный ключ больше не вводится заново; проверка каждые 5 минут"],
