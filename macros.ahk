@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 25     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 26     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -106,6 +106,17 @@ KeyOk(k) {
     sig := Buffer(64)
     DllCall("RtlMoveMemory", "Ptr", sig, "Ptr", raw.Ptr + 4, "UPtr", 64)
     return EcdsaVerify("pomimakro-key|" id, sig)
+}
+; ключ из того, что вставили: если вставили несколько раз подряд или с лишним текстом - берём первый верный
+FindKey(s) {
+    s := RegExReplace(s, "\s")
+    if KeyOk(s)
+        return KeyFmt(s)
+    p := 0
+    while (p := InStr(s, "PM-", false, p + 1))
+        if KeyOk(k := SubStr(s, p, 94))
+            return KeyFmt(k)
+    return ""
 }
 KeyId(k) {                                     ; номер ключа (первые 4 байта) - для отзыва и «О pomimakro»
     raw := B64UrlDecode(KeyNorm(k)), id := ""
@@ -223,7 +234,8 @@ AskKey(mode := "") {
         : "Вводится один раз на этом компьютере. Ключ длинный, начинается с PM- — вставь его целиком (Ctrl+V).")
     fr := kg.AddText("xm w" W " h40 y+12 +E0x80000 Background251D35")
     kg.SetFont("s10 norm cF4F1FA", "Consolas")
-    ed := kg.AddEdit("xp+12 yp+11 w" (W - 24) " h20 -E0x200 r1 Limit300")
+    ed := kg.AddEdit("xp+12 yp+11 w" (W - 24) " h20 -E0x200 r1 Limit2000")
+    ed.OnEvent("Change", EdFix)
     kg.SetFont("s9 norm cFF8A8D", "Segoe UI")
     err := kg.AddText("xm w" W " y+14 h16", "")
     kg.SetFont("s11 bold cFFFFFF")
@@ -266,8 +278,17 @@ AskKey(mode := "") {
         DllCall("gdi32\SetBkColor", "Ptr", wParam, "UInt", 0x351D25)
         return brush
     }
+    EdFix(*) {                                   ; вставили ключ поверх старого - оставляем только его
+        if (StrLen(ed.Value) > 94 && (k := FindKey(ed.Value)) != "") {
+            ed.Value := k
+            SendMessage(0xB1, 94, 94, ed)        ; курсор в конец
+        }
+        err.Value := ""
+    }
     Submit(*) {
         global LIC, LIC_ID, TRIAL
+        if ((k := FindKey(ed.Value)) != "")
+            ed.Value := k
         if (KeyOk(ed.Value) && KeyBanned(KeyId(ed.Value))) {
             err.Value := "Этот ключ отозван — напиши продавцу за новым"
             ed.Focus()
@@ -4040,6 +4061,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [26, "Ключ принимается, даже если его случайно вставили несколько раз подряд"],
     [25, "Ключ спрашивается у всех, кто его ещё не вводил"],
     [24, "Пробных запусков без ключа теперь 2 (по 15 минут)"],
     [22, "Звуки стали приятнее — мягкий низкий «бульк» пузырьками"],
