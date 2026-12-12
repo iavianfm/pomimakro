@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 7     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 8     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -211,6 +211,7 @@ global DEFAULTS := Map(
     "ht",  "sc041",    "htn",  "F7",         ; спрятать/показать панель
     "xt",  "sc042",    "xtn",  "F8",         ; закрыть всё
     "mt",  "sc03E",    "mtn",  "F4",         ; вкл/выкл весь макрос (большая кнопка вверху панели)
+    "pt",  "",         "ptn",  "",           ; сменить профиль биндов (1 -> 2 -> 3 -> 1)
     "sk",  "sc013",    "skn",  "R",
     "m1h", "30", "m2h", "30", "m3h", "30",   ; комбо: держать 1-й скилл, мс (у каждого бинда своё)
     "sps", "50",                         ; спам: нажатий в секунду
@@ -221,12 +222,17 @@ global DEFAULTS := Map(
     "cps", "120",                        ; кликов в секунду
     "cm",  "hold")                       ; hold - кликает, пока держишь; toggle - нажал вкл, нажал выкл
 global MOUSE_NAMES := Map("XButton2", "Передняя боковушка", "XButton1", "Задняя боковушка", "MButton", "Колёсико")
-global TRIGGERS := ["m1t", "m2t", "m3t", "st", "ct", "ht", "xt", "mt"]
+global TRIGGERS := ["m1t", "m2t", "m3t", "st", "ct", "ht", "xt", "mt", "pt"]
+; общие для всех профилей (остальные бинды у каждого профиля свои)
+global PROF_GLOBAL := ["mt", "mtn", "ht", "htn", "xt", "xtn", "pt", "ptn"]
 global MOUSE_SHORT := Map("XButton2", "перед. бок.", "XButton1", "задн. бок.", "MButton", "колёсико")   ; для подписей на кнопках
 
 global B := Map()
 for k, v in DEFAULTS
     B[k] := IniRead(INI, "Binds", k, v)
+FixB()
+; кривые значения (правили ini руками, старый профиль) - на значения по умолчанию
+FixB() {
 if (B["cb"] != "LButton" && B["cb"] != "RButton")
     B["cb"] := "RButton"
 if (B["cm"] != "hold" && B["cm"] != "toggle")
@@ -242,6 +248,7 @@ if !InList(SX_LIST, B["sx"])
     B["sx"] := "5"
 if (B["sm"] != "hold" && B["sm"] != "toggle")
     B["sm"] := "toggle"
+}
 
 ; отключённые строки (третья кнопка "Отключить" на панели): их кнопка запуска не перехватывается вообще,
 ; клавиша работает как обычно. m1..m3 - комбо, s - спам, c - автоклик. Хранится в macros.ini, [Off].
@@ -253,6 +260,12 @@ for r in ["s", "c"]
 
 ; большая кнопка вверху панели: выключено - ни одна строка не срабатывает (кроме спрятать/закрыть/самой кнопки)
 global MASTER := (IniRead(INI, "Main", "Master", 1) != "0")
+; профили биндов 1-3: у каждого свои комбо/спам/автоклик (сохраняются в [Profile1..3], рабочий - в [Binds])
+global PROF := IniInt("Main", "Profile", 1)
+; только в Roblox: строки срабатывают, только когда активно окно Roblox; спам/автоклик встают, если ушёл из игры
+global ONLY_RB := (IniRead(INI, "Main", "OnlyRoblox", 0) = "1")
+global SOUNDS := (IniRead(INI, "Main", "Sounds", 1) != "0")   ; тихие звуки вкл/выкл
+global rowHk := Map()                                          ; хоткеи строк (для "только в Roblox")
 ; для вкладки "Монитор": сколько всего нажато за сеанс и по секундам за последнюю минуту
 global statSpam := 0, statClick := 0, statCombo := []
 Loop COMBOS
@@ -265,6 +278,8 @@ InList(arr, val) {
     return false
 }
 
+if (PROF < 1 || PROF > 3)
+    PROF := 1
 global SCALES := [100, 125, 150, 175, 200]
 ; число из macros.ini; если там мусор (правили руками) - значение по умолчанию, а не ошибка при запуске
 IniInt(sec, key, def) {
@@ -459,9 +474,16 @@ Worker() {
     if workerOn
         return
     workerOn := true
-    nextSpam := 0, nextClick := 0, upAt := 0, btn := "", wasClicking := false
+    nextSpam := 0, nextClick := 0, upAt := 0, btn := "", wasClicking := false, nextGuard := 0
     while (spamming || clicking || upAt) {
         t := Now()
+        if (ONLY_RB && A_TickCount >= nextGuard) {   ; ушёл из Roblox - спам и автоклик встают
+            nextGuard := A_TickCount + 150
+            if ((spamming || clicking) && !RbOk()) {
+                StopSpam()
+                StopClick()
+            }
+        }
         if spamming {
             ; прошло время из настроек - выключаем сами. Но не в режиме "держать", пока кнопку держат:
             ; раньше спам обрывался через 5 с, хотя Tab ещё зажат
@@ -524,7 +546,7 @@ StartSpam() {
     spamStopAt := B["sx"] ? A_TickCount + B["sx"] * 1000 : 0   ; 0 = не выключать самим
     UpdateUI()
     if (B["sm"] = "toggle")
-        Tip(B["skn"] ": ВКЛ")
+        Tip(B["skn"] ": ВКЛ"), Snd("on")
     StartWorker()
 }
 
@@ -537,7 +559,7 @@ StopSpam() {
         Send "{Blind}{" B["sk"] " up}"
     UpdateUI()
     if (B["sm"] = "toggle")
-        Tip(B["skn"] ": выкл")
+        Tip(B["skn"] ": выкл"), Snd("off")
 }
 
 SpamDown(*) {
@@ -567,7 +589,7 @@ StartClick() {
     clicking := true
     UpdateUI()
     if (B["cm"] = "toggle")
-        Tip("Автоклик: ВКЛ")
+        Tip("Автоклик: ВКЛ"), Snd("on")
     StartWorker()
 }
 
@@ -578,7 +600,7 @@ StopClick() {
     clicking := false
     UpdateUI()
     if (B["cm"] = "toggle")
-        Tip("Автоклик: выкл")
+        Tip("Автоклик: выкл"), Snd("off")
 }
 
 ClickDown(*) {
@@ -606,6 +628,17 @@ Tip(text) {
 }
 TipOff() => ToolTip()
 
+; тихий звук (стандартные звуки Windows, играют в фоне - макрос не ждёт)
+Snd(kind) {
+    if !SOUNDS
+        return
+    f := Map("on", "Speech On.wav", "off", "Speech Off.wav", "prof", "Windows Navigation Start.wav")[kind]
+    try SoundPlay A_WinDir "\Media\" f
+}
+
+; окно Roblox активно (или наша панель - чтобы "Старт" на панели не гас сразу)
+RbOk() => WinActive("ahk_exe RobloxPlayerBeta.exe") || WinActive("ahk_id " g.Hwnd)
+
 ; ---------- хоткеи из биндов ----------
 ApplyBinds() {
     global regKeys
@@ -620,6 +653,7 @@ ApplyBinds() {
     }
     HotIf
     regKeys := []
+    rowHk.Clear()
     ; хоткеи пересоздаются - отпускание кнопки, которую держали в этот момент, уже не поймаем.
     ; Раньше тут чистился только trigDown, а "зажато" (held и т.п.) оставалось - и следующее нажатие
     ; этой кнопки молча игнорировалось (спам/автоклик не включались с первого раза)
@@ -627,12 +661,14 @@ ApplyBinds() {
     if MASTER {                           ; макрос выключен - клавиши строк идут в игру как обычно
         Loop COMBOS
             if (B["m" A_Index "t"] != "" && !OFF["m" A_Index])
-                RegTrig(B["m" A_Index "t"], ComboFire.Bind(A_Index), ComboUp.Bind(A_Index))
+                RegTrig(B["m" A_Index "t"], ComboFire.Bind(A_Index), ComboUp.Bind(A_Index), true)
         if (B["st"] != "" && !OFF["s"])
-            RegTrig(B["st"], SpamDown, SpamUp)
+            RegTrig(B["st"], SpamDown, SpamUp, true)
         if (B["ct"] != "" && !OFF["c"])
-            RegTrig(B["ct"], ClickDown, ClickUp)
+            RegTrig(B["ct"], ClickDown, ClickUp, true)
     }
+    if (B["pt"] != "")
+        RegTrig(B["pt"], ProfDown)
     if (B["mt"] != "")
         RegTrig(B["mt"], MasterDown)
     if (B["ht"] != "")
@@ -656,16 +692,21 @@ TrigOk(hk) {
         trigDown.Delete(base)                   ; тоже здесь, а не в потоке - иначе серия быстрых нажатий путается
         return true
     }
-    ok := !(GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin"))
+    ; Alt/Win - только для клавиатуры (мышь сюда попадает лишь в режиме "только в Roblox", её имя с "*")
+    ok := (SubStr(hk, 1, 1) = "*") || !(GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin"))
+    if (ok && ONLY_RB && rowHk.Has(hk) && !RbOk())   ; не в игре - клавиша работает как обычно
+        ok := false
     if ok
         trigDown[hk] := true
     return ok
 }
 
-; кнопка запуска: downFn - на нажатие, upFn - на отпускание (0 - не нужно)
-RegTrig(code, downFn, upFn := 0) {
+; кнопка запуска: downFn - на нажатие, upFn - на отпускание (0 - не нужно); row - кнопка строки (комбо/спам/клик)
+RegTrig(code, downFn, upFn := 0, row := false) {
     name := HkName(code)
-    if MOUSE_NAMES.Has(code) {            ; мышь - как раньше, без условия
+    if row
+        rowHk[name] := true
+    if (MOUSE_NAMES.Has(code) && !(row && ONLY_RB)) {   ; мышь - как раньше, без условия
         Reg(name, downFn)
         if upFn
             Reg(name " up", upFn)
@@ -1337,7 +1378,7 @@ DrawMaster() {
     Ellipse(ox + 9, oy + 4, d - 18, d / 2 - 6, ARGB("FFFFFF", 18 + 22 * on))   ; блик
     Icon(0xE7E8, ox, oy + 1, d, d, MixARGB(ARGB(TEXT3), ARGB("FFFFFF"), on), 17)
     Txt(MASTER ? "Макрос включён" : "Макрос выключен", 82, 62, 196, 24, ARGB(TEXT1), 15.5, 1)
-    Txt(MASTER ? "Все бинды работают" : "Бинды не срабатывают", 82, 86, 196, 18, ARGB(MASTER ? ACC_L : TEXT3), 11.5)
+    Txt(MASTER ? "Бинды работают · профиль " PROF : "Бинды не срабатывают", 82, 86, 196, 18, ARGB(MASTER ? ACC_L : TEXT3), 11.5)
     AddHit(x, y, w, h, "master", () => ToggleMaster(), "Включить / выключить все бинды сразу")
     Txt("клавиша", 284, 59, 62, 14, ARGB(TEXT3), 10, 0, 1)
     KeyChip("mt", 286, 75, 60, 30)
@@ -1478,6 +1519,9 @@ CardBox(row, x, y, w, h, title, status, scol, seed) {
 
 ; ---------- вкладка "Бинды" ----------
 DrawBinds(y) {
+    Seg("prof", 14, y, 344, 30, ["Профиль 1", "Профиль 2", "Профиль 3"], PROF, (j) => SetProfile(j)
+        , "Свой набор биндов под каждый фрукт · клавиша смены профиля — в Настройках")
+    y += 30 + 12
     Loop COMBOS
         y := ComboCard(A_Index, y) + 10
     y := SpamCard(y) + 10
@@ -1705,7 +1749,7 @@ DrawSettings(y) {
     y += 30 + 18
 
     y := Section("ГОРЯЧИЕ КЛАВИШИ", y)
-    rows := [["Вкл / выкл макрос", "mt"], ["Спрятать / показать панель", "ht"], ["Закрыть pomimakro", "xt"]]
+    rows := [["Вкл / выкл макрос", "mt"], ["Сменить профиль", "pt"], ["Спрятать / показать панель", "ht"], ["Закрыть pomimakro", "xt"]]
     ch := rows.Length * 44 + 4
     Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
     TyanUnder(x, y, w, ch, 11)
@@ -1718,6 +1762,22 @@ DrawSettings(y) {
         ry += 44
     }
     Decor(x, y, w, 11)
+    y += ch + 18
+
+    y := Section("РАБОТА", y)
+    ch := 2 * 52 + 4
+    Box(x, y, w, ch, 14, ARGB(CARD, 205), ARGB("FFFFFF", 22), 1)
+    TyanUnder(x, y, w, ch, 13)
+    ry := y + 2
+    Txt("Только в Roblox", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
+    Txt("вне игры клавиши работают как обычно", x + 16, ry + 27, 250, 16, ARGB(TEXT3), 10.5)
+    Toggle("onlyrb", x + w - 14 - 40, ry + 15, ONLY_RB, () => ToggleOnlyRb()
+        , "Бинды срабатывают, только когда открыт Roblox; спам и автоклик сами встают, если переключишься")
+    ry += 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Звуки", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
+    Txt("вкл/выкл макроса, спама, автоклика, профиль", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
+    Toggle("snd", x + w - 14 - 40, ry + 15, SOUNDS, () => ToggleSounds(), "Тихий звук Windows при включении и выключении")
     y += ch + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
@@ -2384,6 +2444,7 @@ MasterDown(*) {
 ToggleMaster() {
     global MASTER := !MASTER
     IniWrite MASTER ? 1 : 0, INI, "Main", "Master"
+    Snd(MASTER ? "on" : "off")
     if !MASTER {
         StopSpam()
         StopClick()
@@ -2407,6 +2468,75 @@ ToggleOff(row, *) {
     ReleaseHolds()                         ; отпускание клавиши уже не поймаем - сбрасываем "зажата"
     ApplyBinds()
     UpdateUI()
+}
+
+; ---------- профили биндов ----------
+; Текущий профиль живёт в [Binds]/[Off] (как раньше), при смене он сохраняется в [ProfileN],
+; а новый берётся из своего [ProfileN]. Профиль, который ещё ни разу не открывали, - копия текущего.
+SetProfile(n) {
+    global PROF
+    if (n = PROF || n < 1 || n > 3)
+        return
+    CancelCapture()
+    StopSpam()
+    StopClick()
+    StopCombos()
+    sec := "Profile" PROF
+    for k in DEFAULTS
+        if !InList(PROF_GLOBAL, k)
+            IniWrite B[k], INI, sec, k
+    for r, v in OFF
+        IniWrite v ? 1 : 0, INI, sec, "off_" r
+    sec := "Profile" n
+    if (IniRead(INI, sec, "m1h", "") != "") {
+        for k, v in DEFAULTS
+            if !InList(PROF_GLOBAL, k)
+                B[k] := IniRead(INI, sec, k, v)
+        rows := []
+        for r in OFF
+            rows.Push(r)
+        for r in rows
+            OFF[r] := (IniRead(INI, sec, "off_" r, 0) = "1")
+        FixB()
+        for tr in TRIGGERS                 ; кнопка строки совпала с общей (вкл/выкл, спрятать...) - у строки убираем
+            if (!InList(PROF_GLOBAL, tr) && B[tr] != "")
+                for gk in ["mt", "ht", "xt", "pt"]
+                    if (B[gk] = B[tr]) {
+                        B[tr] := "", B[tr "n"] := ""
+                        break
+                    }
+    }
+    PROF := n
+    IniWrite n, INI, "Main", "Profile"
+    for r, v in OFF
+        IniWrite v ? 1 : 0, INI, "Off", r
+    ReleaseHolds()
+    BindsChanged()
+    Snd("prof")
+    Tip("Профиль " n)
+    Invalidate()
+}
+
+; клавиша смены профиля: зажатая клавиша повторяется - меняем только после паузы между нажатиями
+ProfDown(*) {
+    static last := 0
+    gap := A_TickCount - last, last := A_TickCount
+    if (gap > 300)
+        SetProfile(Mod(PROF, 3) + 1)
+}
+
+ToggleOnlyRb() {
+    global ONLY_RB := !ONLY_RB
+    IniWrite ONLY_RB ? 1 : 0, INI, "Main", "OnlyRoblox"
+    ApplyBinds()
+    Invalidate()
+}
+
+ToggleSounds() {
+    global SOUNDS := !SOUNDS
+    IniWrite SOUNDS ? 1 : 0, INI, "Main", "Sounds"
+    Snd("on")
+    Invalidate()
 }
 
 ; Discord: если стоит приложение - открываем его ссылкой discord:// (иначе сайт).
