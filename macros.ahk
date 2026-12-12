@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 16     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 17     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -659,6 +659,8 @@ StartSpam() {
     global spamming, spamStopAt
     if (spamming || OFF["s"] || B["sk"] = "")    ; клавиша спама не назначена - слать нечего
         return
+    if OUTDATED
+        return Tip("Сначала обнови pomimakro", "warn")
     if !MASTER                                    ; весь макрос выключен большой кнопкой
         return Tip("Макрос выключен")
     spamming := true
@@ -705,6 +707,8 @@ StartClick() {
     global clicking
     if (clicking || OFF["c"])
         return
+    if OUTDATED
+        return Tip("Сначала обнови pomimakro", "warn")
     if !MASTER
         return Tip("Макрос выключен")
     clicking := true
@@ -2325,6 +2329,17 @@ DrawSettings(y) {
     hw := (w - 8) / 2
     Btn("reset", x, y, hw, 36, "Сбросить бинды", () => ResetBinds(), "Вернуть все клавиши и скорости как были по умолчанию")
     Btn("quit", x + hw + 8, y, hw, 36, "Выйти из pomimakro", () => ExitApp(), "Закрыть макрос совсем" ShortKey("xt"), "danger")
+    if (OUTDATED || (updInfo && updInfo.ver > APP_VER)) {      ; вышла новая версия - кнопка в самом конце
+        y += 36 + 12
+        nv := updInfo ? updInfo.ver : LatestSeen()
+        Btn("updend", x, y, w, 42, updBusy ? "Скачиваю обновление…" : "Обновить до версии " nv, () => UpdateNow()
+            , "Скачать новую версию — бинды, ключ и настройки останутся", "primary")
+        if (UPD_MSG != "" && !updBusy && InStr(UPD_MSG, "Не получилось")) {
+            Txt(UPD_MSG, x, y + 46, w, 18, ARGB("FF8A8D"), 10.5, 0, 1)
+            return y + 64
+        }
+        return y + 42
+    }
     return y + 36
 }
 
@@ -3606,6 +3621,11 @@ UpdPoll() {
     }
     if (info.ver > APP_VER) {
         updInfo := info
+        SeenVer(info.ver)
+        if updAuto                                ; жали «Обновить», а версию ещё не знали - качаем сразу
+            return ApplyUpdate()
+        if (LIC != "owner")                       ; у всех, кроме автора, старая версия больше не работает
+            return SetOutdated()
         UpdBanner("Доступно новое обновление"
             , "Версия " APP_VER " → " info.ver (info.notes != "" ? "`n" info.notes : ""), "Применить", ApplyUpdate, true)
     } else if updManual
@@ -3710,6 +3730,7 @@ ApplyUpdate(*) {
         try FileDelete t[1]
     if (err != "") {
         updBusy := false
+        global updAuto := false
         UpdSet("Не получилось: " err, "Повторить")
         return
     }
@@ -3756,6 +3777,11 @@ UpdBanner(title, text, btnText, btnFn := 0, later := false) {
 }
 
 UpdSet(msg, btn) {
+    global UPD_MSG := msg
+    if (MODAL = "update" || curTab = 3) {         ; ход обновления - и в окошке панели / на кнопке в настройках
+        Invalidate()
+        Sleep 40
+    }
     if !updGui
         return
     updText.Value := msg
@@ -3830,9 +3856,50 @@ KeyRevoked() {
     Reload
 }
 
+; ---------- обязательное обновление ----------
+; Вышла новая версия - у всех, кроме автора, старая перестаёт работать: бинды молчат, в панели окошко «Обновить».
+; Номер новой версии запоминается (реестр + ini) - так и без интернета старая не заработает снова.
+global OUTDATED := false, updAuto := false, UPD_MSG := ""
+LatestSeen() {
+    v1 := 0
+    try v1 := RegRead("HKCU\Software\pomimakro", "Latest")
+    v2 := IniRead(INI, "Main", "LatestSeen", 0)
+    return Max(IsInteger(v1) ? Integer(v1) : 0, IsInteger(v2) ? Integer(v2) : 0)
+}
+SeenVer(v) {
+    if (v <= LatestSeen())
+        return
+    try RegWrite v, "REG_DWORD", "HKCU\Software\pomimakro", "Latest"
+    try IniWrite v, INI, "Main", "LatestSeen"
+}
+SetOutdated() {
+    global OUTDATED
+    if OUTDATED
+        return
+    OUTDATED := true
+    StopSpam(), StopClick(), StopCombos()
+    Suspend true                                  ; все бинды молчат
+    ShowModal("update", false)
+    if (uiReady && !PanelShown()) {               ; панель - на экран, но фокус у игры не забираем
+        g.Show("NA")
+        Invalidate()
+    }
+    Tip("Вышла новая версия — обнови pomimakro", "warn")
+}
+UpdateNow(*) {
+    global updAuto := true
+    if updBusy
+        return
+    if updInfo
+        return ApplyUpdate()
+    UpdSet("Проверяю…", "")
+    CheckUpdate(true)                             ; ответит сервер - UpdPoll сам начнёт качать (updAuto)
+}
+
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [17, "Обязательные обновления: вышла новая версия — старая перестаёт работать, в конце настроек кнопка «Обновить»"],
     [16, "Плашки по временам года: тянки, зима, весна, лето, осень — со снегом, сакурой, солнцем и листьями"],
     [15, "Окно входа в стиле панели, пробные 15 минут без ключа, «Что нового», знакомство для новичков, карточка «О pomimakro»"],
     [14, "Плашки настраиваются: вид (стекло, неон, светлая, тянка), место на экране, размер, сколько висят, значки и цвета по типам"],
@@ -3843,13 +3910,19 @@ global CHANGELOG := [
     [8, "Профили биндов 1/2/3, режим «Только в Roblox», звуки"]]
 
 ShowModal(m, show := true) {
-    global MODAL := m, MODAL_PG := 1
+    global MODAL, MODAL_PG
+    if (OUTDATED && m != "update")                ; пока не обновился - только окошко обновления
+        m := "update"
+    MODAL := m, MODAL_PG := 1
     if (show && uiReady && !PanelShown())
         ShowPanel()
     Invalidate()
 }
 CloseModal() {
-    global MODAL := ""
+    global MODAL
+    if OUTDATED
+        return
+    MODAL := ""
     if (IniRead(INI, "Main", "Welcomed", "") = "")
         try IniWrite 1, INI, "Main", "Welcomed"
     Invalidate()
@@ -3871,11 +3944,16 @@ WelcomePages() => [
     [0xE713, "Настрой под себя", "Во вкладке «Настройки»: профили биндов, плашки, звуки, пауза в чате, анти-АФК, цвет и оформление. Удачной игры!"]]
 
 DrawModal() {
-    global HITS_NEW := []
-    AddHit(0, 0, UI_W, UI_H, "modalbg")           ; клики мимо окошка никуда не попадают
-    AddHit(0, 0, UI_W - 110, HDR_H, "drag")       ; а таскать панель можно
+    global HITS_NEW
+    old := HITS_NEW, HITS_NEW := []
+    for ht in old                                 ; шапка (перетаскивание, спрятать, свернуть) работает и под окошком
+        if (ht.y + ht.h <= HDR_H)
+            HITS_NEW.Push(ht)
+    AddHit(0, HDR_H, UI_W, UI_H - HDR_H, "modalbg")   ; клики мимо окошка никуда не попадают
     Box(0, 0, UI_W, UI_H, 0, ARGB("07050C", 180))
-    if (MODAL = "news")
+    if (MODAL = "update")
+        DrawUpdModal()
+    else if (MODAL = "news")
         DrawNews()
     else
         DrawWelcome()
@@ -3933,6 +4011,29 @@ DrawNews() {
     Btn("newsok", x + 16, y + h - 54, w - 32, 38, "Круто!", () => CloseModal(), "", "primary")
 }
 
+; вышла новая версия - эта больше не работает, пока не обновишься
+DrawUpdModal() {
+    nv := updInfo ? updInfo.ver : LatestSeen()
+    notes := updInfo ? updInfo.notes : ""
+    x := 20, w := UI_W - 40, nh := (notes != "") ? Min(90, TxtH(notes, 11, w - 48)) + 12 : 0
+    h := 262 + nh, y := Round((UI_H - h) / 2), cx := x + w / 2
+    Box(x, y, w, h, 18, ARGB("120D1A", 240))
+    GlassCard(x, y, w, h, 18, [ARGB(ACC_L, 210), ARGB(ACCENT, 50), 1], 1.3)
+    if (Sea() = 5)
+        Tyan(7, x + w - 34, y + 4, 62, 12)
+    Ellipse(cx - 36, y + 22, 72, 72, ARGB(ACCENT, 45))
+    Ellipse(cx - 28, y + 30, 56, 56, [ARGB(ACC_HI), ARGB(ACCENT), 2])
+    Icon(0xE896, cx - 28, y + 30, 56, 56, ARGB("FFFFFF"), 20)
+    Txt("Вышла версия " nv, x + 12, y + 100, w - 24, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 17, 1, 1)
+    TxtWrap("Старая версия больше не работает. Обнови — это пара секунд: бинды, ключ и настройки останутся."
+        , x + 24, y + 134, w - 48, 44, ARGB(TEXT2), 11.5, 0, 1)
+    if (notes != "")
+        TxtWrap(notes, x + 24, y + 184, w - 48, nh - 8, ARGB(TEXT3), 11, 0, 1)
+    if (UPD_MSG != "")
+        Txt(UPD_MSG, x + 12, y + h - 82, w - 24, 20, ARGB(InStr(UPD_MSG, "Не получилось") ? "FF8A8D" : ACC_L), 11, 0, 1)
+    Btn("updnow", x + 16, y + h - 56, w - 32, 40, updBusy ? "Скачиваю…" : "Обновить", () => UpdateNow(), "", "primary")
+}
+
 ; текст с переносом строк (в отличие от Txt) и его высота
 TxtFmtWrap(align) {
     static fmts := Map()
@@ -3983,6 +4084,9 @@ HotIf
 
 UpdAfterStart()
 SetTimer () => CheckUpdate(), -2000
+SetTimer () => CheckUpdate(), 1200000                  ; и каждые 20 минут: вышла новая - старая перестаёт работать
+if (LIC != "owner" && LatestSeen() > APP_VER)
+    SetOutdated()
 if TRIAL
     SetTimer TrialTick, 1000
 if (IniRead(INI, "Main", "Welcomed", "") = "") {       ; первый запуск - знакомство; у старых пользователей - нет
