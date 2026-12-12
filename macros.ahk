@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 11     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 12     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -380,6 +380,7 @@ PressCombo(first, second, row, hold) {
     global tapKey, comboFirst, firstUpAt
     Fx(row)                              ; карточка комбо на панели вспыхивает
     statCombo[Integer(SubStr(row, 2))] += 1
+    TipLater("Комбо " SubStr(row, 2) ": " B[row "an"] " + " B[row "bn"])   ; плашка - потом, комбо не ждёт
     ; Critical - после вспышки. Иначе второе комбо, нажатое через пару мс,
     ; влезало посреди ожидания первого: потом первое отпускало "пустую" клавишу и второй скилл
     ; прожимался вдвое меньше (проверено: 15 нажатий вместо 33). Теперь второе ждёт максимум ~35 мс.
@@ -567,7 +568,9 @@ StartSpam() {
     spamStopAt := B["sx"] ? A_TickCount + B["sx"] * 1000 : 0   ; 0 = не выключать самим
     UpdateUI()
     if (B["sm"] = "toggle")
-        Tip(B["skn"] ": ВКЛ"), Snd("on")
+        TipLater(B["skn"] ": ВКЛ"), Snd("on")
+    else
+        TipLater("Спам " B["skn"])
     StartWorker()
 }
 
@@ -610,7 +613,9 @@ StartClick() {
     clicking := true
     UpdateUI()
     if (B["cm"] = "toggle")
-        Tip("Автоклик: ВКЛ"), Snd("on")
+        TipLater("Автоклик: ВКЛ"), Snd("on")
+    else
+        TipLater("Автоклик " ClickName())
     StartWorker()
 }
 
@@ -689,6 +694,8 @@ ToastFade() {
     SetTimer ToastFade, -25
 }
 TipOff() => ToolTip()
+; плашка после того, как хоткей доделает своё (окно плашки рисуется пару мс - комбо и спам не должны их ждать)
+TipLater(text) => SetTimer(Tip.Bind(text), -1)
 
 ; тихий звук (стандартные звуки Windows, играют в фоне - макрос не ждёт)
 Snd(kind) {
@@ -2880,9 +2887,10 @@ ToggleHide(*) {
     if hideHeld
         return
     hideHeld := true
-    if PanelShown()
+    if PanelShown() {
         HidePanel()
-    else
+        Tip("Панель спрятана" (B["ht"] != "" ? " · " (MOUSE_SHORT.Has(B["ht"]) ? MOUSE_SHORT[B["ht"]] : B["htn"]) " — показать" : ""))
+    } else
         ShowPanel()          ; спрятана или свёрнута - Show() заодно разворачивает
 }
 
