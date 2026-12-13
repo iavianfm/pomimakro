@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 41   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 42   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -56,6 +56,13 @@ global TRIAL_RUNS := 2           ; сколько пробных запуско�
 global LIC := "", LIC_ID := ""   ; owner (ПК автора) / key / trial; номер ключа (8 hex)
 global TRIAL := false, TRIAL_END := 0
 OwnerPrint() => SubStr(Sha256Hex(MachineId() "|" StrLower(A_ComputerName) "|" StrLower(A_UserName)), 1, 16)
+
+; pomimakro как лаунчер Roblox (ссылка «Играть» на сайте, кнопка «Играть» во «Флагах»): скачать/обновить Roblox,
+; положить флаги, запустить - и выйти. Без ключа: иначе с закончившимся ключом не открыть даже сам Roblox. Код - у «Флагов».
+if (A_Args.Length && A_Args[1] = "--strap") {
+    Strap(A_Args.Length > 1 ? A_Args[2] : "")
+    ExitApp
+}
 
 Sha256Hex(str) {
     n := StrPut(str, "UTF-8") - 1
@@ -3016,8 +3023,9 @@ FullTop() {
 ; ---------- вкладка "Флаги": FastFlags, как в Fishstrap, и запуск Roblox с ними ----------
 ; Флаги - это файл ClientAppSettings.json. Fishstrap / Bloxstrap держат его у себя (Modifications\ClientSettings)
 ; и при каждом запуске кладут в папку версии Roblox - туда и пишем, а запускаем через них же.
-; Без лаунчера ("Roblox"): своя копия в fflags.json рядом с макросом + раскладка во все папки версий Roblox
-; (после обновления Roblox папка новая - поэтому раскладываем при сохранении, перед запуском и при старте макроса).
+; "pomimakro" (с v42, раньше "Roblox") - макрос сам лаунчер, как Fishstrap: свой Roblox в %LOCALAPPDATA%\pomimakro\Roblox,
+; флаги - fflags.json рядом с макросом + раскладка во все его папки версий (при сохранении, при старте и перед запуском).
+; Ссылки «Играть» на сайте при этом тоже идут через pomimakro (см. Strap / FFProto ниже).
 ; Любое изменение сразу пишется в файл; перед первой записью - копия рядом: ClientAppSettings.json.before-pomimakro.
 ; Roblox сам принимает только флаги из своего белого списка (в основном графика) - остальные молча игнорирует.
 global FF := [], FF_LOADED := false, FF_MSG := "", FF_MSGT := 0
@@ -3027,7 +3035,9 @@ if (FF_PLACE < 1 || FF_PLACE > 3)
 global ffEditorOpen := false                       ; "Редактор флагов" (весь список) - свёрнут, пока не откроют
 global ffEdit := "", ffBuf := "", ffQ := "", ffNewN := "", ffNewV := "", ffRestartT := 0, ffClearT := 0
 global FF_BLOX := "2753915549"                     ; Blox Fruits
-global FF_VIA := IniRead(INI, "FF", "Via", "")      ; Fishstrap / Bloxstrap / Roblox ("" - первый, что есть)
+global FF_VIA := IniRead(INI, "FF", "Via", "")      ; Fishstrap / Bloxstrap / pomimakro ("" - первый, что есть)
+if (FF_VIA = "Roblox")                             ; до v42 так звался режим без лаунчера
+    FF_VIA := "pomimakro"
 
 ; какие лаунчеры есть на этом ПК (+ всегда Roblox без лаунчера)
 FFAvail() {
@@ -3046,7 +3056,7 @@ FFAvail() {
             }
         out.Push({name: L[1], exe: exe, ok: exe != "", url: L[3], json: dir "\Modifications\ClientSettings\ClientAppSettings.json"})
     }
-    out.Push({name: "Roblox", exe: "", ok: true, url: "https://www.roblox.com/download", json: A_ScriptDir "\fflags.json"})
+    out.Push({name: "pomimakro", exe: "", ok: true, url: "", json: A_ScriptDir "\fflags.json"})
     return out
 }
 FFCur() {
@@ -3058,13 +3068,7 @@ FFCur() {
         if a.ok
             return a
 }
-FFRbDirs() {                                       ; папки версий Roblox без лаунчера
-    out := []
-    Loop Files EnvGet("LOCALAPPDATA") "\Roblox\Versions\version-*", "D"
-        if FileExist(A_LoopFileFullPath "\RobloxPlayerBeta.exe")
-            out.Push(A_LoopFileFullPath)
-    return out
-}
+FFRbDirs() => RbDirs()                             ; папки версий своего Roblox (pomimakro как лаунчер)
 FFRbExe() {                                        ; самая свежая
     best := "", bt := ""
     for d in FFRbDirs()
@@ -3095,10 +3099,13 @@ FFLoad() {
     L := FFCur(), p := L.json
     if !L.ok                                       ; лаунчера нет на ПК - список остаётся как был
         return
-    if (L.name = "Roblox" && !FileExist(p)) {      ; впервые без лаунчера - взять то, что уже лежит у Roblox
+    if (L.name = "pomimakro" && !FileExist(p)) {   ; впервые сам - взять флаги у Fishstrap / Bloxstrap, если есть
         p := ""
-        if (exe := FFRbExe())
-            p := RegExReplace(exe, "[^\\]+$") "ClientSettings\ClientAppSettings.json"
+        for a in FFAvail()
+            if (a.exe != "" && FileExist(a.json)) {
+                p := a.json
+                break
+            }
     }
     FF := []
     try {
@@ -3125,7 +3132,7 @@ FFSave() {
     }
     try {
         FFWrite(L.json)
-        if (L.name = "Roblox")
+        if (L.name = "pomimakro")
             FFDeploy()
         return true
     } catch as e {
@@ -3135,12 +3142,322 @@ FFSave() {
 }
 FFStartDeploy() {                                  ; при старте макроса: Roblox мог обновиться - разложить заново
     L := FFCur()
-    if (L.name != "Roblox" || !FileExist(L.json))
+    if (L.name != "pomimakro")
         return
+    try FFProto()                                  ; Fishstrap, запущенный вручную, мог забрать ссылки «Играть» себе
+    if FileExist(L.json)
+        try {
+            FFLoad()
+            FFDeploy()
+        }
+}
+
+; ---------- pomimakro как лаунчер Roblox (как Fishstrap / Bloxstrap) ----------
+; Roblox качается прямо с серверов Roblox: версия - clientsettingscdn.roblox.com, файлы - setup.rbxcdn.com
+; (rbxPkgManifest.txt: имя, md5, размер в архиве, размер). Пакеты раскладываются по папкам так же, как у Fishstrap.
+; Каждая версия - своя папка в %LOCALAPPDATA%\pomimakro\Roblox\Versions; качается в <версия>.part, готовая
+; переименовывается. Старые версии удаляются (кроме той, что сейчас запущена). Удаление pomimakro убирает и их.
+; Ссылки «Играть» на сайте (roblox-player:, roblox:) в реестре HKCU\Software\Classes ведут на pomimakro-roblox.ahk -
+; заглушку рядом с макросом (#Include macros.ahk): у неё свой путь, поэтому #SingleInstance Force не закрывает
+; основной макрос. Кто был до нас - в HKCU\Software\pomimakro (Proto_roblox-player / Proto_roblox), удаление вернёт.
+; Белый список флагов Roblox это не обходит: игра берёт из файла только разрешённые флаги, как и у Fishstrap.
+RbRoot() => EnvGet("LOCALAPPDATA") "\pomimakro\Roblox\Versions"
+RbDirs() {
+    out := []
+    Loop Files RbRoot() "\version-*", "D"
+        if (!InStr(A_LoopFileName, ".") && FileExist(A_LoopFileFullPath "\RobloxPlayerBeta.exe"))
+            out.Push(A_LoopFileFullPath)
+    return out
+}
+RbPkgDir(n) {                                      ; куда распаковать пакет; "-" - не нужен
+    static m := Map("RobloxApp.zip", "", "WebView2.zip", "", "shaders.zip", "shaders", "ssl.zip", "ssl"
+        , "content-avatar.zip", "content\avatar", "content-configs.zip", "content\configs"
+        , "content-fonts.zip", "content\fonts", "content-sky.zip", "content\sky", "content-sounds.zip", "content\sounds"
+        , "content-textures2.zip", "content\textures", "content-models.zip", "content\models"
+        , "content-platform-fonts.zip", "PlatformContent\pc\fonts"
+        , "content-platform-dictionaries.zip", "PlatformContent\pc\shared_compression_dictionaries"
+        , "content-terrain.zip", "PlatformContent\pc\terrain", "content-textures3.zip", "PlatformContent\pc\textures"
+        , "extracontent-luapackages.zip", "ExtraContent\LuaPackages", "extracontent-translations.zip", "ExtraContent\translations"
+        , "extracontent-models.zip", "ExtraContent\models", "extracontent-textures.zip", "ExtraContent\textures"
+        , "extracontent-places.zip", "ExtraContent\places")
+    if m.Has(n)
+        return m[n]
+    if RegExMatch(n, "i)^(extracontent|content)-([a-z0-9_]+)\.zip$", &r)   ; новый пакет, которого тут ещё нет
+        return ((r[1] = "content") ? "content\" : "ExtraContent\") r[2]
+    return "-"                                     ; WebView2RuntimeInstaller, RobloxPlayerInstaller.exe - не нужны
+}
+RbGet(url, t := 8000) {                            ; текст по ссылке; "" - не вышло
     try {
-        FFLoad()
-        FFDeploy()
+        r := ComObject("WinHttp.WinHttpRequest.5.1")
+        r.SetTimeouts(t, t, t, t * 2)
+        r.Open("GET", url, false)
+        r.Send()
+        if (r.Status = 200)
+            return r.ResponseText
     }
+    return ""
+}
+FileMd5(path) {
+    static alg := 0
+    try buf := FileRead(path, "RAW")
+    catch
+        return ""
+    if !alg
+        DllCall("bcrypt\BCryptOpenAlgorithmProvider", "Ptr*", &alg, "WStr", "MD5", "Ptr", 0, "UInt", 0)
+    out := Buffer(16), hex := ""
+    DllCall("bcrypt\BCryptHash", "Ptr", alg, "Ptr", 0, "UInt", 0, "Ptr", buf, "UInt", buf.Size, "Ptr", out, "UInt", 16)
+    Loop 16
+        hex .= Format("{:02x}", NumGet(out, A_Index - 1, "UChar"))
+    return hex
+}
+
+; окно "лаунчера": скачать/обновить, флаги, запуск
+Strap(arg) {
+    global capturing := ""                         ; горячие клавиши макроса здесь не нужны (#HotIf ниже их спрашивает)
+    Suspend true
+    A_IconHidden := true
+    pids := []
+    OnExit((*) => RbKill(pids))                    ; «Отмена» - докачки curl тоже закрыть
+    acc := IniRead(INI, "Main", "Accent", "8B5CF6")
+    if !RegExMatch(acc, "^[0-9A-Fa-f]{6}$")
+        acc := "8B5CF6"
+    ui := Gui("-Caption +AlwaysOnTop", "pomimakro · Roblox")
+    ui.BackColor := "141418", ui.MarginX := 22, ui.MarginY := 16
+    ui.SetFont("s14 bold c" acc, "Segoe UI")
+    ui.AddText("w250", "pomimakro")
+    ui.SetFont("s9 norm c8A8A9C")
+    cx := ui.AddText("x+0 yp+7 w90 Right", "Отмена")
+    cx.OnEvent("Click", (*) => ExitApp())
+    ui.SetFont("s10 cC8C8D6")
+    st := ui.AddText("xm y+12 w340", "Проверяю версию Roblox…")
+    pb := ui.AddProgress("xm y+10 w340 h6 c" acc " Background26262E Range0-1000", 0)
+    ui.Show("w384")
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", ui.Hwnd, "UInt", 33, "Int*", 2, "UInt", 4)   ; скругление (Win11)
+    OnMessage(0x201, (w, l, m, h) => (h = ui.Hwnd) ? PostMessage(0xA1, 2, , , ui) : "")             ; таскать за фон
+
+    root := RbRoot(), err := ""
+    try DirCreate root
+    ver := RegExMatch(RbGet("https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer")
+        , '"clientVersionUpload"\s*:\s*"(version-[0-9a-f]+)"', &m) ? m[1] : ""
+    dir := (ver != "") ? root "\" ver : ""
+    if (dir != "" && !FileExist(dir "\RobloxPlayerBeta.exe"))
+        if ((err := RbInstall(ver, dir, st, pb, pids)) != "")
+            dir := ""
+    if (dir = "") {                                ; нет сети / не скачалось - запустить ту, что уже есть
+        bt := ""
+        for d in RbDirs()
+            if ((t := FileGetTime(d "\RobloxPlayerBeta.exe")) > bt)
+                dir := d, bt := t
+    }
+    if (dir = "")
+        return RbFail(ui, st, pb, cx, (ver = "") ? "Нет связи с серверами Roblox — проверь интернет" : "Roblox не скачался: " err)
+    st.Value := "Кладу флаги и моды…"
+    RbFlags(dir)
+    RbMods(dir)
+    RbClean(root, dir)
+    st.Value := "Запускаю Roblox…", pb.Value := 1000
+    try Run('"' dir '\RobloxPlayerBeta.exe" ' ((arg != "") ? '"' arg '"' : "--app"), dir)
+    catch as e
+        return RbFail(ui, st, pb, cx, "Roblox не запустился: " e.Message)
+    WinWait "ahk_exe RobloxPlayerBeta.exe", , 30
+}
+RbFail(ui, st, pb, cx, msg) {
+    st.Opt("cFF8A9A"), st.Value := msg
+    pb.Opt("cE0556A"), pb.Value := 1000
+    cx.Value := "Закрыть"
+    WinWaitClose "ahk_id " ui.Hwnd                 ; до клика «Закрыть» (там ExitApp)
+}
+RbKill(pids) {
+    for pid in pids
+        try ProcessClose pid
+}
+RbInstall(ver, dir, st, pb, pids) {               ; "" - готово, иначе что не так
+    base := "https://setup.rbxcdn.com/" ver "-"
+    st.Value := "Новая версия Roblox — получаю список файлов…"
+    L := StrSplit(Trim(RbGet(base "rbxPkgManifest.txt"), " `r`n"), "`n", " `r")
+    if (L[1] != "v0")
+        return "нет списка файлов"
+    pk := [], total := 0, i := 2
+    while (i + 3 <= L.Length) {
+        n := L[i], d := RbPkgDir(n)
+        if (d != "-" && SubStr(n, -4) = ".zip" && RegExMatch(L[i + 2], "^\d+$"))
+            pk.Push({n: n, md5: StrLower(L[i + 1]), sz: Integer(L[i + 2]), d: d}), total += Integer(L[i + 2])
+        i += 4
+    }
+    if (!pk.Length || !total)
+        return "пустой список файлов"
+    curl := A_WinDir "\System32\curl.exe", tar := A_WinDir "\System32\tar.exe"
+    if !FileExist(tar)
+        return "в Windows нет tar.exe — нужна Windows 10 1803 или новее"
+    tmp := dir ".part"
+    try DirDelete tmp, true
+    DirCreate tmp "\zip"
+    Get(p) {                                       ; один файл - ждём, пока скачается
+        f := tmp "\zip\" p.n
+        try FileDelete f
+        if FileExist(curl)
+            RunWait '"' curl '" -s -f -L --retry 3 --connect-timeout 15 -o "' f '" "' base p.n '"', , "Hide"
+        else
+            try Download base p.n, f
+    }
+    ; качаем по 6 файлов сразу (curl в фоне), полоска - по размеру уже скачанного
+    q := 1, live := Map()
+    Loop {
+        while (live.Count < 6 && q <= pk.Length) {
+            p := pk[q++]
+            if FileExist(curl) {
+                Run '"' curl '" -s -f -L --retry 3 --connect-timeout 15 -o "' tmp "\zip\" p.n '" "' base p.n '"', , "Hide", &pid
+                live[pid] := 1, pids.Push(pid)
+            } else
+                Get(p)
+        }
+        got := 0
+        for p in pk
+            try got += FileGetSize(tmp "\zip\" p.n)
+        pb.Value := got * 850 // total
+        st.Value := "Скачиваю Roblox… " Round(got / 1048576) " из " Round(total / 1048576) " МБ"
+        ks := []
+        for pid in live
+            ks.Push(pid)
+        for pid in ks
+            if !ProcessExist(pid)
+                live.Delete(pid)
+        if (!live.Count && q > pk.Length)
+            break
+        Sleep 200
+    }
+    for p in pk                                    ; сверка с md5 из списка; битый - ещё раз
+        if (FileMd5(tmp "\zip\" p.n) != p.md5) {
+            st.Value := "Докачиваю " p.n "…"
+            Get(p)
+            if (FileMd5(tmp "\zip\" p.n) != p.md5)
+                return "файл " p.n " скачался битым"
+        }
+    for i, p in pk {
+        st.Value := "Распаковываю… " i " из " pk.Length
+        d := RTrim(tmp "\" p.d, "\")
+        DirCreate d
+        RunWait '"' tar '" -xf "' tmp "\zip\" p.n '" -C "' d '"', , "Hide"
+        pb.Value := 850 + i * 150 // pk.Length
+    }
+    try DirDelete tmp "\zip", true
+    if !FileExist(tmp "\RobloxPlayerBeta.exe")
+        return "Roblox не распаковался"
+    f := FileOpen(tmp "\AppSettings.xml", "w", "UTF-8-RAW")
+    f.Write('<?xml version="1.0" encoding="UTF-8"?>`r`n<Settings>`r`n`t<ContentFolder>content</ContentFolder>`r`n'
+        . '`t<BaseUrl>http://www.roblox.com</BaseUrl>`r`n</Settings>`r`n')
+    f.Close()
+    try DirDelete dir, true
+    try DirMove tmp, dir, "R"
+    catch
+        return "не получилось переименовать папку"
+    return ""
+}
+RbFlags(dir) {                                     ; флаги из «Флагов» - в папку версии
+    src := A_ScriptDir "\fflags.json"
+    if !FileExist(src)
+        return
+    DirCreate dir "\ClientSettings"
+    FileCopy src, dir "\ClientSettings\ClientAppSettings.json", 1
+}
+; моды (шрифт, звуки, меши...) - как Modifications у Fishstrap: файлы поверх файлов Roblox.
+; Берутся из Modifications Fishstrap / Bloxstrap (что стоит на ПК), сверху - свои из %LOCALAPPDATA%\pomimakro\Roblox\Modifications.
+; Заменённый файл Roblox сначала копируется в <версия>\.orig; убрали мод - возвращается оригинал. Список - в .pomimakro-mods.txt.
+RbModDirs() {
+    lad := EnvGet("LOCALAPPDATA"), out := []
+    for n in ["Fishstrap", "Bloxstrap", "Corestrap"]
+        if DirExist(lad "\" n "\Modifications") {
+            out.Push(lad "\" n "\Modifications")
+            break
+        }
+    own := lad "\pomimakro\Roblox\Modifications"
+    try DirCreate own
+    out.Push(own)
+    return out
+}
+RbMods(dir) {
+    files := Map(), files.CaseSense := "Off"
+    for s in RbModDirs()
+        Loop Files s "\*", "FR" {
+            rel := SubStr(A_LoopFileFullPath, StrLen(s) + 2)
+            if !(rel ~= "i)^ClientSettings\\")     ; флаги - отдельно, из «Флагов»
+                files[rel] := A_LoopFileFullPath
+        }
+    lst := dir "\.pomimakro-mods.txt", prev := Map(), prev.CaseSense := "Off"
+    try Loop Parse FileRead(lst, "UTF-8"), "`n", "`r"
+        if (A_LoopField != "")
+            prev[A_LoopField] := 1
+    for rel in prev                                ; мод убрали - вернуть файл Roblox
+        if !files.Has(rel)
+            try {
+                if FileExist(dir "\.orig\" rel) {
+                    FileCopy dir "\.orig\" rel, dir "\" rel, 1
+                    FileDelete dir "\.orig\" rel
+                } else
+                    FileDelete dir "\" rel
+            }
+    s := ""
+    for rel, src in files {
+        dst := dir "\" rel
+        try {
+            if (!prev.Has(rel) && FileExist(dst) && !FileExist(dir "\.orig\" rel)) {
+                SplitPath dir "\.orig\" rel, , &od
+                DirCreate od
+                FileCopy dst, dir "\.orig\" rel
+            }
+            SplitPath dst, , &dd
+            DirCreate dd
+            FileCopy src, dst, 1
+            s .= rel "`n"
+        }
+    }
+    try {
+        f := FileOpen(lst, "w", "UTF-8"), f.Write(s), f.Close()
+    }
+}
+RbClean(root, keep) {                              ; старые версии и недокачанное - кроме запущенной сейчас
+    busy := ""
+    try for p in ComObjGet("winmgmts:").ExecQuery("Select ExecutablePath from Win32_Process where Name='RobloxPlayerBeta.exe'")
+        try busy .= "|" p.ExecutablePath
+    Loop Files root "\*", "D"
+        if (A_LoopFileFullPath != keep && !InStr(busy, A_LoopFileFullPath "\"))
+            try DirDelete A_LoopFileFullPath, true
+}
+
+; ссылки «Играть» на сайте - через pomimakro, если он выбран в «Через»; выбрали Fishstrap / Bloxstrap - отдаём им
+StrapStub() => A_ScriptDir "\pomimakro-roblox.ahk"
+StrapStubWrite() {
+    s := "#Requires AutoHotkey v2.0`r`n"
+       . "; pomimakro как лаунчер Roblox: этот файл открывают ссылки «Играть» на сайте Roblox и кнопка «Играть» во «Флагах».`r`n"
+       . "; Отдельный файл - чтобы не закрывался основной макрос. Вся работа - в macros.ahk (Strap).`r`n"
+       . "#Include %A_ScriptDir%\macros.ahk`r`n"
+    p := StrapStub()
+    try if (FileExist(p) && FileRead(p, "UTF-8") == s)
+        return
+    f := FileOpen(p, "w", "UTF-8"), f.Write(s), f.Close()
+}
+ProtoSet(cmd) {
+    for p in ["roblox-player", "roblox"] {
+        k := "HKCU\Software\Classes\" p, cur := ""
+        try cur := RegRead(k "\shell\open\command", "")
+        if (cur == cmd)
+            continue
+        if (cur != "" && !InStr(cur, "pomimakro-roblox.ahk"))     ; запомнить, кто был до нас
+            RegWrite cur, "REG_SZ", "HKCU\Software\pomimakro", "Proto_" p
+        RegWrite "URL: Roblox Protocol", "REG_SZ", k, ""
+        RegWrite "", "REG_SZ", k, "URL Protocol"
+        RegWrite cmd, "REG_SZ", k "\shell\open\command", ""
+    }
+}
+FFProto() {
+    if (FF_VIA = "pomimakro") {                    ; только если выбрали сами - молча чужие ссылки не забираем
+        StrapStubWrite()
+        return ProtoSet('"' A_AhkPath '" "' StrapStub() '" --strap "%1"')
+    }
+    L := FFCur(), cur := ""
+    try cur := RegRead("HKCU\Software\Classes\roblox-player\shell\open\command", "")
+    if (InStr(cur, "pomimakro-roblox.ahk") && L.exe != "")
+        ProtoSet('"' L.exe '" -player "%1"')
 }
 
 ; ---- что пишется внизу панели ----
@@ -3284,13 +3601,15 @@ FFSetVia(name) {
     L := FFCur()
     if !L.ok
         return FFMsg(name " не установлен на этом ПК — нажми «Играть», открою, где скачать")
+    try FFProto()                                  ; ссылки «Играть» на сайте - туда же
     if (!FileExist(L.json) && FF.Length) {         ; у нового пока нет флагов - переносим текущие
         if FFSave()
             FFMsg("Флаги перенесены в " name " (" FF.Length ")")
         return Invalidate()
     }
     FF_LOADED := false
-    FFMsg((name = "Roblox") ? "Флаги — прямо в Roblox, без лаунчера" : "Флаги — в " name ", запуск через него")
+    FFMsg((name = "pomimakro") ? "pomimakro — сам лаунчер: качает Roblox, кладёт флаги, «Играть» на сайте — через него"
+        : "Флаги — в " name ", «Играть» на сайте — через него")
 }
 FFSetPlace(j) {
     global FF_PLACE := j
@@ -3334,10 +3653,10 @@ FFPlay() {
     try {
         if (L.exe != "")
             Run('"' L.exe '" -player' (uri ? ' "' uri '"' : ""))
-        else if (exe := FFRbExe())
-            Run('"' exe '" ' (uri ? '"' uri '"' : "--app"))
-        else
-            return FFMsg("Roblox не найден — установи его с roblox.com")
+        else {                                     ; pomimakro сам: окно-лаунчер скачает/обновит Roblox и запустит
+            StrapStubWrite()
+            Run('"' A_AhkPath '" "' StrapStub() '" --strap' (uri ? ' "' uri '"' : ""))
+        }
         FFMsg("Запускаю Roblox · флагов: " FF.Length)
     } catch as e
         FFMsg("Не запустилось: " e.Message)
@@ -3562,7 +3881,7 @@ DrawFlags(y) {
         names.Push(a.name), cur := (a.name = L.name) ? i : cur
     Txt("Через", x + 16, ry, 110, 44, ARGB(TEXT1), 12.5)
     Seg("ffvia", x + w - 14 - 210, ry + 8, 210, 28, names, cur, (j) => FFSetVia(av[j].name)
-        , "Чем запускать Roblox и где хранить флаги · Roblox — без лаунчера"
+        , "Чем запускать Roblox и где хранить флаги · pomimakro — сам как лаунчер: качает и обновляет Roblox, «Играть» на сайте тоже через него"
         . (L.ok ? "" : " · " L.name " не установлен на этом ПК"))
     ry += 44
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
@@ -5478,6 +5797,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [42, "pomimakro теперь сам лаунчер, как Fishstrap: во «Флагах» выбери «Через: pomimakro» — он сам скачает и обновит Roblox, положит флаги и запустит. Кнопка «Играть» на сайте Roblox тоже пойдёт через него. Вернёшь Fishstrap/Bloxstrap — ссылки уйдут обратно им"],
     [41, "Во «Флагах» над «Играть» — выбор «Через»: Fishstrap, Bloxstrap или Roblox. Если лаунчера нет на ПК, «Играть» откроет, где его скачать; флаги переезжают в новый лаунчер сами"],
     [40, "Вкладка «Флаги» снова как в версии 38: список флагов — под кнопкой «Свои флаги и вставка»"],
     [38, "Флаги вставлять проще: «Свои флаги и вставка» → «Вставить флаги» открывает окно, куда кидаешь JSON или строки «Имя = Значение». Пишет, сколько добавлено и изменено. Имя флага можно печатать и в русской раскладке"],
