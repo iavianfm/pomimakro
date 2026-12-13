@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 55 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 56 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -557,8 +557,7 @@ global comboFirst := "", tapDownKey := "", firstUpAt := 0
 PressCombo(first, second, row, hold) {
     global tapKey, comboFirst, firstUpAt
     Fx(row)                              ; карточка комбо на панели вспыхивает
-    if (OVL && GBURST)
-        OV.breq := A_TickCount           ; и в игре у курсора - вспышка (рисует OvTick, комбо не ждёт)
+    OV.breq := A_TickCount               ; и в игре у курсора - вспышка, фигурка подпрыгивает (рисует OvTick, комбо не ждёт)
     statCombo[Integer(SubStr(row, 2))] += 1
     TipLater("Комбо " SubStr(row, 2) ": " B[row "an"] " + " B[row "bn"], "combo")   ; плашка - потом, комбо не ждёт
     if SND_COMBO
@@ -2634,7 +2633,7 @@ DrawSettings(y) {
     y := Section("ВИД", y)
     all := AllTyans(), tc := 44, cols := Max(1, Floor((w - 28) / tc))
     tyRows := Ceil(all.Length / cols), tyH := all.Length ? 32 + tyRows * tc + 6 : 0
-    ch := 64 + tyH + 64 + 64 + 44 + 44 + 44 + 6
+    ch := 64 + tyH + 64 + 64 + 44 + 44 + 44 + 64 + 6
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
@@ -2692,6 +2691,13 @@ DrawSettings(y) {
     Txt("огоньки, звёзды, искорки", x + 16 + TxtW("Живой экран", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
     Toggle("glively", x + w - 14 - 40, ry + 11, GLIVELY, () => ToggleGLively()
         , "В Roblox: огоньки бегут по краю экрана (при спаме и автоклике — быстрее), иногда падает звезда, от твоих кликов — искорки")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Фигурка в игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Txt("справа от хотбара", x + 150, ry + 8, w - 166, 18, ARGB(TEXT3), 10.5, 0, 2)
+    Seg("mascot", x + 14, ry + 30, w - 28, 28, ["Тянка", "Снеговик", "Сакура", "Тыква", "Нет"]
+        , MASCOT ? MASCOT : 5, (j) => SetMascot((j = 5) ? 0 : j)
+        , "Кто стоит в Roblox внизу справа — рядом с «Summon Sea Beast» в Blox Fruits; при комбо подпрыгивает")
     y += ch + 18
 
     y := Section("ССЫЛКИ", y)
@@ -3075,6 +3081,7 @@ SearchIdx() {
         SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 3, "ВИД", "gamefxsea", ST "Вид"),
         SItem("Сколько визуалов", "мало средне много снег", 3, "ВИД", "gamefxamt", ST "Вид"),
         SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 3, "ВИД", "gburst", ST "Вид"),
+        SItem("Фигурка в игре", "тянка снеговик сакура тыква хотбар summon sea beast blox fruits бф справа стоит", 3, "ВИД", "mascot", ST "Вид"),
         SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 3, "ВИД", "glively", ST "Вид"),
         SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 3, "ОФОРМЛЕНИЕ", "lively", ST "Оформление"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
@@ -4739,7 +4746,7 @@ global OVL_SEA := IniInt("Main", "GameFxSea", SEASON ? SEASON : 5)
 if (OVL_SEA < 1 || OVL_SEA > 5)
     OVL_SEA := 5
 global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: [], bursts: [], breq: 0
-    , flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0}
+    , hop: 0, flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0}
 ; «Живой экран в игре»: огоньки по краю экрана Roblox, падающие звёзды, искорки от своих кликов (Main/GameLively)
 global GLIVELY := (IniRead(INI, "Main", "GameLively", 1) != "0")
 ToggleGLively() {
@@ -4819,7 +4826,7 @@ OvPart(top, W, H, s) {
 OvTick() {
     global DG, ovG
     hw := 0, s := OVL_SEA
-    if !OVL {
+    if (!OVL && !MASCOT) {                          ; фигурка у хотбара работает и без падающих визуалов
         OvHide(), OvFree()
         SetTimer OvTick, 300
         return
@@ -4847,7 +4854,7 @@ OvTick() {
     OV.last := t
     k := OvK(), uw := w / k, uh := h / k            ; (в AHK W и w - одна переменная!)
     wd := Wind() * WindK(s) * dt / 1000
-    for i, p in OV.parts {
+    for i, p in (OVL ? OV.parts : []) {
         p.y += p.v * dt / 1000
         p.ph += p.sp * dt / 1000
         p.x += wd * (p.HasOwnProp("al") ? 1.6 : 1)
@@ -4868,24 +4875,33 @@ OvTick() {
         cx := NumGet(cp, 0, "Int") - x, cy := NumGet(cp, 4, "Int") - y
         if (cx < 0 || cy < 0 || cx >= w || cy >= h)  ; курсор вне игры - по центру экрана
             cx := w / 2, cy := h / 2
-        MakeBurst(OV.bursts, cx / k, cy / k, s, 10, 1.0)   ; (до v55 было 14 / 1.25 - попросили слабее)
-        OV.flash := t                               ; и края экрана мягко вспыхивают
+        if (OVL && GBURST) {
+            MakeBurst(OV.bursts, cx / k, cy / k, s, 10, 1.0)   ; (до v55 было 14 / 1.25 - попросили слабее)
+            OV.flash := t                           ; и края экрана мягко вспыхивают
+        }
+        OV.hop := t                                 ; фигурка у хотбара подпрыгивает
     }
-    if GLIVELY
+    if (OVL && GLIVELY)
         OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s)
     sv := DG
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", OV.g, "UInt", 0)
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", OV.g, "Float", k, "Float", k, "Int", 0)
-    for p in OV.parts {
+    for p in (OVL ? OV.parts : []) {
         DG := OV.g
         DrawPart(p, s, true)
+    }
+    if MASCOT {                                     ; фигурка справа от хотбара (у «Summon Sea Beast» в Blox Fruits)
+        DG := OV.g
+        OvMascot(t, w, h)
+        DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
+        DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", OV.g, "Float", k, "Float", k, "Int", 0)
     }
     if (OV.flash && t - OV.flash < 520) {
         DG := OV.g
         OvEdgeFlash(t - OV.flash, uw, uh, s)
     }
-    if GLIVELY {
+    if (OVL && GLIVELY) {
         DG := OV.g
         OvLivelyDraw(t, uw, uh, s)
     }
@@ -4962,6 +4978,157 @@ OvLivelyDraw(t, uw, uh, s) {
         Ellipse(hx - 6, hy - 6, 12, 12, ARGB(col, 60 * a))
         Star4(hx, hy, 5.5, ARGB("FFFFFF", 240 * a))
     }
+}
+
+; ---------- фигурка в игре (Настройки → Вид → «Фигурка»): справа от хотбара, у «Summon Sea Beast» в Blox Fruits ----------
+; 0 нет, 1 тянка, 2 снеговик, 3 сакура, 4 тыква (Main/GameMascot). Стоит на нижнем краю окна игры,
+; чуть покачивается и "дышит", при комбо подпрыгивает. Рисуется в своих единицах: ноги в (0, 0), рост ~100.
+global MASCOT := IniInt("Main", "GameMascot", 0)
+if (MASCOT < 0 || MASCOT > 4)
+    MASCOT := 0
+SetMascot(v) {
+    global MASCOT := v
+    try IniWrite v, INI, "Main", "GameMascot"
+    SetTimer OvTick, -1
+    Invalidate()
+}
+
+OvMascot(t, w, h) {
+    mh := Min(170, Max(90, h * 0.1))                 ; рост в пикселях (не H: в AHK H и h - одна переменная!)
+    S := mh / 100
+    ; хотбар Blox Fruits - по центру снизу, «Summon Sea Beast» - 7-й слот (кончается ~w/2+225);
+    ; справа - панель скиллов (~210 пикс.): встаём между ними
+    cx := Min(w / 2 + 225 + 75, w - 210 - 50 * S)
+    cx := Max(cx, w / 2 + 60)
+    hop := 0
+    if (OV.hop && (el := t - OV.hop) < 450)
+        hop := Sin(3.14159 * el / 450) * 14
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", h - 4, "Int", 0)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", S, "Float", S, "Int", 0)
+    Ellipse(-26 + hop * 0.4, -4, 52 - hop * 0.8, 8, ARGB("000000", 70 - hop * 2))   ; тень
+    breathe := 1 + 0.018 * Sin(t / 520)
+    st := 0
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -hop, "Int", 0)
+    DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", DG, "Float", Sin(t / 1700) * 2.2, "Int", 0)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", 2 - breathe, "Float", breathe, "Int", 0)
+    switch MASCOT {
+        case 1: MascotTyan(t, S)
+        case 2: MascotSnowman(t)
+        case 3: MascotSakura(t)
+        case 4: MascotPumpkin(t)
+    }
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    switch MASCOT {                                  ; что вокруг (не качается вместе с фигуркой)
+        case 1:                                      ; сердечки поднимаются
+            Loop 3 {
+                ph := Mod(t / 2600 + A_Index / 3, 1), a := Sin(ph * 3.14159)
+                Heart(-14 + A_Index * 9 + Sin(t / 500 + A_Index) * 5, -70 - ph * 55, 3.4 + A_Index * 0.4
+                    , ARGB(["F472B6", "F9A8D4", "E879F9"][A_Index], 220 * a))
+            }
+        case 2:                                      ; снежок вокруг
+            Loop 7 {
+                ph := Mod(t / (2600 + A_Index * 350) + A_Index * 0.37, 1), a := Sin(ph * 3.14159)
+                Ellipse(Sin(A_Index * 12.3) * 38 + Sin(t / 800 + A_Index) * 4 - 1.3, -125 + ph * 125, 2.6, 2.6, ARGB("FFFFFF", 230 * a))
+            }
+        case 3:                                      ; лепестки падают с кроны
+            Loop 6 {
+                ph := Mod(t / (3000 + A_Index * 420) + A_Index * 0.29, 1), a := Sin(ph * 3.14159)
+                px := Sin(A_Index * 7.1) * 28 + ph * 22 + Sin(t / 600 + A_Index) * 5, py := -80 + ph * 80
+                rs := RotBegin(px, py, t / 6 + A_Index * 60, 0.5 + 0.5 * Abs(Cos(t / 400 + A_Index)))
+                Ellipse(-2.6, -1.5, 5.2, 3, ARGB(["FBCFE8", "F9A8D4", "F472B6"][Mod(A_Index, 3) + 1], 230 * a))
+                RotEnd(rs)
+            }
+        case 4:                                      ; светлячки-искорки над тыквой
+            Loop 4 {
+                ph := Mod(t / (2200 + A_Index * 500) + A_Index * 0.31, 1), a := Sin(ph * 3.14159)
+                Star4(Sin(A_Index * 5.3) * 26 + Sin(t / 700 + A_Index) * 6, -40 - ph * 50, 2.4, ARGB("FFD166", 220 * a))
+            }
+    }
+}
+
+; тянка: одна из выбранных (на каждый запуск своя), картинка заранее уменьшена под рост
+MascotTyan(t, S) {
+    static cache := 0, key := ""
+    pool := TyanPool()
+    if !pool.Length
+        return
+    tt := pool[Mod(TYAN_SEED, pool.Length) + 1], hh := 118          ; рост картинки в единицах
+    ww := hh * tt[2] / tt[3]
+    if (ww > 82)                                                   ; широкая картинка - по ширине (не залезть на панель скиллов)
+        ww := 82, hh := ww * tt[3] / tt[2]
+    pw := Max(1, Round(ww * S)), ph := Max(1, Round(hh * S)), k2 := tt[7] "|" pw "|" ph
+    if (k2 != key) {
+        if cache
+            DllCall("gdiplus\GdipDisposeImage", "Ptr", cache)
+        cache := 0, sg := 0
+        DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", pw, "Int", ph, "Int", 0, "Int", 0xE200B, "Ptr", 0, "Ptr*", &cache)
+        DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", cache, "Ptr*", &sg)
+        DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", sg, "Int", 7)
+        DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", sg, "Int", 4)
+        DllCall("gdiplus\GdipDrawImageRectI", "Ptr", sg, "Ptr", tt[1], "Int", 0, "Int", 0, "Int", pw, "Int", ph)
+        DllCall("gdiplus\GdipDeleteGraphics", "Ptr", sg)
+        key := k2
+    }
+    DllCall("gdiplus\GdipDrawImageRect", "Ptr", DG, "Ptr", cache, "Float", -ww / 2, "Float", -hh, "Float", ww, "Float", hh)
+}
+
+MascotSnowman(t) {
+    snow := [ARGB("FFFFFF"), ARGB("C7DBF0"), 2], ol := ARGB("8FA8C4", 150)
+    ; ручки-веточки (правая иногда машет)
+    wave := (Mod(t, 6000) < 1500) ? Sin(t / 110) * 7 : 0
+    Line(-13, -55, -31, -66, ARGB("6B4423"), 2), Line(-25, -63, -29, -71, ARGB("6B4423"), 1.4)
+    Line(13, -55, 31, -67 - wave, ARGB("6B4423"), 2), Line(26, -64 - wave * 0.7, 31, -72 - wave, ARGB("6B4423"), 1.4)
+    Ellipse(-21, -41, 42, 42, snow), EllipseLine(-21, -41, 42, 42, ol, 0.8)
+    Ellipse(-15, -67, 30, 30, snow), EllipseLine(-15, -67, 30, 30, ol, 0.8)
+    Ellipse(-11, -88, 22, 22, snow), EllipseLine(-11, -88, 22, 22, ol, 0.8)
+    for yy in [-58, -50, -30, -20]                                  ; угольки-пуговицы
+        Ellipse(-1.8, yy - 1.8, 3.6, 3.6, ARGB("2A2A35"))
+    if (Mod(t, 4200) < 140)                                         ; моргает
+        Line(-5.5, -79.5, -2.5, -79.5, ARGB("2A2A35"), 1.2), Line(2.5, -79.5, 5.5, -79.5, ARGB("2A2A35"), 1.2)
+    else
+        Ellipse(-5.5, -81, 3, 3, ARGB("2A2A35")), Ellipse(2.5, -81, 3, 3, ARGB("2A2A35"))
+    FillPoly([[0, -77.5], [0, -74.5], [10, -75.5]], ARGB("F97316"))   ; морковка
+    Loop 5                                                          ; улыбка
+        Ellipse(-4.6 + (A_Index - 1) * 2.3 - 0.7, -71.5 + Abs(A_Index - 3) * -0.7 - 0.7, 1.4, 1.4, ARGB("2A2A35"))
+    Box(-12.5, -68.5, 25, 5, 2.5, ARGB("E23B3B"))                    ; шарф
+    sw := Sin(t / 450) * 2
+    FillPoly([[4, -66], [9, -66], [10 + sw, -54], [5 + sw, -54]], ARGB("C81E1E"))
+    Box(-14, -90, 28, 3.5, 1.6, ARGB("1F1F2E"))                      ; шляпа
+    Box(-8.5, -105, 17, 16, 2, ARGB("1F1F2E"))
+    Box(-8.5, -93.5, 17, 3, 0, ARGB("E23B3B"))
+}
+
+MascotSakura(t) {
+    Ellipse(-24, -5, 48, 9, ARGB("4ADE80", 200))                     ; травка
+    trunk := ARGB("6B3F2A")
+    FillPoly([[-5, 0], [5, 0], [3, -24], [9, -44], [5, -46], [0, -30], [-6, -42], [-10, -40], [-3, -24]], trunk)
+    Line(4, -36, 15, -50, trunk, 2), Line(-4, -34, -16, -48, trunk, 2)
+    sw := Sin(t / 1400) * 1.6
+    cols := ["F9A8D4", "FBCFE8", "F472B6", "FFE4F1"]
+    for i, c in [[0, -62, 17], [-15, -55, 13], [15, -56, 13], [-8, -72, 12], [9, -73, 12], [-21, -63, 9], [21, -64, 9], [0, -80, 10], [-12, -46, 9], [13, -47, 9]] {
+        dx := sw * (1 + (-c[2] - 45) / 40)                         ; чем выше ветка, тем сильнее качается
+        Ellipse(c[1] - c[3] + dx, c[2] - c[3], c[3] * 2, c[3] * 2, ARGB(cols[Mod(i, 4) + 1], 240))
+    }
+    for f in [[-6, -66], [8, -60], [-14, -56], [3, -77], [16, -66], [-18, -66], [10, -48]]   ; цветочки поверх
+        Flower(f[1] + sw, f[2], 3, "FFFFFF")
+}
+
+MascotPumpkin(t) {
+    fl := 0.72 + 0.28 * Sin(t / 90) * Sin(t / 37 + 1)               ; свеча внутри мерцает
+    Ellipse(-42, -58, 84, 66, ARGB("FFB020", 34 * fl))               ; тёплое свечение
+    Box(-2.5, -50, 5, 11, 2, ARGB("4D7C0F"))                          ; хвостик
+    Leaf(6, -46, 5, -30, "65A30D")
+    body := [ARGB("FB923C"), ARGB("C2410C"), 1]
+    Ellipse(-32, -40, 34, 40, body), Ellipse(-2, -40, 34, 40, body)
+    Ellipse(-21, -42, 42, 42, [ARGB("FDBA74"), ARGB("EA580C"), 1])
+    Line(-6, -40, -7, -2, ARGB("9A3412", 120), 0.9), Line(6, -40, 7, -2, ARGB("9A3412", 120), 0.9)
+    glow := MixARGB(ARGB("FFB020"), ARGB("FFF3C4"), fl * 0.6)
+    FillPoly([[-15, -27], [-6, -27], [-10.5, -34]], glow)              ; глаза
+    FillPoly([[6, -27], [15, -27], [10.5, -34]], glow)
+    FillPoly([[-2, -22], [2, -22], [0, -25.5]], glow)                  ; нос
+    FillPoly([[-15, -17], [-10, -13], [-6, -16], [-2, -12], [2, -16], [6, -12], [10, -16], [15, -17], [11, -9], [6, -7], [0, -9], [-6, -7], [-11, -9]], glow)
 }
 
 ; сработало комбо - края экрана мягко вспыхивают цветом темы
@@ -6568,6 +6735,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [56, "Фигурка в игре: в Roblox внизу справа от хотбара (рядом с «Summon Sea Beast» в Blox Fruits) может стоять тянка, снеговик, сакура или тыква. Они дышат и покачиваются, вокруг сердечки, снежок, лепестки или искорки, а при комбо фигурка подпрыгивает. Выбрать — Настройки → «Вид» → «Фигурка в игре»"],
     [55, "Вспышка в Roblox (ЛКМ, ПКМ, комбо) стала слабее: меньше частиц, края экрана подсвечиваются вдвое мягче"],
     [54, "В Roblox вспышка теперь и на ПКМ — так же, как на ЛКМ и комбо"],
     [53, "В Roblox клик ЛКМ теперь как комбо: у курсора большая вспышка по теме и края экрана подсвечиваются (клики автокликера не считаются)"],
