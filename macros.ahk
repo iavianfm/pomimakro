@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 50   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 51  ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -557,6 +557,8 @@ global comboFirst := "", tapDownKey := "", firstUpAt := 0
 PressCombo(first, second, row, hold) {
     global tapKey, comboFirst, firstUpAt
     Fx(row)                              ; карточка комбо на панели вспыхивает
+    if (OVL && GBURST)
+        OV.breq := A_TickCount           ; и в игре у курсора - вспышка (рисует OvTick, комбо не ждёт)
     statCombo[Integer(SubStr(row, 2))] += 1
     TipLater("Комбо " SubStr(row, 2) ": " B[row "an"] " + " B[row "bn"], "combo")   ; плашка - потом, комбо не ждёт
     if SND_COMBO
@@ -1813,10 +1815,12 @@ EnsureFrame() {
 
 ; анимации, которые идут сами (снег, пульс кнопки, идущий спам/клик)
 ; пока активен Roblox, а панель не закреплена поверх - её не видно, кадры не рисуем (StatTick запустит снова)
-LiveFx() => (Sea() || MASTER || spamming || clicking) && (PIN || !WinActive("ahk_exe " RB_EXE))
+LiveFx() => (Sea() || MASTER || spamming || clicking || LIVELY) && (PIN || !WinActive("ahk_exe " RB_EXE))
 
 FxActive() {
     if (hlT && A_TickCount - hlT < HL_MS)         ; подсветка найденного поиском
+        return true
+    if BURSTS.Length                              ; искорки от клика - на 64 кадрах
         return true
     for row, t0 in fxT
         if (A_TickCount - t0 < 450)
@@ -2589,7 +2593,7 @@ DrawSettings(y) {
     y += 36 + 22 + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
-    ch := 72 + 46 + 46 + 44 + 44 + 4
+    ch := 72 + 46 + 46 + 44 + 44 + 44 + 4
     GlassCard(x, y, w, ch)
     ry := y + 4
     Txt("Цвет", x + 16, ry + 2, 200, 26, ARGB(TEXT1), 12.5)
@@ -2618,13 +2622,19 @@ DrawSettings(y) {
     Txt("F11", x + 16 + TxtW("На весь экран", 12.5) + 8, ry, 60, 44, ARGB(TEXT3), 10.5)
     Toggle("full2", x + w - 14 - 40, ry + 11, FULL, () => ToggleFull()
         , "Панель крупно по центру экрана, фон на весь экран (то же, что кнопка в шапке; выйти — F11 или Esc)")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Живая панель", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
+    Txt("свет по рамке, блики, искорки", x + 16 + TxtW("Живая панель", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
+    Toggle("lively", x + w - 14 - 40, ry + 11, LIVELY, () => ToggleLively()
+        , "Бегущий свет по рамке, блики на названии и кнопке вкл/выкл, искорки от кликов (на слабом ПК можно выключить)")
     y += ch + 18
 
     ; ВИД - все темы в одном месте: панель, плашки, визуалы в Roblox (у каждого своя)
     y := Section("ВИД", y)
     all := AllTyans(), tc := 44, cols := Max(1, Floor((w - 28) / tc))
     tyRows := Ceil(all.Length / cols), tyH := all.Length ? 32 + tyRows * tc + 6 : 0
-    ch := 64 + tyH + 64 + 64 + 44 + 6
+    ch := 64 + tyH + 64 + 64 + 44 + 44 + 6
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
@@ -2671,6 +2681,11 @@ DrawSettings(y) {
     Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
     Seg("gamefxamt", x + w - 14 - 226, ry + 8, 226, 28, ["Мало", "Средне", "Много"], OVL_AMT
         , (j) => SetGameFxAmt(j), "Сколько снежинок / листьев / тянок на экране игры")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Вспышка при комбо", x + 16, ry, 230, 44, ARGB(vcl), 12.5)
+    Toggle("gburst", x + w - 14 - 40, ry + 11, GBURST, () => ToggleGBurst()
+        , "Сработало комбо — у курсора в Roblox разлетаются сердечки / снежинки / искры по теме «В игре»")
     y += ch + 18
 
     y := Section("ССЫЛКИ", y)
@@ -2780,6 +2795,8 @@ DrawOverlay() {
     if (MODAL != "")                               ; поверх знакомства/«Что нового» - без снега и пульса
         return
     t := A_TickCount
+    if LIVELY
+        LivelyFx(t)
     if MASTER {                                    ; волна от кнопки вкл/выкл
         ph := Mod(t, 2400) / 2400, d := 46 + 26 * ph
         EllipseLine(48 - d / 2, 87 + SB_H - d / 2, d, d, ARGB(ACCENT, 170 * (1 - ph) ** 1.5), 1.6)
@@ -2822,7 +2839,173 @@ DrawOverlay() {
     }
     if (partsSea && FLAKES.Length)
         DrawParts()
+    if BURSTS.Length {                             ; искорки от клика - по контуру панели
+        st := 0
+        DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+        if !FULL {
+            path := RRPath(1, 1, UI_W - 2, UI_H - 2, 15)
+            DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 0)
+            DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+        }
+        DrawBursts(BURSTS)
+        DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    }
 }
+
+; ---------- «Живая панель» (Настройки → Оформление): бегущий свет по рамке, блики, искорки от кликов ----------
+; Всё рисуется поверх основы в каждом кадре (основа не перерисовывается) - ~0,3 мс на кадр.
+LivelyFx(t) {
+    if MASTER {                                    ; включено - по кнопке вкл/выкл раз в ~4 с пробегает блик
+        el := Mod(t, 3800)
+        if (el < 1200) {
+            k := el / 1200, k := k * k * (3 - 2 * k)
+            x := 14, y := 54 + SB_H, w := CNT_W, h := 66
+            bx := x - 80 + (w + 160) * k
+            path := RRPath(x, y, w, h, 16)
+            br := BandBrush(bx - 1.5 * w, y, 3 * w, h, ARGB("FFFFFF", 66), 24, 0.5, 0.055)
+            DllCall("gdiplus\GdipFillPath", "Ptr", DG, "Ptr", br, "Ptr", path)
+            DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+            DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+        }
+    }
+    el := Mod(t + 1700, 5200)                      ; блик по названию
+    if (el < 1000) {
+        tw := TxtW("PomiTrap", 16, 1), k := el / 1000, k := k * k * (3 - 2 * k)
+        gx := 36 + (tw + 30) * k
+        rc := Buffer(16)
+        NumPut("Float", 48, "Float", 9, "Float", tw + 8, "Float", 30, rc)
+        br := BandBrush(gx - 150, 9, 300, 30, ARGB("FFFFFF", 240), 0, 0.5, 0.06)
+        DllCall("gdiplus\GdipDrawString", "Ptr", DG, "WStr", "PomiTrap", "Int", -1, "Ptr", Font(16, 1), "Ptr", rc, "Ptr", TxtFmt(0), "Ptr", br)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    }
+    ; бегущий свет по рамке: полоса градиента крутится вокруг центра - два огонька бегут по краю
+    ang := Mod(t / 7000 * 360, 360)
+    path := RRPath(0.5, 0.5, UI_W - 1, UI_H - 1, 15.5)
+    for L in [[ARGB(ACCENT, 110), 0.13, 5], [ARGB(ACC_L, 255), 0.075, 1.6]] {
+        br := BandBrush(0, 0, UI_W, UI_H, L[1], ang, 0.5, L[2]), pen := 0
+        DllCall("gdiplus\GdipCreatePen2", "Ptr", br, "Float", L[3], "Int", 0, "Ptr*", &pen)
+        DllCall("gdiplus\GdipDrawPath", "Ptr", DG, "Ptr", pen, "Ptr", path)
+        DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    }
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+}
+
+; кисть-полоса: прозрачно -> col -> прозрачно; полоса в доле pc длины градиента, полуширина hw; ang - наклон
+BandBrush(rx, ry, rw, rh, col, ang, pc, hw) {
+    rc := Buffer(16), br := 0, f := Buffer(20), ps := Buffer(20)
+    NumPut("Float", rx, "Float", ry, "Float", rw, "Float", rh, rc)
+    DllCall("gdiplus\GdipCreateLineBrushFromRectWithAngle", "Ptr", rc, "UInt", col & 0xFFFFFF, "UInt", col
+        , "Float", ang, "Int", 0, "Int", 3, "Ptr*", &br)
+    NumPut("Float", 0, "Float", 0, "Float", 1, "Float", 0, "Float", 0, f)
+    NumPut("Float", 0, "Float", pc - hw, "Float", pc, "Float", pc + hw, "Float", 1, ps)
+    DllCall("gdiplus\GdipSetLineBlend", "Ptr", br, "Ptr", f, "Ptr", ps, "Int", 5)
+    return br
+}
+
+; ---------- вспышки: искорки от клика на панели и от комбо в игре (у курсора) ----------
+; s - тема (0 нет, 1 зима, 2 весна, 3 лето, 4 осень, 5 тянки); sc - размер/разлёт
+MakeBurst(arr, x, y, s, n, sc := 1) {
+    t0 := A_TickCount
+    while (arr.Length > 90)                        ; тыкают без остановки - старые уходят
+        arr.RemoveAt(1)
+    arr.Push({ring: true, x: x, y: y, t0: t0, life: 460, r: 22 * sc
+        , c: [ACC_L, "DDF0FF", "F9A8D4", "FFD166", "FB923C", "F472B6"][s + 1]})
+    Loop n {
+        an := (A_Index / n) * 6.2832 + Random(-0.35, 0.35), sp := Random(50.0, 120.0) * sc
+        b := {ring: false, x: x, y: y, vx: Cos(an) * sp, vy: Sin(an) * sp - 24 * sc, t0: t0, life: Random(560, 860)
+            , rot: Random(0.0, 360.0), vr: Random(-280.0, 280.0), g: 95 * sc}
+        switch s {
+            case 5:
+                if (Random(1, 100) <= 60)
+                    b.k := "heart", b.r := Random(2.6, 3.8) * sc, b.c := ["F9A8D4", "F472B6", "E879F9", ACC_L][Random(1, 4)]
+                else
+                    b.k := "star", b.r := Random(2.6, 3.8) * sc, b.c := ["FFFFFF", "FDE68A", "FBCFE8"][Random(1, 3)]
+            case 1:
+                if (Random(1, 100) <= 55)
+                    b.k := "flake", b.r := Random(2.8, 4.2) * sc, b.c := ["FFFFFF", "DDF0FF"][Random(1, 2)]
+                else
+                    b.k := "dot", b.r := Random(1.0, 1.8) * sc, b.c := "FFFFFF"
+            case 2:
+                b.k := "petal", b.r := Random(2.8, 4.2) * sc, b.c := ["FBCFE8", "F9A8D4", "FFE4F1", "F472B6"][Random(1, 4)]
+            case 3:
+                b.k := (Random(1, 100) <= 60) ? "star" : "dot", b.r := ((b.k = "star") ? Random(2.4, 3.6) : Random(1.0, 1.8)) * sc
+                b.c := ["FFE08A", "FFD166", "FFF3C4"][Random(1, 3)]
+            case 4:
+                b.k := "leaf", b.r := Random(3.6, 5.4) * sc, b.c := ["F97316", "EA580C", "DC2626", "EAB308", "B45309"][Random(1, 5)]
+                b.g := 60 * sc
+            default:
+                b.k := (Random(1, 100) <= 65) ? "star" : "dot", b.r := ((b.k = "star") ? Random(2.4, 3.6) : Random(1.0, 1.8)) * sc
+                b.c := [ACC_L, "FFFFFF", ACC_HI][Random(1, 3)]
+        }
+        arr.Push(b)
+    }
+}
+
+; рисует и убирает отжившие; положение считается от времени (без шагов) - не зависит от частоты кадров
+DrawBursts(arr) {
+    now := A_TickCount, i := arr.Length
+    while (i >= 1) {
+        b := arr[i], el := now - b.t0
+        if (el >= b.life) {
+            arr.RemoveAt(i--)
+            continue
+        }
+        i--
+        k := el / b.life
+        if b.ring {
+            d := b.r * 2 * (0.25 + 0.75 * (1 - (1 - k) ** 3))
+            EllipseLine(b.x - d / 2, b.y - d / 2, d, d, ARGB(b.c, 190 * (1 - k) ** 1.6), 0.5 + 1.6 * (1 - k))
+            continue
+        }
+        ts := el / 1000, f := (1 - Exp(-3.4 * ts)) / 3.4
+        x := b.x + b.vx * f, y := b.y + b.vy * f + 0.5 * b.g * ts * ts
+        a := (1 - k) ** 1.15, r := b.r * ((k < 0.12) ? 0.45 + 0.55 * k / 0.12 : 1)
+        switch b.k {
+            case "heart":
+                rs := RotBegin(x, y, Sin(ts * 9) * 22)
+                Heart(0, 0, r, ARGB(b.c, 235 * a))
+                RotEnd(rs)
+            case "star":
+                Star4(x, y, r * (0.7 + 0.3 * Abs(Sin(ts * 15 + b.rot))), ARGB(b.c, 245 * a))
+            case "flake":
+                Crystal(x, y, r, b.rot + b.vr * ts, ARGB(b.c, 240 * a))
+            case "petal":
+                rs := RotBegin(x, y, b.rot + b.vr * ts, 0.55 + 0.45 * Abs(Cos(ts * 6)))
+                Ellipse(-r, -r * 0.55, r * 2, r * 1.1, ARGB(b.c, 230 * a))
+                RotEnd(rs)
+            case "leaf":
+                Leaf(x, y, r, b.rot + b.vr * ts, b.c, Cos(ts * 7), a)
+            default:
+                Ellipse(x - r, y - r, r * 2, r * 2, ARGB(b.c, 235 * a))
+        }
+    }
+}
+
+; снежинка-кристалл: шесть лучей с веточками (одним пером)
+Crystal(x, y, r, ang, col) {
+    rs := RotBegin(x, y, ang), pen := 0
+    DllCall("gdiplus\GdipCreatePen1", "UInt", col, "Float", Max(0.45, r * 0.17), "Int", 0, "Ptr*", &pen)
+    DllCall("gdiplus\GdipSetPenLineCap197819", "Ptr", pen, "Int", 2, "Int", 2, "Int", 0)    ; круглые концы
+    Loop 6 {
+        an := A_Index * 1.0472, cx := Cos(an), sy := Sin(an)
+        DllCall("gdiplus\GdipDrawLine", "Ptr", DG, "Ptr", pen, "Float", 0, "Float", 0, "Float", cx * r, "Float", sy * r)
+        if (r >= 2.6) {                            ; веточки - только у крупных
+            bx := cx * r * 0.58, by := sy * r * 0.58
+            for d in [0.7854, -0.7854] {
+                a2 := an + d
+                DllCall("gdiplus\GdipDrawLine", "Ptr", DG, "Ptr", pen, "Float", bx, "Float", by
+                    , "Float", bx + Cos(a2) * r * 0.32, "Float", by + Sin(a2) * r * 0.32)
+            }
+        }
+    }
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+    RotEnd(rs)
+}
+
+; ветер: плавно меняется сам, частицы на панели и в игре сносит то влево, то вправо
+Wind() => Sin(A_TickCount / 4700) * 0.65 + Sin(A_TickCount / 1900 + 1.3) * 0.35
+WindK(s) => [14, 11, 5, 15, 9][s]
 
 ; ---------- поиск (строка под названием, слева вверху) ----------
 ; Ищет по списку пунктов (название + слова-подсказки + где лежит); клик/Enter - открывает нужную вкладку,
@@ -2885,6 +3068,8 @@ SearchIdx() {
         SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 3, "ВИД", "gamefxsea", ST "Вид"),
         SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 3, "ВИД", "gamefxsea", ST "Вид"),
         SItem("Сколько визуалов", "мало средне много снег", 3, "ВИД", "gamefxamt", ST "Вид"),
+        SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 3, "ВИД", "gburst", ST "Вид"),
+        SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 3, "ОФОРМЛЕНИЕ", "lively", ST "Оформление"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
         SItem("Что нового", "обновления список изменений версия", 3, "О POMITRAP", "news", ST "О PomiTrap"),
         SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMITRAP", "tour", ST "О PomiTrap"),
@@ -4426,8 +4611,10 @@ NewPart(top := false, W := 0, H := 0, s := -1, girlPct := 0) {   ; падающ�
         s := partsSea
     p := {ph: Random(0.0, 6.28), sp: Random(0.5, 1.5), rot: Random(0.0, 360.0)}
     p.x := Random(0.0, W), p.y := Random(0.0, H)
-    if (s = 1) {                                       ; снежинка
+    if (s = 1) {                                       ; снежинка: точка или (каждая ~5-я) кристалл с лучами
         p.r := Random(0.7, 2.4), p.v := 9 + p.r * 10, p.sw := Random(3.0, 9.0)
+        if (Random(1, 100) <= 22)
+            p.cry := true, p.r := Random(2.4, 3.8), p.v := 10 + p.r * 5, p.vr := Random(20.0, 70.0) * (Random(0, 1) ? 1 : -1)
     } else if (s = 2) {                                ; лепесток сакуры
         p.r := Random(2.5, 5.0), p.v := Random(14.0, 30.0), p.sw := Random(6.0, 14.0)
         p.vr := Random(40.0, 120.0) * (Random(0, 1) ? 1 : -1)
@@ -4447,6 +4634,8 @@ NewPart(top := false, W := 0, H := 0, s := -1, girlPct := 0) {   ; падающ�
         p.vr := Random(60.0, 160.0) * (Random(0, 1) ? 1 : -1)
         p.c := ["F97316", "EA580C", "DC2626", "EAB308", "B45309"][Random(1, 5)]
     }
+    if (!p.HasOwnProp("girl") && Random(1, 100) <= 13)   ; ближний слой: крупнее, быстрее, полупрозрачные - объём
+        p.r *= 1.75, p.v *= 1.55, p.sw *= 1.4, p.al := 0.5
     if top
         p.y := (p.v > 0) ? Random(-16.0, -6.0) - (p.HasOwnProp("girl") ? p.r * 2 : 0) : H + Random(4.0, 14.0)
     p.x += sx0, p.y += sy0
@@ -4461,9 +4650,15 @@ InitParts() {
 }
 
 StepParts(dt) {
+    wd := Wind() * WindK(partsSea) * dt / 1000
     for i, p in FLAKES {
         p.y += p.v * dt / 1000
         p.ph += p.sp * dt / 1000
+        p.x += wd * (p.HasOwnProp("al") ? 1.6 : 1)
+        if (p.x < FX0 - 24)                            ; снесло ветром за край - заходит с другой стороны
+            p.x += FW + 48
+        else if (p.x > FX0 + FW + 24)
+            p.x -= FW + 48
         if p.HasOwnProp("vr")
             p.rot += p.vr * dt / 1000
         if ((p.v > 0 && p.y > FY0 + FH + 12) || (p.v < 0 && p.y < FY0 - 12))
@@ -4487,27 +4682,39 @@ DrawParts() {
 ; одна частица сезона s; ov - на слое поверх игры (тянки - из своих заготовок, без ZK панели)
 DrawPart(p, s, ov := false) {
         px := p.x + Sin(p.ph) * p.sw
-        if (s = 1)
-            Ellipse(px, p.y, p.r * 2, p.r * 2, ARGB("FFFFFF", 60 + 90 * p.r / 2.4))
-        else if (s = 2) {
+        al := p.HasOwnProp("al") ? p.al : 1               ; ближний слой - полупрозрачный
+        if (s = 1) {
+            tw := 0.72 + 0.28 * Sin(p.ph * 2.3)            ; снег чуть мерцает
+            if p.HasOwnProp("cry")
+                Crystal(px + p.r, p.y + p.r, p.r, p.rot, ARGB("FFFFFF", 225 * al * tw))
+            else {
+                if (p.r > 1.7)                              ; крупные - с мягким ореолом
+                    Ellipse(px - p.r, p.y - p.r, p.r * 4, p.r * 4, ARGB("DDF0FF", 24 * al))
+                Ellipse(px, p.y, p.r * 2, p.r * 2, ARGB("FFFFFF", (60 + 90 * Min(p.r, 2.4) / 2.4) * al * tw))
+            }
+        } else if (s = 2) {
             rs := RotBegin(px, p.y, p.rot, 0.55 + 0.45 * Abs(Cos(p.ph * 1.3)))
-            Ellipse(-p.r, -p.r * 0.55, p.r * 2, p.r * 1.1, ARGB(p.c, 215))
+            Ellipse(-p.r, -p.r * 0.55, p.r * 2, p.r * 1.1, ARGB(p.c, 215 * al))
+            Ellipse(-p.r * 0.7, -p.r * 0.4, p.r * 0.95, p.r * 0.45, ARGB("FFFFFF", 80 * al))   ; блик на лепестке
             RotEnd(rs)
         } else if (s = 3) {
             a := 0.35 + 0.65 * (0.5 + 0.5 * Sin(p.ph * 3))
-            Ellipse(px - p.r * 2.2, p.y - p.r * 2.2, p.r * 4.4, p.r * 4.4, ARGB(p.c, 45 * a))
-            Ellipse(px - p.r, p.y - p.r, p.r * 2, p.r * 2, ARGB(p.c, 230 * a))
+            Ellipse(px - p.r * 2.2, p.y - p.r * 2.2, p.r * 4.4, p.r * 4.4, ARGB(p.c, 45 * a * al))
+            Ellipse(px - p.r, p.y - p.r, p.r * 2, p.r * 2, ARGB(p.c, 230 * a * al))
+            if (a > 0.86)                                   ; на пике мерцания - лучики
+                Star4(px, p.y, p.r * 3.4, ARGB("FFF8E1", 200 * (a - 0.86) / 0.14 * al))
         } else if (s = 5) {
             if p.HasOwnProp("girl")
                 ov ? OvTyan(p.girl, px, p.y, p.r * 2, Sin(p.ph * 1.2) * 25) : Tyan(p.girl, px, p.y, p.r * 2, Sin(p.ph * 1.2) * 25)
             else if p.heart {
+                Ellipse(px - p.r * 1.7, p.y - p.r * 1.7, p.r * 3.4, p.r * 3.4, ARGB(p.c, 30 * al))   ; мягкое свечение
                 rs := RotBegin(px, p.y, Sin(p.ph * 1.4) * 22)
-                Heart(0, 0, p.r, ARGB(p.c, 225))
+                Heart(0, 0, p.r * (0.92 + 0.08 * Sin(p.ph * 4)), ARGB(p.c, 225 * al))           ; чуть "бьётся"
                 RotEnd(rs)
             } else
-                Star4(px, p.y, p.r * (0.6 + 0.4 * Abs(Sin(p.ph * 2.5))), ARGB(p.c, 120 + 120 * Abs(Sin(p.ph * 2.5))))
+                Star4(px, p.y, p.r * (0.6 + 0.4 * Abs(Sin(p.ph * 2.5))), ARGB(p.c, (120 + 120 * Abs(Sin(p.ph * 2.5))) * al))
         } else
-            Leaf(px, p.y, p.r, p.rot, p.c, Cos(p.ph * 1.7))   ; переворачивается, пока падает
+            Leaf(px, p.y, p.r, p.rot, p.c, Cos(p.ph * 1.7), al)   ; переворачивается, пока падает
 }
 
 ; ---------- визуалы в игре: снег / сакура / искорки / листья / тянки поверх окна Roblox ----------
@@ -4524,7 +4731,25 @@ if (OVL_AMT < 1 || OVL_AMT > 3)
 global OVL_SEA := IniInt("Main", "GameFxSea", SEASON ? SEASON : 5)
 if (OVL_SEA < 1 || OVL_SEA > 5)
     OVL_SEA := 5
-global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: []}
+global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: [], bursts: [], breq: 0}
+; «Вспышка при комбо»: сработало комбо - у курсора в игре разлетаются частицы темы (Main/GameBurst)
+global GBURST := (IniRead(INI, "Main", "GameBurst", 1) != "0")
+; «Живая панель»: бегущий свет по рамке, блики, искорки от кликов (Main/Lively)
+global LIVELY := (IniRead(INI, "Main", "Lively", 1) != "0")
+global BURSTS := []                                        ; искорки от кликов на панели
+
+ToggleLively() {
+    global LIVELY := !LIVELY
+    try IniWrite LIVELY ? 1 : 0, INI, "Main", "Lively"
+    Tip(LIVELY ? "Живая панель: свет по рамке, блики и искорки" : "Живая панель выключена")
+    Invalidate()
+}
+ToggleGBurst() {
+    global GBURST := !GBURST
+    try IniWrite GBURST ? 1 : 0, INI, "Main", "GameBurst"
+    Tip(GBURST ? "Вспышка при комбо включена" : "Вспышка при комбо выключена")
+    Invalidate()
+}
 
 OvK() => A_ScreenDPI / 96 * 1.7                ; единица частиц на экране игры (крупнее, чем на панели)
 
@@ -4605,13 +4830,29 @@ OvTick() {
     t := A_TickCount, dt := OV.last ? Min(t - OV.last, 100) : 33
     OV.last := t
     k := OvK(), uw := w / k, uh := h / k            ; (в AHK W и w - одна переменная!)
+    wd := Wind() * WindK(s) * dt / 1000
     for i, p in OV.parts {
         p.y += p.v * dt / 1000
         p.ph += p.sp * dt / 1000
+        p.x += wd * (p.HasOwnProp("al") ? 1.6 : 1)
+        if (p.x < -30)
+            p.x += uw + 60
+        else if (p.x > uw + 30)
+            p.x -= uw + 60
         if p.HasOwnProp("vr")
             p.rot += p.vr * dt / 1000
         if ((p.v > 0 && p.y > uh + 30) || (p.v < 0 && p.y < -30))
             OV.parts[i] := OvPart(true, uw, uh, s)
+    }
+    if (OV.breq && A_TickCount - OV.breq > 500)     ; комбо было, пока игра была не впереди - не в счёт
+        OV.breq := 0
+    if OV.breq {                                    ; сработало комбо - вспышка у курсора
+        OV.breq := 0, cp := Buffer(8)
+        DllCall("GetCursorPos", "Ptr", cp)
+        cx := NumGet(cp, 0, "Int") - x, cy := NumGet(cp, 4, "Int") - y
+        if (cx < 0 || cy < 0 || cx >= w || cy >= h)  ; курсор вне игры - по центру экрана
+            cx := w / 2, cy := h / 2
+        MakeBurst(OV.bursts, cx / k, cy / k, s, 14, 1.25)
     }
     sv := DG
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", OV.g, "UInt", 0)
@@ -4620,6 +4861,10 @@ OvTick() {
     for p in OV.parts {
         DG := OV.g
         DrawPart(p, s, true)
+    }
+    if OV.bursts.Length {
+        DG := OV.g
+        DrawBursts(OV.bursts)
     }
     DG := sv
     pt := Buffer(8), sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4)
@@ -4630,7 +4875,7 @@ OvTick() {
         ovG.Show("NA")
         OV.shown := true
     }
-    SetTimer OvTick, 20                             ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр
+    SetTimer OvTick, OV.bursts.Length ? 10 : 20     ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр; вспышка - 64
 }
 
 ; тянка для слоя в игре: заранее уменьшенные копии (64 пикс.) - рисовать каждый кадр дёшево
@@ -4699,13 +4944,13 @@ RotEnd(st) {
 }
 
 ; лист: вытянутый с острыми концами, черенок и прожилка
-Leaf(x, y, r, ang, col, sx := 1) {
+Leaf(x, y, r, ang, col, sx := 1, al := 1) {
     if !Vis(y - r, 2 * r)
         return
     rs := RotBegin(x, y, ang, sx)
-    FillCurve([[-r, 0], [-r * 0.15, -r * 0.55], [r, 0], [-r * 0.15, r * 0.55]], ARGB(col, 235))
-    Line(-r * 0.85, 0, r * 0.8, 0, ARGB(MixColor(col, "000000", 0.35), 160), 0.7)
-    Line(-r * 1.45, 0.3, -r * 0.9, 0, ARGB("7C4A1E", 220), 0.9)
+    FillCurve([[-r, 0], [-r * 0.15, -r * 0.55], [r, 0], [-r * 0.15, r * 0.55]], ARGB(col, 235 * al))
+    Line(-r * 0.85, 0, r * 0.8, 0, ARGB(MixColor(col, "000000", 0.35), 160 * al), 0.7)
+    Line(-r * 1.45, 0.3, -r * 0.9, 0, ARGB("7C4A1E", 220 * al), 0.9)
     RotEnd(rs)
 }
 
@@ -5020,6 +5265,10 @@ UiDown(wParam, lParam, msg, hwnd) {
         return 0
     }
     pressId := ht.id
+    if LIVELY {                                    ; искорки от клика по кнопке (тема - как у украшений окна)
+        MakeBurst(BURSTS, ux, uy, Sea(), 10, 0.95)
+        EnsureFrame()
+    }
     return 0
 }
 
@@ -6224,6 +6473,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [51, "PomiTrap ожил: по рамке бегут огоньки, по названию и кнопке вкл/выкл скользят блики, от кликов разлетаются искорки (Настройки → «Живая панель»). Снег теперь с кристаллами-снежинками, у сердечек свечение, у частиц есть объём и ветер — и на панели, и в игре. Сработало комбо — у курсора в Roblox вспышка по теме (Настройки → «Вид» → «Вспышка при комбо»)"],
     [50, "Ярлык на рабочем столе и в «Пуске» теперь сам меняет картинку на новую аву (раньше Windows показывал старую)"],
     [49, "Новая ава PomiTrap — в шапке, в трее и на ярлыке"],
     [48, "pomimakro теперь называется PomiTrap — в панели, во «Флагах» (Через: PomiTrap), на ярлыках. Ключ, бинды и настройки — те же, коды биндов со старым названием тоже вставляются"],
