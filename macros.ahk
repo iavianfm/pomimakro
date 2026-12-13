@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 36    ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 37   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -2814,12 +2814,15 @@ SearchIdx() {
         SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMIMAKRO", "tour", ST "О pomimakro"),
         SItem("Проверить обновления", "обновить новая версия", 3, "О POMIMAKRO", "upd", ST "О pomimakro"),
         SItem("Ключ и лицензия", "ключ доступ проба купить версия", 3, "О POMIMAKRO", "", ST "О pomimakro"),
-        SItem("FastFlags", "фаст флаги fflag fastflags fishstrap bloxstrap фиштрап блокстрап json графика", 4, "ФЛАГИ", "", "Флаги"),
-        SItem("Запустить Roblox с флагами", "играть запуск старт роблокс blox fruits", 4, "ЗАПУСК ROBLOX", "ffplay", "Флаги › Запуск Roblox"),
-        SItem("Через что запускать", "fishstrap bloxstrap фиштрап блокстрап лаунчер", 4, "ЗАПУСК ROBLOX", "ffvia", "Флаги › Запуск Roblox"),
-        SItem("Добавить флаг", "новый фаст флаг fflag", 4, "ФЛАГИ", "fld_n", "Флаги"),
-        SItem("Вставить JSON флагов", "импорт буфер фаст флаги", 4, "ФЛАГИ", "ffpaste", "Флаги"),
-        SItem("Скопировать JSON флагов", "экспорт поделиться фаст флаги", 4, "ФЛАГИ", "ffcopy", "Флаги"),
+        SItem("Играть (запустить Roblox)", "запуск старт роблокс blox fruits флаги", 4, "ЗАПУСК ROBLOX", "ffplay", "Флаги"),
+        SItem("Рендер", "vulkan directx opengl d3d11 вулкан графика", 4, "ГРАФИКА", "ffg_rend", "Флаги › Графика"),
+        SItem("Сглаживание", "msaa края лесенка fps графика", 4, "ГРАФИКА", "ffg_msaa", "Флаги › Графика"),
+        SItem("Текстуры", "качество текстур лаги память графика", 4, "ГРАФИКА", "ffg_tex", "Флаги › Графика"),
+        SItem("Без травы", "трава fps графика", 4, "ГРАФИКА", "ffg_grass", "Флаги › Графика"),
+        SItem("Серое небо", "небо скайбокс графика", 4, "ГРАФИКА", "ffg_sky", "Флаги › Графика"),
+        SItem("Застывший свет", "тени освещение лаги графика", 4, "ГРАФИКА", "ffg_vox", "Флаги › Графика"),
+        SItem("Полный экран по Alt+Enter", "фулскрин полноэкранный", 4, "ГРАФИКА", "ffg_fs", "Флаги › Графика"),
+        SItem("Редактор флагов", "fastflags фаст флаги fflag json fishstrap bloxstrap фиштрап блокстрап вставить скопировать", 4, "РЕДАКТОР ФЛАГОВ", "ffed", "Флаги"),
         SItem("Сбросить бинды", "по умолчанию сброс", 3, "О POMIMAKRO", "reset", ST "в самом низу"),
         SItem("Выйти из pomimakro", "закрыть выход", 3, "О POMIMAKRO", "quit", ST "в самом низу")
     ]
@@ -3020,6 +3023,7 @@ global FF := [], FF_LOADED := false, FF_MSG := "", FF_MSGT := 0
 global FF_PLACE := IniInt("FF", "Place", 1), FF_PID := IniRead(INI, "FF", "PlaceId", "")
 if (FF_PLACE < 1 || FF_PLACE > 3)
     FF_PLACE := 1
+global ffEditorOpen := false                       ; "Редактор флагов" (весь список) - свёрнут, пока не откроют
 global ffEdit := "", ffBuf := "", ffQ := "", ffNewN := "", ffNewV := "", ffRestartT := 0, ffClearT := 0
 global FF_BLOX := "2753915549"                     ; Blox Fruits
 global FF_VIA := IniRead(INI, "FF", "Via", "")      ; Fishstrap / Bloxstrap / Roblox ("" - первый, что есть)
@@ -3369,46 +3373,156 @@ FFField(key, x, y, w, h, val, ph, hint) {
     AddHit(x, y, w, h, id, FFStartEdit.Bind(key, (key = "q") ? ffQ : val), hint)
 }
 
+; Простые настройки графики - как страница Fast Flags в Fishstrap: у строки свои флаги,
+; у каждого варианта - их значения ("" - флага нет). Первый вариант "Авто" убирает флаги строки.
+FF_GFX() {
+    static g := 0
+    if g
+        return g
+    g := [
+        {id: "rend", t: "Рендер", s: "чем рисуется игра", labels: ["Авто", "DirectX 11", "Vulkan", "OpenGL"]
+            , keys: ["FFlagDebugGraphicsPreferD3D11", "FFlagDebugGraphicsPreferVulkan", "FFlagDebugGraphicsPreferOpenGL"]
+            , vals: [["", "", ""], ["True", "", ""], ["", "True", ""], ["", "", "True"]]},
+        {id: "msaa", t: "Сглаживание", s: "выкл — больше FPS", labels: ["Авто", "Выкл", "2x", "4x"]
+            , keys: ["FIntDebugForceMSAASamples"], vals: [[""], ["1"], ["2"], ["4"]]},
+        {id: "tex", t: "Текстуры", s: "ниже — меньше лагов", labels: ["Авто", "Низкие", "Средние", "Высокие"]
+            , keys: ["DFFlagTextureQualityOverrideEnabled", "DFIntTextureQualityOverride"]
+            , vals: [["", ""], ["True", "0"], ["True", "2"], ["True", "3"]]}]
+    return g
+}
+FF_TOG() {
+    static g := 0
+    if g
+        return g
+    g := [
+        {id: "grass", t: "Без травы", s: "трава не рисуется — больше FPS"
+            , keys: ["FIntFRMMinGrassDistance", "FIntFRMMaxGrassDistance", "FIntGrassMovementReducedMotionFactor"], on: ["0", "0", "0"]},
+        {id: "sky", t: "Серое небо", s: "простое небо вместо картинки", keys: ["FFlagDebugSkyGray"], on: ["True"]},
+        {id: "vox", t: "Застывший свет", s: "свет и тени не пересчитываются — меньше лагов", keys: ["DFFlagDebugPauseVoxelizer"], on: ["True"]},
+        {id: "fs", t: "Полный экран по Alt+Enter", s: "настоящий полноэкранный режим", keys: ["FFlagHandleAltEnterFullscreenManually"], on: ["False"]}]
+    return g
+}
+FFGet(k) => (i := FFFind(k)) ? FF[i][2] : ""
+FFOptCur(o) {                                      ; какой вариант сейчас стоит (0 - флаги заданы вручную иначе)
+    for j, vs in o.vals {
+        ok := true
+        for n, k in o.keys
+            if (FFGet(k) != vs[n]) {
+                ok := false
+                break
+            }
+        if ok
+            return j
+    }
+    return 0
+}
+FFPut(keys, vals) {                                ; "" - убрать флаг
+    for n, k in keys
+        if (vals[n] = "") {
+            if (i := FFFind(k))
+                FF.RemoveAt(i)
+        } else
+            FFMerge([[k, vals[n]]])
+}
+FFAfter() => ProcessExist("RobloxPlayerBeta.exe") ? "перезапусти Roblox, чтобы применилось" : "применится при запуске Roblox"
+FFOptSet(o, j) {
+    FFBlur()
+    FFPut(o.keys, o.vals[j])
+    if FFSave()
+        FFMsg(o.t ": " o.labels[j] " · " FFAfter())
+}
+FFTogOn(o) {
+    for n, k in o.keys
+        if (FFGet(k) != o.on[n])
+            return false
+    return true
+}
+FFTogFlip(o) {
+    FFBlur()
+    on := FFTogOn(o), empty := []
+    for k in o.keys
+        empty.Push("")
+    FFPut(o.keys, on ? empty : o.on)
+    if FFSave()
+        FFMsg(o.t (on ? " — выкл" : " — вкл") " · " FFAfter())
+}
+FFToggleEditor() {
+    global ffEditorOpen := !ffEditorOpen
+    FFBlur()
+    Invalidate()
+}
+
 DrawFlags(y) {
     if !FF_LOADED
         FFLoad()
-    x := 14, w := 344, av := FFAvail(), L := FFCur()
+    x := 14, w := 344, L := FFCur()
 
-    y := Section("ЗАПУСК ROBLOX", y)
+    ; --- играть ---
     pc := (FF_PLACE = 3) ? 40 : 0
-    ch := 44 + 44 + pc + 52 + 26
+    ch := 44 + pc + 56
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 29)
+    Anchor("ЗАПУСК ROBLOX", y, ch)
     ry := y + 2
-    names := [], cur := 0
-    for i, a in av
-        names.Push(a.name), cur := (a.name = L.name) ? i : cur
-    Txt("Через", x + 16, ry, 90, 44, ARGB(TEXT1), 12.5)
-    Seg("ffvia", x + w - 14 - 226, ry + 8, 226, 28, names, cur, (j) => FFSetVia(av[j].name)
-        , "Fishstrap / Bloxstrap — флаги в их папке, они сами кладут их в игру · Roblox — без лаунчера")
-    ry += 44
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Куда", x + 16, ry, 90, 44, ARGB(TEXT1), 12.5)
-    Seg("ffplace", x + w - 14 - 226, ry + 8, 226, 28, ["Меню", "Blox Fruits", "Свой id"], FF_PLACE, (j) => FFSetPlace(j)
+    Txt("Куда зайти", x + 16, ry, 110, 44, ARGB(TEXT1), 12.5)
+    Seg("ffplace", x + w - 14 - 210, ry + 8, 210, 28, ["Меню", "Blox Fruits", "Свой id"], FF_PLACE, (j) => FFSetPlace(j)
         , "Меню — просто открыть Roblox · Blox Fruits — сразу в игру · Свой id — в любую игру по номеру")
     ry += 44
     if (FF_PLACE = 3) {
         Txt("id игры", x + 16, ry, 100, 32, ARGB(TEXT2), 11.5)
-        FFField("pid", x + w - 14 - 226, ry, 226, 32, FF_PID, "число из ссылки на игру"
+        FFField("pid", x + w - 14 - 210, ry, 210, 32, FF_PID, "число из ссылки на игру"
             , "roblox.com/games/ЭТО_ЧИСЛО/… · клик — вписать")
         ry += 40
     }
     restart := ffRestartT && (A_TickCount - ffRestartT < 4000)
-    Btn("ffplay", x + 14, ry + 4, w - 28, 40, restart ? "Перезапустить Roblox с флагами" : "Играть с флагами"
-        , () => FFPlay(), "Сохранить флаги и запустить Roblox" ((L.exe != "") ? " через " L.name : ""), "primary")
-    ry += 52
-    note := (L.name = "Roblox" && !FFRbExe()) ? "Roblox без лаунчера не найден на этом ПК"
-        : "Roblox берёт только разрешённые флаги (графика)"
-    Txt(note, x + 12, ry - 4, w - 24, 22, ARGB(TEXT3), 10.5, 0, 1)
+    Btn("ffplay", x + 14, ry + 4, w - 28, 42, restart ? "Перезапустить Roblox" : "Играть"
+        , () => FFPlay(), "Запустить Roblox с этими настройками" ((L.exe != "") ? " (через " L.name ")" : ""), "primary")
     y += ch + 18
 
-    y := Section("ФЛАГИ", y)
-    Txt(FF.Length ? FF.Length " шт." : "", x + w - 120, y - 24, 116, 18, ARGB(TEXT3), 10.5, 0, 2)
+    ; --- графика: как страница Fast Flags в Fishstrap ---
+    y := Section("ГРАФИКА", y)
+    gfx := FF_GFX(), tg := FF_TOG()
+    ch := gfx.Length * 64 + tg.Length * 52 + 4
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 31)
+    ry := y + 2
+    for i, o in gfx {
+        if (i > 1)
+            Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+        Txt(o.t, x + 16, ry + 6, 150, 20, ARGB(TEXT1), 12.5)
+        Txt(o.s, x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
+        Seg("ffg_" o.id, x + 14, ry + 30, w - 28, 28, o.labels, FFOptCur(o), FFOptSet.Bind(o), o.t ": " o.s)
+        ry += 64
+    }
+    for o in tg {
+        Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+        Txt(o.t, x + 16, ry + 8, 250, 20, ARGB(TEXT1), 12.5)
+        Txt(o.s, x + 16, ry + 27, 270, 16, ARGB(TEXT3), 10.5)
+        Toggle("ffg_" o.id, x + w - 14 - 40, ry + 15, FFTogOn(o), FFTogFlip.Bind(o), o.t ": " o.s)
+        ry += 52
+    }
+    y += ch + 6
+    Txt("Сохраняется сразу · в игре — после перезапуска Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
+    y += 18 + 18
+
+    ; --- все флаги списком (для тех, кто знает, что делает) ---
+    y := Section("РЕДАКТОР ФЛАГОВ", y)
+    Btn("ffed", x, y, w, 36, ffEditorOpen ? "Скрыть редактор" : "Открыть редактор  ·  флагов: " FF.Length
+        , () => FFToggleEditor(), "Все флаги списком — как «Fast Flag Editor» в Fishstrap")
+    y += 36
+    if !ffEditorOpen
+        return y
+    y += 12
+    av := FFAvail()
+    if (av.Length > 1) {                           ; есть Fishstrap/Bloxstrap - можно выбрать, куда писать
+        names := [], cur := 0
+        for i, a in av
+            names.Push(a.name), cur := (a.name = L.name) ? i : cur
+        Txt("Флаги хранит", x + 4, y, 120, 28, ARGB(TEXT2), 11.5)
+        Seg("ffvia", x + w - 226, y, 226, 28, names, cur, (j) => FFSetVia(av[j].name)
+            , "Fishstrap / Bloxstrap — флаги в их папке, запуск через них · Roblox — без лаунчера")
+        y += 28 + 10
+    }
     bw := (w - 16) / 3
     Btn("ffpaste", x, y, bw, 34, "Вставить JSON", () => FFPaste(), "Взять флаги из скопированного JSON (как «Импорт JSON» в Fishstrap)")
     Btn("ffcopy", x + bw + 8, y, bw, 34, "Копировать", () => FFCopy(), "Все флаги — в буфер обмена JSON-ом")
@@ -3452,10 +3566,7 @@ DrawFlags(y) {
         }
         ry += rh
     }
-    y += ch + 8
-    Txt((L.exe != "") ? "Сохраняется сразу · " L.name " возьмёт флаги при запуске Roblox"
-        : "Сохраняется сразу · флаги кладутся в папку Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
-    return y + 18
+    return y + ch
 }
 
 ; ---------- времена года ----------
@@ -5275,6 +5386,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [37, "Вкладка «Флаги» стала проще, как в Fishstrap: кнопка «Играть» и понятные настройки графики — рендер, сглаживание, текстуры, без травы, серое небо. Весь список флагов — в «Редакторе флагов» внизу"],
     [36, "Новая вкладка «Флаги»: FastFlags как в Fishstrap — добавить, поменять, выключить, вставить JSON. Кнопка «Играть с флагами» сама запускает Roblox (через Fishstrap, Bloxstrap или напрямую) — можно сразу в Blox Fruits или в любую игру по id"],
     [35, "Поиск теперь строкой слева вверху, прямо под названием pomimakro: кликни и пиши (или Ctrl+F)"],
     [34, "Панель можно открыть на весь экран: кнопка ⛶ в шапке, F11 или двойной клик по шапке. Панель становится крупной по центру, фон и снег — на весь экран. Обратно — та же кнопка, F11 или Esc"],
