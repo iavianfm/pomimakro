@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 63 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 64 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -4759,7 +4759,7 @@ global OVL_SEA := IniInt("Main", "GameFxSea", SEASON ? SEASON : 5)
 if (OVL_SEA < 1 || OVL_SEA > 5)
     OVL_SEA := 5
 global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: [], bursts: [], breq: 0
-    , hop: 0, flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0}
+    , hop: 0, flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0, blink: 0, mb: false}
 ; «Живой экран в игре»: огоньки по краю экрана Roblox, падающие звёзды, искорки от своих кликов (Main/GameLively)
 global GLIVELY := (IniRead(INI, "Main", "GameLively", 1) != "0")
 ToggleGLively() {
@@ -4894,6 +4894,11 @@ OvTick() {
         }
         OV.hop := t                                 ; фигурка у хотбара подпрыгивает
     }
+    ; свой клик ЛКМ/ПКМ (физический, автокликер не считается) - фигурка моргает (v64)
+    mb := GetKeyState("LButton", "P") || GetKeyState("RButton", "P")
+    if (mb && !OV.mb)
+        OV.blink := t
+    OV.mb := mb
     if (OVL && GLIVELY)
         OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s)
     sv := DG
@@ -5023,6 +5028,11 @@ OvMascot(t, w, h) {
         case 4: MascotPumpkin(t)
         case 5: MascotIceCream(t)
     }
+    if ((MASCOT = 3 || MASCOT = 5) && OV.blink && (el := t - OV.blink) < 220) {   ; у сакуры и пломбира нет глаз - по клику мигают светом
+        a := 1 - el / 220
+        Ellipse(-30, -96, 60, 96, ARGB("FFFFFF", 60 * a))
+        Star4(MASCOT = 3 ? 14 : 9, MASCOT = 3 ? -84 : -80, 7 * a + 1, ARGB("FFFFFF", 240 * a))
+    }
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     switch MASCOT {                                  ; что вокруг (не качается вместе с фигуркой)
         case 1:                                      ; сердечки поднимаются у головы
@@ -5057,6 +5067,9 @@ OvMascot(t, w, h) {
             }
     }
 }
+
+; глаза закрыты: сами раз в period мс на dur мс, и ещё 150 мс после своего клика ЛКМ/ПКМ
+MascotBlink(t, period, dur) => (Mod(t, period) < dur) || (OV.blink && t - OV.blink < 150)
 
 ; тянка: одна из выбранных (на каждый запуск своя), картинка заранее уменьшена под рост
 MascotTyan(t, S) {
@@ -5149,8 +5162,8 @@ MascotGirl(t) {
     FillPoly([[19, -92], [17, -112], [6, -102]], hair), FillPoly([[16.5, -96], [15.5, -107], [9, -101]], pinkL)
     ; голова
     Ellipse(-19, -102, 38, 37, skin)
-    ; глаза (моргает раз в ~3,7 с)
-    if (Mod(t, 3700) < 130) {
+    ; глаза (моргает раз в ~3,7 с и на каждый клик)
+    if MascotBlink(t, 3700, 130) {
         Arc(-11, -82, 8, 5, 0, 180, dark, 1.3), Arc(3, -82, 8, 5, 0, 180, dark, 1.3)
     } else {
         for ex in [-7, 7] {
@@ -5232,7 +5245,7 @@ MascotSnowman(t) {
     coal := [ARGB("3A3A48"), ARGB("0F0F16"), 2]
     for yy in [-58, -49.5, -28, -17]                                   ; угольки
         FillCurve([[-1.8, yy - 1.4], [1.6, yy - 1.8], [2, yy + 1.2], [-1.2, yy + 1.8]], coal)
-    if (Mod(t, 4200) < 140) {                                          ; моргает
+    if MascotBlink(t, 4200, 140) {                                     ; моргает (и на каждый клик)
         Line(-5.5, -81, -2.3, -81, ARGB("1A1A24"), 1.1), Line(2.3, -81, 5.5, -81, ARGB("1A1A24"), 1.1)
     } else {
         Ellipse(-5.4, -82.6, 3, 3.2, coal), Ellipse(2.4, -82.6, 3, 3.2, coal)
@@ -5302,7 +5315,8 @@ MascotPumpkin(t) {
     Arc(-14, -42, 10, 41, 90, 180, ARGB("7C2D12", 110), 0.8), Arc(4, -42, 10, 41, 270, 180, ARGB("7C2D12", 110), 0.8)
     ; вырезанное лицо: край мякоти и свет изнутри
     glow := MixARGB(ARGB("F59E0B"), ARGB("FFF7D1"), fl * 0.7), rim := ARGB("FCD34D")
-    for F in [[[-13.5, -28], [-5, -28], [-9.2, -35]], [[5, -28], [13.5, -28], [9.2, -35]], [[-2, -23], [2, -23], [0, -26.5]]] {
+    ey := MascotBlink(t, 5200, 140) ? -29.6 : -35                     ; моргает: глаза-треугольники сплющиваются в щёлки
+    for F in [[[-13.5, -28], [-5, -28], [-9.2, ey]], [[5, -28], [13.5, -28], [9.2, ey]], [[-2, -23], [2, -23], [0, -26.5]]] {
         FillPoly(F, rim)
         mx := (F[1][1] + F[2][1] + F[3][1]) / 3, my := (F[1][2] + F[2][2] + F[3][2]) / 3, G := []
         for pt in F
@@ -6917,6 +6931,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [64, "Фигурка в игре моргает на каждый твой клик ЛКМ/ПКМ: тянка и снеговик закрывают глаза, тыква щурится, а сакура и пломбир мигают светом"],
     [63, "У кликов больше нет эффектов — ни в Roblox (ЛКМ/ПКМ), ни на панели. Вспышка осталась только на комбо"],
     [62, "От кликов меньше эффектов: в Roblox на ЛКМ/ПКМ — пара маленьких искорок без подсветки краёв экрана (она осталась только на комбо), на панели искорок тоже меньше"],
     [61, "Тянка в игре снова маленькая, в матроске и розовой юбке — как в версии 57. Остальные фигурки остались реалистичными"],
