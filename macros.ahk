@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 44   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 45   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1240,8 +1240,8 @@ if (SEASON < 0 || SEASON > 5)
 global partsSea := -1                                            ; для какого сезона сейчас частицы
 global TYAN_SEED := Random(1, 99999)                             ; раскладка тянок: новая при каждом запуске и по клику на "Тянки"
 global PIN := (IniRead(INI, "Main", "Pin", 0) = "1")             ; поверх всех окон
-global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги
-if (curTab < 1 || curTab > 4)
+global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги, 5 текст
+if (curTab < 1 || curTab > 5)
     curTab := 1
 global PANEL_H := IniInt("Main", "PanelH", 690)                  ; высота панели (тянется за уголок)
 
@@ -1263,13 +1263,13 @@ global DG := 0                                ; на чём сейчас рис�
 global uiReady := false, frameOn := false, lastFrame := 0
 global baseDirty := true, animBusy := false, needSurface := false, needBg := false
 global HITS := [], HITS_NEW := [], inContent := false, scrollNow := 0, contentH := 0
-global scrollTo := [0, 0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
+global scrollTo := [0, 0, 0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
 global mouseIn := false, mouseX := 0, mouseY := 0, hoverId := "", hoverHint := "", pressId := ""
 global gripY := "", gripH0 := 0
 ; поиск (строка под названием): строка запроса, выбранный результат, куда прыгнуть после смены вкладки;
 ; где что нарисовано на каждой вкладке (для прыжка): CTRLR - кнопки по id, ANCH - разделы и карточки
 global searchOpen := false, searchQ := "", searchSel := 1, searchJump := 0
-global CTRLR := [Map(), Map(), Map(), Map()], ANCH := [Map(), Map(), Map(), Map()], rTab := 1, secOpen := ""
+global CTRLR := [Map(), Map(), Map(), Map(), Map()], ANCH := [Map(), Map(), Map(), Map(), Map()], rTab := 1, secOpen := ""
 global hlT := 0, hlTab := 0, hlRect := 0, HL_MS := 2000
 global rbRunning := 0
 global histSpam := [], histClick := [], histCombo := [], lastSpam := 0, lastClick := 0, lastCombo := 0
@@ -1885,7 +1885,7 @@ RenderBase() {
     DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -scrollNow, "Int", 0)
     inContent := true
     y0 := VIEW_Y + 16                            ; запас сверху: украшения первой карточки (наклейка, шапка снега) не обрезаются
-    yEnd := (tab = 1) ? DrawBinds(y0) : (tab = 2) ? DrawMonitor(y0) : (tab = 4) ? DrawFlags(y0) : DrawSettings(y0)
+    yEnd := (tab = 1) ? DrawBinds(y0) : (tab = 2) ? DrawMonitor(y0) : (tab = 4) ? DrawFlags(y0) : (tab = 5) ? DrawFonts(y0) : DrawSettings(y0)
     inContent := false
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     if (secOpen != "" && ANCH[tab].Has(secOpen))      ; последний раздел - до конца вкладки
@@ -2035,23 +2035,31 @@ DrawMaster() {
 DrawTabs() {
     x := 14, y := 128, w := 344, h := 38
     Box(x, y, w, h, 12, ARGB(CARD, 190), ARGB("FFFFFF", 20), 1)
-    ; 4 вкладки; "Флаги" - четвёртой по счёту (номер 4), но на экране перед "Настройками"
-    order := [1, 2, 4, 3], tw := w / 4, pos := 1
-    for k, i in order
-        pos := (i = curTab) ? k : pos
-    px := Anim("tab", (pos - 1) * tw)
-    Box(x + px + 3, y + 3, tw - 6, h - 6, 9, [ARGB(ACCENT, 80), ARGB(ACCENT, 40), 1], ARGB(ACCENT, 170), 1)
-    tabs := [["Бинды", 0xE765], ["Монитор", 0xE9D9], ["Настройки", 0xE713], ["Флаги", 0xE7C1]]
+    ; 5 вкладок; номера по порядку появления (4 - "Флаги", 5 - "Текст"), на экране "Настройки" - последней.
+    ; Ширина - по длине названия (поровну не влезает "Настройки"), остаток делится поровну.
+    order := [1, 2, 4, 5, 3]
+    tabs := [["Бинды", 0xE765], ["Монитор", 0xE9D9], ["Настройки", 0xE713], ["Флаги", 0xE7C1], ["Текст", 0xE8D2]]
     hints := ["Кнопки, комбо, спам и автокликер", "Что сейчас происходит: скорость, график, счётчики"
-        , "Размер, цвет, фон, клавиши, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"]
+        , "Размер, цвет, фон, клавиши, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"
+        , "Шрифт для всего текста в Roblox — как у Minecraft, Starborn и других"]
+    need := [], sum := 0
+    for k, i in order
+        need.Push(TxtW(tabs[i][1], 10.5, 1) + 30), sum += need[k]
+    extra := Max(0, (w - sum) / order.Length), tx := [], acc := 0, pos := 1
+    for k, i in order {
+        tx.Push([acc, need[k] + extra]), acc += need[k] + extra
+        pos := (i = curTab) ? k : pos
+    }
+    px := Anim("tab", tx[pos][1]), pw := Anim("tabw", tx[pos][2])
+    Box(x + px + 3, y + 3, pw - 6, h - 6, 9, [ARGB(ACCENT, 80), ARGB(ACCENT, 40), 1], ARGB(ACCENT, 170), 1)
     for k, i in order {
         t := tabs[i], id := "tab" i, hv := HoverT(id), act := (curTab = i)
         col := act ? ARGB("FFFFFF") : MixARGB(ARGB(TEXT2), ARGB(TEXT1), hv)
-        lw := TxtW(t[1], 11, 1) + 16
-        cx := x + (k - 1) * tw + (tw - lw) / 2
-        Icon(t[2], cx - 3, y, 14, h, act ? ARGB(ACC_L) : col, 10)
-        Txt(t[1], cx + 14, y, lw, h, col, 11, 1)
-        AddHit(x + (k - 1) * tw, y, tw, h, id, SetTab.Bind(i), hints[i])
+        lw := TxtW(t[1], 10.5, 1) + 4
+        cx := x + tx[k][1] + (tx[k][2] - lw - 14) / 2
+        Icon(t[2], cx, y, 14, h, act ? ARGB(ACC_L) : col, 10)
+        Txt(t[1], cx + 15, y, lw, h, col, 10.5, 1)
+        AddHit(x + tx[k][1], y, tx[k][2], h, id, SetTab.Bind(i), hints[i])
     }
 }
 
@@ -2852,9 +2860,9 @@ SearchIdx() {
         SItem("Серое небо", "небо скайбокс графика", 4, "ГРАФИКА", "ffg_sky", "Флаги › Графика"),
         SItem("Застывший свет", "тени освещение лаги графика", 4, "ГРАФИКА", "ffg_vox", "Флаги › Графика"),
         SItem("Полный экран по Alt+Enter", "фулскрин полноэкранный", 4, "ГРАФИКА", "ffg_fs", "Флаги › Графика"),
-        SItem("Шрифт в игре", "текст шрифт буквы майнкрафт minecraft font украсить красивый пиксельный fredoka", 4, "ТЕКСТ В ИГРЕ", "fnpick", "Флаги › Текст в игре"),
-        SItem("Размер букв в игре", "шрифт текст крупнее мельче", 4, "ТЕКСТ В ИГРЕ", "fnsize", "Флаги › Текст в игре"),
-        SItem("Добавить свой шрифт", "ttf otf файл шрифт майнкрафт minecraft", 4, "ТЕКСТ В ИГРЕ", "fnpick", "Флаги › Текст в игре"),
+        SItem("Шрифт в игре", "текст шрифт буквы майнкрафт minecraft font украсить красивый пиксельный fredoka starborn", 5, "ШРИФТЫ", "", "Текст"),
+        SItem("Размер букв в игре", "шрифт текст крупнее мельче", 5, "ТЕКСТ В ИГРЕ", "fnsize", "Текст"),
+        SItem("Добавить свой шрифт", "ttf otf файл шрифт майнкрафт minecraft", 5, "ШРИФТЫ", "fnadd", "Текст"),
         SItem("Редактор флагов", "fastflags фаст флаги fflag json fishstrap bloxstrap фиштрап блокстрап вставить скопировать", 4, "РЕДАКТОР ФЛАГОВ", "ffed", "Флаги"),
         SItem("Сбросить бинды", "по умолчанию сброс", 3, "О POMIMAKRO", "reset", ST "в самом низу"),
         SItem("Выйти из pomimakro", "закрыть выход", 3, "О POMIMAKRO", "quit", ST "в самом низу")
@@ -3500,7 +3508,7 @@ FFProto() {
 ; как у Minecraft на 70% (так у автора, подобрано на глаз в игре). Родной BuilderSans - 0.556.
 ; Шрифты: те, что лежат в самом Roblox (список ниже), и свои - папка fonts рядом с макросом (.ttf / .otf).
 ; macros.ini [Font]: Id ("" - pomimakro шрифт не трогал, "-" - родной, rb:<файл> - из Roblox, my:<файл> - свой), Size 1..4.
-global FN_ID := IniRead(INI, "Font", "Id", ""), FN_SIZE := IniInt("Font", "Size", 2), fnListOpen := false
+global FN_ID := IniRead(INI, "Font", "Id", ""), FN_SIZE := IniInt("Font", "Size", 2)
 if (FN_SIZE < 1 || FN_SIZE > 4)
     FN_SIZE := 2
 FN_SIZES() => [0.88, 1.0, 1.12, 1.25]
@@ -3749,7 +3757,7 @@ FnApply() {
         FFMsg("Шрифт не поставился: " e.Message)
 }
 FnSet(id) {
-    global FN_ID := id, fnListOpen := false
+    global FN_ID := id
     try IniWrite id, INI, "Font", "Id"
     FnList(true)                                   ; только что добавленный шрифт - сразу в списке
     FnApply()
@@ -3761,11 +3769,6 @@ FnSetSize(j) {
     if (FN_ID = "" || FN_ID = "-")                 ; шрифт ещё не выбран в pomimakro - размер пригодится потом
         return (FFMsg("Размер — для шрифта, выбранного здесь: выбери шрифт выше"), Invalidate())
     FnApply()
-    Invalidate()
-}
-FnToggleList() {
-    global fnListOpen := !fnListOpen
-    FFBlur()
     Invalidate()
 }
 FnAdd() {                                          ; свой шрифт: скопировать в папку fonts и сразу поставить
@@ -4191,6 +4194,58 @@ FFToggleEditor() {
     Invalidate()
 }
 
+; вкладка "Текст": свой шрифт на весь текст Roblox (как мод шрифта у Fishstrap; код - у FnApply)
+DrawFonts(y) {
+    x := 14, w := 344
+    y := Section("ТЕКСТ В ИГРЕ", y)
+    cur := FnCur()
+    ch := 72 + 64 + 2
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 37)
+    Box(x + 12, y + 12, w - 24, 54, 10, ARGB("000000", 60))
+    Txt((cur.cyr ? "Привет " : "") "Hello 123", x + 16, y + 12, w - 32, 54, ARGB("FFFFFF"), 17, 0, 1
+        , (cur.path != "") ? "file:" cur.path : "")
+    AddHit(x + 12, y + 12, w - 24, 54, "fnprev", 0, "Сейчас стоит: " cur.name)
+    ry := y + 72
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Размер букв", x + 16, ry + 6, 150, 20, ARGB(TEXT1), 12.5)
+    Txt("«Обычный» — как родной текст", x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
+    Seg("fnsize", x + 14, ry + 30, w - 28, 28, ["Мельче", "Обычный", "Крупнее", "Огромный"], FN_SIZE, (j) => FnSetSize(j)
+        , "Размер букв выбранного шрифта · подгоняется под родной текст Roblox сам")
+    y += ch + 6
+    Txt("Сейчас: " cur.name " · ставится в " FFCur().name " · в игре — после перезапуска Roblox"
+        , x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
+    y += 18 + 18
+
+    y := Section("ШРИФТЫ", y)
+    items := FnList(), rh := 46
+    ch := items.Length * rh + 4
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 41)
+    ry := y + 2
+    for i, it in items {
+        if Vis(ry, rh) {
+            hid := "fn:" it.id, hv := HoverT(hid), sel := (it.id = FN_ID)
+            if (i > 1)
+                Line(x + 14, ry, x + w - 14, ry, ARGB("FFFFFF", 12))
+            if (sel || hv > 0.01)
+                Box(x + 6, ry + 3, w - 12, rh - 6, 9, sel ? ARGB(ACCENT, 70) : ARGB("FFFFFF", 18 * hv))
+            Txt(it.name, x + 16, ry, w - 130, rh, ARGB("FFFFFF"), 14, 0, 0, (it.path != "") ? "file:" it.path : "")
+            sub := it.cyr ? (it.HasOwnProp("my") ? "свой" : "") : "без русских букв"
+            Txt(sub, x + w - 150, ry, 108, rh, ARGB(TEXT3), 10, 0, 2)
+            if sel
+                Icon(0xE73E, x + w - 40, ry, 26, rh, ARGB("FFFFFF"), 11)
+            AddHit(x + 6, ry + 3, w - 12, rh - 6, hid, FnSet.Bind(it.id)
+                , it.name (it.cyr ? "" : " · русский текст будет запасным шрифтом"))
+        }
+        ry += rh
+    }
+    y += ch + 10
+    Btn("fnadd", x, y, w, 36, "Добавить свой шрифт (.ttf / .otf)", () => FnAdd()
+        , "Любой шрифт с компьютера — например, Minecraft. Скопируется в папку fonts рядом с pomimakro", "primary")
+    return y + 36
+}
+
 DrawFlags(y) {
     if !FF_LOADED
         FFLoad()
@@ -4252,57 +4307,6 @@ DrawFlags(y) {
     y += ch + 6
     Txt("Сохраняется сразу · в игре — после перезапуска Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
     y += 18 + 18
-
-    ; --- текст в игре: свой шрифт (как мод шрифта у Fishstrap) ---
-    y := Section("ТЕКСТ В ИГРЕ", y)
-    cur := FnCur()
-    ch := 72 + 44 + 64 + 2
-    GlassCard(x, y, w, ch)
-    TyanUnder(x, y, w, ch, 37)
-    Box(x + 12, y + 12, w - 24, 54, 10, ARGB("000000", 60))
-    Txt((cur.cyr ? "Привет " : "") "Hello 123", x + 16, y + 12, w - 32, 54, ARGB("FFFFFF"), 17, 0, 1
-        , (cur.path != "") ? "file:" cur.path : "")
-    ry := y + 72
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Шрифт", x + 16, ry, 100, 44, ARGB(TEXT1), 12.5)
-    Btn("fnpick", x + w - 14 - 210, ry + 8, 210, 28, cur.name (fnListOpen ? "  ▴" : "  ▾"), () => FnToggleList()
-        , "Выбрать шрифт для всего текста в Roblox")
-    ry += 44
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Размер букв", x + 16, ry + 6, 150, 20, ARGB(TEXT1), 12.5)
-    Txt("«Обычный» — как родной текст", x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
-    Seg("fnsize", x + 14, ry + 30, w - 28, 28, ["Мельче", "Обычный", "Крупнее", "Огромный"], FN_SIZE, (j) => FnSetSize(j)
-        , "Размер букв выбранного шрифта · подгоняется под родной текст Roblox сам")
-    y += ch + 6
-    Txt("Ставится в " FFCur().name " · в игре — после перезапуска Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
-    y += 18 + 8
-    if fnListOpen {
-        items := FnList(), rh := 46
-        ch := items.Length * rh + 4
-        GlassCard(x, y, w, ch)
-        ry := y + 2
-        for i, it in items {
-            if Vis(ry, rh) {
-                hid := "fn:" it.id, hv := HoverT(hid), sel := (it.id = FN_ID)
-                if (i > 1)
-                    Line(x + 14, ry, x + w - 14, ry, ARGB("FFFFFF", 12))
-                if (sel || hv > 0.01)
-                    Box(x + 6, ry + 3, w - 12, rh - 6, 9, sel ? ARGB(ACCENT, 70) : ARGB("FFFFFF", 18 * hv))
-                Txt(it.name, x + 16, ry, w - 130, rh, ARGB("FFFFFF"), 14, 0, 0, (it.path != "") ? "file:" it.path : "")
-                sub := it.cyr ? (it.HasOwnProp("my") ? "свой" : "") : "без русских букв"
-                Txt(sub, x + w - 150, ry, 108, rh, ARGB(TEXT3), 10, 0, 2)
-                if sel
-                    Icon(0xE73E, x + w - 40, ry, 26, rh, ARGB("FFFFFF"), 11)
-                AddHit(x + 6, ry + 3, w - 12, rh - 6, hid, FnSet.Bind(it.id)
-                    , it.name (it.cyr ? "" : " · русский текст будет запасным шрифтом"))
-            }
-            ry += rh
-        }
-        y += ch + 10
-        Btn("fnadd", x, y, w, 36, "Добавить свой шрифт (.ttf / .otf)", () => FnAdd()
-            , "Любой шрифт с компьютера — например, Minecraft. Скопируется в папку fonts рядом с pomimakro", "primary")
-        y += 36 + 18
-    }
 
     ; --- все флаги списком (для тех, кто знает, что делает) ---
     y := Section("РЕДАКТОР ФЛАГОВ", y)
@@ -6175,6 +6179,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [45, "Шрифты переехали в свою вкладку «Текст» (рядом с «Флагами»): сверху превью и размер букв, ниже сразу весь список шрифтов"],
     [43, "Во «Флагах» новый раздел «Текст в игре»: свой шрифт на весь текст Roblox — пиксельный, Fredoka (как в Blox Fruits), маркер и другие, или любой свой файл (например, Minecraft). Размер букв подгоняется под родной сам, есть «Мельче/Крупнее»"],
     [42, "pomimakro теперь сам лаунчер, как Fishstrap: во «Флагах» выбери «Через: pomimakro» — он сам скачает и обновит Roblox, положит флаги и запустит. Кнопка «Играть» на сайте Roblox тоже пойдёт через него. Вернёшь Fishstrap/Bloxstrap — ссылки уйдут обратно им"],
     [41, "Во «Флагах» над «Играть» — выбор «Через»: Fishstrap, Bloxstrap или Roblox. Если лаунчера нет на ПК, «Играть» откроет, где его скачать; флаги переезжают в новый лаунчер сами"],
