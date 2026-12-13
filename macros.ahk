@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 34     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 35     ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1239,7 +1239,8 @@ if (curTab < 1 || curTab > 3)
 global PANEL_H := IniInt("Main", "PanelH", 690)                  ; высота панели (тянется за уголок)
 
 ; ---------- размеры (в "единицах" макета; на экране x ZK) ----------
-global UI_W := 372, HDR_H := 48, VIEW_Y := 176, FOOT_H := 32
+; SB_H - строка поиска под названием (с 13 дек; всё, что ниже шапки, сдвинуто на неё), hitDY - сдвиг кликабельных мест
+global UI_W := 372, HDR_H := 48, SB_H := 34, VIEW_Y := 176 + SB_H, FOOT_H := 32, hitDY := 0
 global UI_H := PANEL_H, ZK := 1.0, PX_W := 0, PX_H := 0
 ; на весь экран (кнопка в шапке / F11): окно во весь монитор, панель увеличена и стоит по центру,
 ; фон и падающее - на весь экран. OX/OY - где на окне начинается панель (пиксели),
@@ -1258,7 +1259,7 @@ global HITS := [], HITS_NEW := [], inContent := false, scrollNow := 0, contentH 
 global scrollTo := [0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
 global mouseIn := false, mouseX := 0, mouseY := 0, hoverId := "", hoverHint := "", pressId := ""
 global gripY := "", gripH0 := 0
-; поиск (лупа в шапке): строка запроса, выбранный результат, куда прыгнуть после смены вкладки;
+; поиск (строка под названием): строка запроса, выбранный результат, куда прыгнуть после смены вкладки;
 ; где что нарисовано на каждой вкладке (для прыжка): CTRLR - кнопки по id, ANCH - разделы и карточки
 global searchOpen := false, searchQ := "", searchSel := 1, searchJump := 0
 global CTRLR := [Map(), Map(), Map()], ANCH := [Map(), Map(), Map()], rTab := 1, secOpen := ""
@@ -1710,7 +1711,8 @@ AddHit(x, y, w, h, id, fn := 0, hint := "", rfn := 0) {
         if (y2 <= y1)
             return
         y := y1, h := y2 - y1
-    }
+    } else
+        y += hitDY
     HITS_NEW.Push({x: x, y: y, w: w, h: h, id: id, fn: fn, hint: hint, rfn: rfn})
 }
 
@@ -1837,8 +1839,11 @@ RenderBase() {
     HITS_NEW := [], cardR := Map(), chipR := Map()
     AddHit(0, 0, UI_W, HDR_H, "drag")
     DrawHeader()
+    ShiftDown(SB_H)                                ; кнопка вкл/выкл и вкладки - ниже строки поиска
     DrawMaster()
     DrawTabs()
+    ShiftDown(-SB_H)
+    DrawSearchBar()                                ; после карточки - тянки с неё не залезают на поле
     ; вкладка - со сдвигом прокрутки и обрезкой по окну просмотра
     tab := curTab                                 ; смена вкладки может прийти посреди отрисовки - берём одну
     global rTab := tab, secOpen := ""
@@ -1879,37 +1884,17 @@ RenderBase() {
 
 ; ---------- шапка ----------
 DrawHeader() {
-    if searchOpen {                                ; поиск: поле ввода на месте названия
-        Box(14, 10, 214, 28, 9, ARGB("120D1C", 235), ARGB(ACC_L, 200), 1.2)
-        Icon(0xE721, 16, 10, 26, 28, ARGB(ACC_L), 10.5)
-        q := searchQ, tw := TxtW(q "|", 12.5) - TxtW("|", 12.5)   ; (так учитываются пробелы в конце)
-        while (tw > 146 && StrLen(q) > 1)          ; длинный запрос - видно конец
-            q := SubStr(q, 2), tw := TxtW(q "|", 12.5) - TxtW("|", 12.5)
-        if (q = "")
-            Txt("Поиск по настройкам…", 46, 10, 154, 28, ARGB(TEXT2), 12)
-        else
-            Txt(q, 42, 10, 168, 28, ARGB(TEXT1), 12.5)
-        Box(43 + Max(tw, 0), 16, 1.6, 16, 0.8, ARGB(ACC_L))   ; курсор
-        AddHit(14, 10, 184, 28, "sfield", 0, "Пиши, что ищешь · ↑↓ — выбрать · Enter — перейти · Esc — закрыть")
-        hv := HoverT("sclear")
-        Box(201, 13, 22, 22, 6, ARGB("FFFFFF", 24 * hv))
-        Icon(0xE711, 201, 13, 22, 22, MixARGB(ARGB(TEXT2), ARGB("FFFFFF"), hv), 9)
-        AddHit(201, 13, 22, 22, "sclear", () => (searchQ != "") ? SetSearchQ("") : CloseSearch()
-            , (searchQ != "") ? "Стереть" : "Закрыть поиск (Esc)")
+    Avatar(14, 11, 26)
+    tw := TxtW("pomimakro", 16, 1)
+    Txt("pomimakro", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
+    if TRIAL {                                     ; пробная версия - сколько осталось (вместо номера версии)
+        bx := 48 + tw + 6, bw := Min(72, 229 - bx)  ; правее - кнопки шапки; не влезает "проба" - только время
+        Box(bx, 17, bw, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
+        Txt((bw >= 66 ? "проба " : "") TrialLeftStr(), bx, 17, bw, 15, ARGB("FDBA74"), 9, 1, 1)
+        AddHit(bx, 17, bw, 15, "trialb", 0, "Пробная версия: осталось " TrialLeftStr())
     } else {
-        Avatar(14, 11, 26)
-        tw := TxtW("pomimakro", 16, 1)
-        Txt("pomimakro", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
-        if TRIAL {                                 ; пробная версия - сколько осталось (вместо номера версии, чтобы влезла лупа)
-            bx := 48 + tw + 6, bw := Min(72, 197 - bx)  ; правее - лупа; не влезает "проба" - только время
-            Box(bx, 17, bw, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
-            Txt((bw >= 66 ? "проба " : "") TrialLeftStr(), bx, 17, bw, 15, ARGB("FDBA74"), 9, 1, 1)
-            AddHit(bx, 17, bw, 15, "trialb", 0, "Пробная версия: осталось " TrialLeftStr())
-        } else {
-            Box(48 + tw + 6, 17, 28, 15, 7.5, ARGB(ACCENT, 70), ARGB(ACCENT, 170), 1)
-            Txt("v" APP_VER, 48 + tw + 6, 17, 28, 15, ARGB(ACC_L), 9.5, 1, 1)
-        }
-        HdrBtn("search", 202, 0xE721, () => OpenSearch(), "Поиск по настройкам (Ctrl+F)")
+        Box(48 + tw + 6, 17, 28, 15, 7.5, ARGB(ACCENT, 70), ARGB(ACCENT, 170), 1)
+        Txt("v" APP_VER, 48 + tw + 6, 17, 28, 15, ARGB(ACC_L), 9.5, 1, 1)
     }
     HdrBtn("pin", 234, PIN ? 0xE840 : 0xE718, () => TogglePin()
         , PIN ? "Открепить: обычное окно" : "Закрепить поверх всех окон (и поверх игры в окне)", PIN)
@@ -1918,6 +1903,45 @@ DrawHeader() {
     HdrBtn("min", 298, 0xE921, () => g.Minimize(), "Свернуть в панель задач")
     HdrBtn("close", 330, 0xE8BB, () => HidePanel()
         , "Спрятать в трей" ShortKey("ht") " — макрос продолжит работать")
+}
+
+; строка поиска под названием (слева вверху): клик или Ctrl+F - печатать, список результатов - под ней
+SRCH_Y() => HDR_H + 2
+DrawSearchBar() {
+    x := 14, y := SRCH_Y(), w := UI_W - 28, h := 30
+    hv := HoverT("sfield")
+    if searchOpen
+        Box(x, y, w, h, 10, ARGB("120D1C", 235), ARGB(ACC_L, 200), 1.2)
+    else
+        Box(x, y, w, h, 10, ARGB("120D1C", 228 + 20 * hv), ARGB("FFFFFF", 26 + 40 * hv), 1)
+    Icon(0xE721, x + 2, y, 30, h, searchOpen ? ARGB(ACC_L) : MixARGB(ARGB(TEXT3), ARGB(TEXT1), hv), 10.5)
+    if !searchOpen {
+        Txt("Поиск по настройкам…", x + 32, y, w - 100, h, MixARGB(ARGB(TEXT3), ARGB(TEXT2), hv), 11.5)
+        Txt("Ctrl+F", x + w - 64, y, 54, h, ARGB(TEXT3, 150), 10, 0, 2)
+        AddHit(x, y, w, h, "sfield", () => OpenSearch(), "Найти настройку: громкость, тянки, спам… (Ctrl+F)")
+        return
+    }
+    q := searchQ, tw := TxtW(q "|", 12) - TxtW("|", 12)   ; (так учитываются пробелы в конце)
+    while (tw > w - 76 && StrLen(q) > 1)          ; длинный запрос - видно конец
+        q := SubStr(q, 2), tw := TxtW(q "|", 12) - TxtW("|", 12)
+    if (q = "")
+        Txt("Пиши, что найти…", x + 32, y, w - 70, h, ARGB(TEXT2), 11.5)
+    else
+        Txt(q, x + 28, y, w - 60, h, ARGB(TEXT1), 12)
+    Box(x + 29 + Max(tw, 0), y + 7, 1.6, 16, 0.8, ARGB(ACC_L))   ; курсор
+    AddHit(x, y, w - 32, h, "sfield", 0, "Пиши, что ищешь · ↑↓ — выбрать · Enter — перейти · Esc — закрыть")
+    hv := HoverT("sclear")
+    Box(x + w - 28, y + 4, 22, 22, 6, ARGB("FFFFFF", 24 * hv))
+    Icon(0xE711, x + w - 28, y + 4, 22, 22, MixARGB(ARGB(TEXT2), ARGB("FFFFFF"), hv), 9)
+    AddHit(x + w - 28, y + 4, 22, 22, "sclear", () => (searchQ != "") ? SetSearchQ("") : CloseSearch()
+        , (searchQ != "") ? "Стереть" : "Закрыть поиск (Esc)")
+}
+
+; сдвинуть рисование и клики вниз (кнопка вкл/выкл и вкладки стоят под строкой поиска)
+ShiftDown(dy) {
+    global hitDY
+    hitDY += dy
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", dy, "Int", 0)
 }
 
 HdrBtn(id, x, glyph, fn, hint, active := false) {
@@ -2676,7 +2700,7 @@ DrawOverlay() {
     t := A_TickCount
     if MASTER {                                    ; волна от кнопки вкл/выкл
         ph := Mod(t, 2400) / 2400, d := 46 + 26 * ph
-        EllipseLine(48 - d / 2, 87 - d / 2, d, d, ARGB(ACCENT, 170 * (1 - ph) ** 1.5), 1.6)
+        EllipseLine(48 - d / 2, 87 + SB_H - d / 2, d, d, ARGB(ACCENT, 170 * (1 - ph) ** 1.5), 1.6)
     }
     if (curTab = 1) {
         st := 0
@@ -2718,7 +2742,7 @@ DrawOverlay() {
         DrawParts()
 }
 
-; ---------- поиск (лупа справа вверху) ----------
+; ---------- поиск (строка под названием, слева вверху) ----------
 ; Ищет по списку пунктов (название + слова-подсказки + где лежит); клик/Enter - открывает нужную вкладку,
 ; прокручивает к пункту и подсвечивает его. Печатать можно и в английской раскладке - сам переведёт.
 ; Ctrl+F - открыть (когда панель активна), Esc или клик мимо - закрыть.
@@ -2884,9 +2908,10 @@ ApplyJump(tab) {
 DrawSearch() {
     global searchSel
     res := SearchFind(searchQ)
-    Box(1, HDR_H, UI_W - 2, UI_H - HDR_H - 1, 14, ARGB(BG_DARK, 170))
-    AddHit(0, HDR_H, UI_W, UI_H - HDR_H, "scatch", () => CloseSearch(), "Клик мимо — закрыть поиск")
-    x := 14, y := HDR_H + 4, w := UI_W - 28
+    top := SRCH_Y() + 30 + 3                      ; под строкой поиска
+    Box(1, top, UI_W - 2, UI_H - top - 1, 14, ARGB(BG_DARK, 170))
+    AddHit(0, top, UI_W, UI_H - top, "scatch", () => CloseSearch(), "Клик мимо — закрыть поиск")
+    x := 14, y := top + 2, w := UI_W - 28
     if !res.Length {
         Box(x, y, w, 60, 12, ARGB("1A1424", 248), ARGB(ACCENT, 150), 1.2)
         Txt((searchQ = "") ? "Что найти?" : "Ничего не нашлось", x + 16, y + 9, w - 32, 20, ARGB(TEXT1), 12.5, 1)
@@ -4775,6 +4800,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [35, "Поиск теперь строкой слева вверху, прямо под названием pomimakro: кликни и пиши (или Ctrl+F)"],
     [34, "Панель можно открыть на весь экран: кнопка ⛶ в шапке, F11 или двойной клик по шапке. Панель становится крупной по центру, фон и снег — на весь экран. Обратно — та же кнопка, F11 или Esc"],
     [33, "Панель стала плавнее: прокрутка и переходы ~55–60 кадров/с вместо ~40, снег и прочее на панели и в игре — 32 кадра/с вместо 21. В «Виде» строка «Панель» теперь называется «Украшения окна»"],
     [32, "В «Виде» у плашек и визуалов в игре появилось «Нет»: простые плашки без украшений и выключение того, что падает в Roblox"],
