@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 42   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 43   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1632,7 +1632,10 @@ Font(size, wt := 0, fam := "") {
         return fonts[key]
     if !fams.Has(fam) {
         ff := 0
-        DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", fam, "Ptr", 0, "Ptr*", &ff)
+        if (SubStr(fam, 1, 5) = "file:")              ; шрифт прямо из файла (превью во «Флагах» › «Текст в игре»)
+            ff := FileFamily(SubStr(fam, 6))
+        else
+            DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", fam, "Ptr", 0, "Ptr*", &ff)
         if (!ff && fam = "Segoe UI Semibold")
             DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", "Segoe UI", "Ptr", 0, "Ptr*", &ff)
         if !ff
@@ -1641,8 +1644,27 @@ Font(size, wt := 0, fam := "") {
     }
     f := 0
     DllCall("gdiplus\GdipCreateFont", "Ptr", fams[fam], "Float", size, "Int", (wt = 2) ? 1 : 0, "Int", 2, "Ptr*", &f)
+    for st in [0, 1, 2, 3]                         ; у шрифта из файла может не быть обычного начертания (только жирное)
+        if !f
+            DllCall("gdiplus\GdipCreateFont", "Ptr", fams[fam], "Float", size, "Int", st, "Int", 2, "Ptr*", &f)
+    if !f
+        f := Font(size, wt)                        ; не вышло - обычный Segoe UI
     fonts[key] := f
     return f
+}
+; семейство из файла шрифта (GDI+ private collection; .otf с CFF GDI+ не умеет - тогда 0)
+FileFamily(path) {
+    static cache := Map()
+    if cache.Has(path)
+        return cache[path]
+    col := 0, ff := 0, n := 0, got := 0
+    DllCall("gdiplus\GdipNewPrivateFontCollection", "Ptr*", &col)
+    if (col && FileExist(path) && !DllCall("gdiplus\GdipPrivateAddFontFile", "Ptr", col, "WStr", path)) {
+        DllCall("gdiplus\GdipGetFontCollectionFamilyCount", "Ptr", col, "Int*", &n)
+        if n
+            DllCall("gdiplus\GdipGetFontCollectionFamilyList", "Ptr", col, "Int", 1, "Ptr*", &ff, "Int*", &got)
+    }
+    return cache[path] := ff                       ; коллекцию не удаляем - семейство живёт в ней
 }
 
 ; align: 0 слева, 1 по центру, 2 справа; по высоте всегда по центру; не влезло - многоточие
@@ -2830,6 +2852,9 @@ SearchIdx() {
         SItem("Серое небо", "небо скайбокс графика", 4, "ГРАФИКА", "ffg_sky", "Флаги › Графика"),
         SItem("Застывший свет", "тени освещение лаги графика", 4, "ГРАФИКА", "ffg_vox", "Флаги › Графика"),
         SItem("Полный экран по Alt+Enter", "фулскрин полноэкранный", 4, "ГРАФИКА", "ffg_fs", "Флаги › Графика"),
+        SItem("Шрифт в игре", "текст шрифт буквы майнкрафт minecraft font украсить красивый пиксельный fredoka", 4, "ТЕКСТ В ИГРЕ", "fnpick", "Флаги › Текст в игре"),
+        SItem("Размер букв в игре", "шрифт текст крупнее мельче", 4, "ТЕКСТ В ИГРЕ", "fnsize", "Флаги › Текст в игре"),
+        SItem("Добавить свой шрифт", "ttf otf файл шрифт майнкрафт minecraft", 4, "ТЕКСТ В ИГРЕ", "fnpick", "Флаги › Текст в игре"),
         SItem("Редактор флагов", "fastflags фаст флаги fflag json fishstrap bloxstrap фиштрап блокстрап вставить скопировать", 4, "РЕДАКТОР ФЛАГОВ", "ffed", "Флаги"),
         SItem("Сбросить бинды", "по умолчанию сброс", 3, "О POMIMAKRO", "reset", ST "в самом низу"),
         SItem("Выйти из pomimakro", "закрыть выход", 3, "О POMIMAKRO", "quit", ST "в самом низу")
@@ -3070,7 +3095,7 @@ FFCur() {
 }
 FFRbDirs() => RbDirs()                             ; папки версий своего Roblox (pomimakro как лаунчер)
 FFRbExe() {                                        ; самая свежая
-    best := "", bt := ""
+    best := "", bt := 0
     for d in FFRbDirs()
         if ((t := FileGetTime(d "\RobloxPlayerBeta.exe")) > bt)
             best := d "\RobloxPlayerBeta.exe", bt := t
@@ -3244,7 +3269,7 @@ Strap(arg) {
         if ((err := RbInstall(ver, dir, st, pb, pids)) != "")
             dir := ""
     if (dir = "") {                                ; нет сети / не скачалось - запустить ту, что уже есть
-        bt := ""
+        bt := 0
         for d in RbDirs()
             if ((t := FileGetTime(d "\RobloxPlayerBeta.exe")) > bt)
                 dir := d, bt := t
@@ -3377,11 +3402,16 @@ RbModDirs() {
 }
 RbMods(dir) {
     files := Map(), files.CaseSense := "Off"
-    for s in RbModDirs()
+    md := RbModDirs(), own := md[md.Length]
+    ownFont := FileExist(own "\content\fonts\.pomimakro-font")   ; шрифт выбран в pomimakro - чужой не берём
+    for s in md
         Loop Files s "\*", "FR" {
             rel := SubStr(A_LoopFileFullPath, StrLen(s) + 2)
-            if !(rel ~= "i)^ClientSettings\\")     ; флаги - отдельно, из «Флагов»
-                files[rel] := A_LoopFileFullPath
+            if (rel ~= "i)^ClientSettings\\")      ; флаги - отдельно, из «Флагов»
+                continue
+            if (ownFont && s != own && rel ~= "i)^content\\fonts\\(CustomFont\.ttf|families\\)")
+                continue
+            files[rel] := A_LoopFileFullPath
         }
     lst := dir "\.pomimakro-mods.txt", prev := Map(), prev.CaseSense := "Off"
     try Loop Parse FileRead(lst, "UTF-8"), "`n", "`r"
@@ -3458,6 +3488,301 @@ FFProto() {
     try cur := RegRead("HKCU\Software\Classes\roblox-player\shell\open\command", "")
     if (InStr(cur, "pomimakro-roblox.ahk") && L.exe != "")
         ProtoSet('"' L.exe '" -player "%1"')
+}
+
+; ---------- «Текст в игре»: свой шрифт на весь текст Roblox (как мод шрифта у Fishstrap) ----------
+; В Modifications выбранного лаунчера (у pomimakro - свои, %LOCALAPPDATA%\pomimakro\Roblox\Modifications):
+;   content\fonts\CustomFont.ttf   - сам шрифт с подогнанным размером
+;   content\fonts\families\*.json  - все семейства Roblox с assetId -> rbxasset://fonts/CustomFont.ttf
+;     (NotoSansCJKFallback не трогаем - это запасной для иероглифов), плюс метка .pomimakro-font.
+; Размер: Roblox ужимает строку (ascender - descender) до TextSize, поэтому видимая высота букв =
+; capHeight / (asc - desc). Метрики строки раздуваем/ужимаем, контуры не трогаем; «Обычный» = 0.6125 -
+; как у Minecraft на 70% (так у автора, подобрано на глаз в игре). Родной BuilderSans - 0.556.
+; Шрифты: те, что лежат в самом Roblox (список ниже), и свои - папка fonts рядом с макросом (.ttf / .otf).
+; macros.ini [Font]: Id ("" - pomimakro шрифт не трогал, "-" - родной, rb:<файл> - из Roblox, my:<файл> - свой), Size 1..4.
+global FN_ID := IniRead(INI, "Font", "Id", ""), FN_SIZE := IniInt("Font", "Size", 2), fnListOpen := false
+if (FN_SIZE < 1 || FN_SIZE > 4)
+    FN_SIZE := 2
+FN_SIZES() => [0.88, 1.0, 1.12, 1.25]
+FN_RB() => [                                       ; шрифты из самого Roblox: [файл, есть ли русские буквы]
+    ["PressStart2P-Regular.ttf", 1], ["FredokaOne-Regular.ttf", 0], ["LuckiestGuy-Regular.ttf", 0]
+  , ["Bangers-Regular.ttf", 0], ["PermanentMarker-Regular.ttf", 0], ["Creepster-Regular.ttf", 0]
+  , ["AmaticSC-Bold.ttf", 1], ["Oswald-Bold.ttf", 1], ["Montserrat-Black.ttf", 1], ["zekton_rg.ttf", 1]
+  , ["Jura-Regular.ttf", 1], ["Ubuntu-Regular.ttf", 1], ["Merriweather-Regular.ttf", 1], ["Michroma-Regular.ttf", 0]
+  , ["DenkOne-Regular.ttf", 0], ["GrenzeGotisch-Bold.ttf", 0], ["SpecialElite-Regular.ttf", 0]
+  , ["IndieFlower-Regular.ttf", 0], ["PatrickHand-Regular.ttf", 0], ["ComicNeue-Angular-Bold.ttf", 0]
+  , ["HWYGOTH.ttf", 0]]
+FnMyDir() => A_ScriptDir "\fonts"
+FnClientDir() {                                    ; папка версии Roblox, откуда брать шрифты и families
+    static last := "", t := 0
+    if (t && A_TickCount - t < 4000)               ; зовётся при перерисовке - диск не дёргаем
+        return last
+    t := A_TickCount
+    return last := FnClientDirNow()
+}
+FnClientDirNow() {
+    lad := EnvGet("LOCALAPPDATA"), best := "", bt := 0
+    for root in [RbRoot(), lad "\Fishstrap\Versions", lad "\Bloxstrap\Versions", lad "\Corestrap\Versions", lad "\Roblox\Versions"] {
+        Loop Files root "\version-*", "D"
+            if (!InStr(A_LoopFileName, ".") && DirExist(A_LoopFileFullPath "\content\fonts\families")
+                && (t := FileGetTime(A_LoopFileFullPath "\content\fonts\families")) > bt)
+                best := A_LoopFileFullPath, bt := t
+        if (best != "")
+            return best
+    }
+    return ""
+}
+FnMods() {                                         ; Modifications текущего «Через»
+    L := FFCur()
+    return (L.name = "pomimakro") ? EnvGet("LOCALAPPDATA") "\pomimakro\Roblox\Modifications"
+        : RegExReplace(L.json, "\\ClientSettings\\[^\\]*$")
+}
+FnName(file) {                                     ; FredokaOne-Regular.ttf -> Fredoka One
+    n := RegExReplace(file, "i)\.(ttf|otf)$")
+    static nice := Map("PressStart2P-Regular", "Press Start 2P (пиксели)", "zekton_rg", "Zekton", "HWYGOTH", "Highway Gothic"
+        , "ComicNeue-Angular-Bold", "Comic Neue", "AmaticSC-Bold", "Amatic SC")
+    if nice.Has(n)
+        return nice[n]
+    n := RegExReplace(n, "i)-(Regular|Bold|Black|Medium)$")
+    return RegExReplace(n, "(?<=[a-z])(?=[A-Z0-9])", " ")
+}
+FnList(fresh := false) {                           ; что показать в списке
+    static out := 0, t := 0
+    if (out && !fresh && A_TickCount - t < 3000)
+        return out
+    t := A_TickCount
+    out := [{id: "-", name: "Родной (как в Roblox)", path: "", cyr: 1}]
+    Loop Files FnMyDir() "\*.*", "F"
+        if (A_LoopFileExt ~= "i)^(ttf|otf)$")
+            out.Push({id: "my:" A_LoopFileName, name: RegExReplace(A_LoopFileName, "i)\.(ttf|otf)$"), path: A_LoopFileFullPath
+                , cyr: FnHasCyr(A_LoopFileFullPath), my: 1})
+    if ((cd := FnClientDir()) != "")
+        for f in FN_RB()
+            if FileExist(p := cd "\content\fonts\" f[1])
+                out.Push({id: "rb:" f[1], name: FnName(f[1]), path: p, cyr: f[2]})
+    return out
+}
+FnPath(id) {
+    if (SubStr(id, 1, 3) = "my:")
+        return FnMyDir() "\" SubStr(id, 4)
+    if (SubStr(id, 1, 3) = "rb:" && (cd := FnClientDir()) != "")
+        return cd "\content\fonts\" SubStr(id, 4)
+    return ""
+}
+FnCur() {                                          ; что стоит сейчас (для карточки)
+    if (FN_ID = "" || FN_ID = "-") {
+        mods := FnMods()
+        if (FN_ID = "" && FFCur().name = "pomimakro") {   ; pomimakro берёт шрифт из модов Fishstrap / Bloxstrap
+            md := RbModDirs()
+            mods := (md.Length > 1) ? md[1] : mods
+        }
+        if (FN_ID = "" && FileExist(mods "\content\fonts\CustomFont.ttf")) {
+            src := RegExMatch(mods, "\\(\w+)\\Modifications$", &m) ? m[1] : "лаунчера"
+            return {name: "Свой из " src, path: mods "\content\fonts\CustomFont.ttf", cyr: 1}
+        }
+        cd := FnClientDir()
+        return {name: "Родной", path: (cd != "") ? cd "\content\fonts\BuilderSans-Bold.otf" : "", cyr: 1}
+    }
+    for it in FnList()
+        if (it.id = FN_ID)
+            return it
+    return {name: "нет файла", path: "", cyr: 1}
+}
+FnHasCyr(path) {                                   ; есть ли в шрифте Ж и я (GDI, шрифт подключается только для нас)
+    static cache := Map()
+    if cache.Has(path)
+        return cache[path]
+    ok := 1
+    try {
+        ff := FileFamily(path), nm := Buffer(64 * 2, 0)
+        if (ff && !DllCall("gdiplus\GdipGetFamilyName", "Ptr", ff, "Ptr", nm, "UShort", 0)) {
+            DllCall("gdi32\AddFontResourceExW", "WStr", path, "UInt", 0x10, "Ptr", 0)
+            hf := DllCall("gdi32\CreateFontW", "Int", -20, "Int", 0, "Int", 0, "Int", 0, "Int", 400, "UInt", 0, "UInt", 0
+                , "UInt", 0, "UInt", 1, "UInt", 0, "UInt", 0, "UInt", 0, "UInt", 0, "Ptr", nm, "Ptr")
+            dc := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr"), old := DllCall("SelectObject", "Ptr", dc, "Ptr", hf, "Ptr")
+            idx := Buffer(4, 0)
+            DllCall("gdi32\GetGlyphIndicesW", "Ptr", dc, "WStr", "Жя", "Int", 2, "Ptr", idx, "UInt", 1)
+            ok := (NumGet(idx, 0, "UShort") != 0xFFFF && NumGet(idx, 2, "UShort") != 0xFFFF) ? 1 : 0
+            DllCall("SelectObject", "Ptr", dc, "Ptr", old), DllCall("DeleteDC", "Ptr", dc), DllCall("DeleteObject", "Ptr", hf)
+        }
+    }
+    return cache[path] := ok
+}
+
+FnGdiCap(path) {                                   ; высота прописной «H» в долях em (0 - не измерить)
+    cap := 0
+    try {
+        ff := FileFamily(path), nm := Buffer(64 * 2, 0)
+        if (ff && !DllCall("gdiplus\GdipGetFamilyName", "Ptr", ff, "Ptr", nm, "UShort", 0)) {
+            DllCall("gdi32\AddFontResourceExW", "WStr", path, "UInt", 0x10, "Ptr", 0)
+            hf := DllCall("gdi32\CreateFontW", "Int", -1000, "Int", 0, "Int", 0, "Int", 0, "Int", 400, "UInt", 0, "UInt", 0
+                , "UInt", 0, "UInt", 1, "UInt", 0, "UInt", 0, "UInt", 0, "UInt", 0, "Ptr", nm, "Ptr")
+            dc := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr"), old := DllCall("SelectObject", "Ptr", dc, "Ptr", hf, "Ptr")
+            gm := Buffer(20, 0), mat := Buffer(16, 0)
+            NumPut("Short", 1, mat, 2), NumPut("Short", 1, mat, 14)              ; единичная матрица MAT2
+            if (DllCall("gdi32\GetGlyphOutlineW", "Ptr", dc, "UInt", Ord("H"), "UInt", 0, "Ptr", gm, "UInt", 0, "Ptr", 0
+                , "Ptr", mat, "UInt") != 0xFFFFFFFF)
+                cap := NumGet(gm, 12, "Int") / 1000        ; gmptGlyphOrigin.y - верх буквы над базовой линией
+            DllCall("SelectObject", "Ptr", dc, "Ptr", old), DllCall("DeleteDC", "Ptr", dc), DllCall("DeleteObject", "Ptr", hf)
+        }
+    }
+    return cap
+}
+
+; --- шрифт: таблицы TTF/OTF (числа big-endian) ---
+BE16(b, o) => (NumGet(b, o, "UChar") << 8) | NumGet(b, o + 1, "UChar")
+BES16(b, o) => ((v := BE16(b, o)) > 32767) ? v - 65536 : v
+BE32(b, o) => (BE16(b, o) << 16) | BE16(b, o + 2)
+PutBE16(b, o, v) => (NumPut("UChar", (v >> 8) & 0xFF, b, o), NumPut("UChar", v & 0xFF, b, o + 1))
+PutBE32(b, o, v) => (PutBE16(b, o, (v >> 16) & 0xFFFF), PutBE16(b, o + 2, v & 0xFFFF))
+FnTables(b) {
+    t := Map(), sig := BE32(b, 0)
+    if !(sig = 0x00010000 || sig = 0x4F54544F || sig = 0x74727565)      ; TrueType / 'OTTO' / 'true' (не коллекция .ttc)
+        return t
+    Loop BE16(b, 4) {
+        rec := 12 + 16 * (A_Index - 1)
+        t[StrGet(b.Ptr + rec, 4, "CP0")] := {rec: rec, off: BE32(b, rec + 8), len: BE32(b, rec + 12)}
+    }
+    return t
+}
+FnSum(b, off, len) {                               ; контрольная сумма таблицы (uint32, хвост - нулями)
+    s := 0, i := off, e := off + len
+    while (i + 4 <= e) {
+        v := NumGet(b, i, "UInt"), i += 4
+        s := (s + (((v & 0xFF) << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | ((v >> 24) & 0xFF))) & 0xFFFFFFFF
+    }
+    if (i < e) {
+        w := 0
+        Loop 4
+            w := (w << 8) | ((i + A_Index - 1 < e) ? NumGet(b, i + A_Index - 1, "UChar") : 0)
+        s := (s + w) & 0xFFFFFFFF
+    }
+    return s
+}
+; записать шрифт в dst с таким размером, чтобы буквы были как у «Обычного» * mult; "" - готово, иначе что не так
+FnScale(src, dst, mult) {
+    try b := FileRead(src, "RAW")
+    catch
+        return "не читается файл шрифта"
+    t := FnTables(b)
+    for need in ["head", "hhea", "OS/2"]
+        if !t.Has(need)
+            return "это не шрифт TTF/OTF (или в нём нет таблицы " need ")"
+    hd := t["head"].off, hh := t["hhea"].off, os := t["OS/2"].off
+    asc := BES16(b, hh + 4), dsc := BES16(b, hh + 6), upem := BE16(b, hd + 18)
+    cap := FnGdiCap(src) * upem                    ; высота «H», измеренная по самому шрифту
+    if (cap <= 0 || cap > upem * 1.5)              ; не вышло (.otf и т.п.) - что записано в шрифте
+        cap := (BE16(b, os) >= 2 && t["OS/2"].len >= 90) ? BES16(b, os + 88) : 0
+    if (cap <= 0 || cap > upem * 1.5)
+        cap := upem * 0.7                          ; совсем ничего - примерно
+    if (asc - dsc <= 0)
+        return "у шрифта странные метрики"
+    pct := Max(10, Min(200, 100 * 0.6125 * mult / (cap / (asc - dsc))))
+    k := 100 / pct                                 ; во сколько раз раздуть высоту строки
+    for o in [4, 6, 8]                             ; hhea: ascender, descender, lineGap
+        PutBE16(b, hh + o, Round(BES16(b, hh + o) * k))
+    for o in [68, 70, 72]                          ; OS/2: sTypoAscender/Descender/LineGap
+        PutBE16(b, os + o, Round(BES16(b, os + o) * k))
+    for o in [74, 76] {                            ; OS/2: usWinAscent/Descent (без знака)
+        v := Round(BE16(b, os + o) * k)
+        if (v > 65535)
+            return "шрифт не уменьшить так сильно — выбери размер побольше"
+        PutBE16(b, os + o, v)
+    }
+    PutBE32(b, hd + 8, 0)                          ; checkSumAdjustment - после пересчёта сумм
+    for tag in ["hhea", "OS/2", "head"]
+        PutBE32(b, t[tag].rec + 4, FnSum(b, t[tag].off, t[tag].len))
+    PutBE32(b, hd + 8, (0xB1B0AFBA - FnSum(b, 0, b.Size)) & 0xFFFFFFFF)
+    SplitPath dst, , &dd
+    DirCreate dd
+    f := FileOpen(dst, "w"), f.RawWrite(b), f.Close()
+    return ""
+}
+; поставить выбранный шрифт в Modifications текущего лаунчера
+FnApply() {
+    L := FFCur()
+    if !L.ok
+        return FFMsg(L.name " не установлен на этом ПК — шрифт ставить некуда")
+    fd := FnMods() "\content\fonts", mark := fd "\.pomimakro-font"
+    ; чужой шрифт (поставлен до pomimakro) - сначала в папку fonts, чтобы его можно было вернуть из списка
+    if (FileExist(fd "\CustomFont.ttf") && !FileExist(mark)) {
+        bk := FnMyDir() "\Шрифт из " L.name ".ttf"
+        try {
+            DirCreate FnMyDir()
+            if !FileExist(bk)
+                FileCopy fd "\CustomFont.ttf", bk
+        }
+    }
+    try {
+        if (FN_ID = "-") {                         ; родной: убрать наш шрифт (лаунчер вернёт свои файлы сам)
+            try FileDelete fd "\CustomFont.ttf"
+            try DirDelete fd "\families", true
+            if (L.name = "pomimakro") {            ; метка: шрифт из модов Fishstrap тоже не брать
+                DirCreate fd
+                f := FileOpen(mark, "w", "UTF-8"), f.Write("-"), f.Close()
+            } else
+                try FileDelete mark
+            FFMsg("Шрифт — родной · в игре — после перезапуска Roblox")
+            return true
+        }
+        src := FnPath(FN_ID), cd := FnClientDir()
+        if (src = "" || !FileExist(src))
+            return FFMsg("Файл шрифта не найден — выбери другой")
+        if (cd = "")
+            return FFMsg("Roblox ещё не скачан — нажми «Играть» один раз, потом выбери шрифт")
+        if ((e := FnScale(src, fd "\CustomFont.ttf", FN_SIZES()[FN_SIZE])) != "")
+            return FFMsg("Шрифт не поставился: " e)
+        DirCreate fd "\families"
+        n := 0
+        Loop Files cd "\content\fonts\families\*.json" {
+            if (A_LoopFileName = "NotoSansCJKFallback.json")
+                continue
+            s := FileRead(A_LoopFileFullPath, "UTF-8")
+            s := RegExReplace(s, '"assetId"\s*:\s*"[^"]*"', '"assetId": "rbxasset://fonts/CustomFont.ttf"')
+            f := FileOpen(fd "\families\" A_LoopFileName, "w", "UTF-8-RAW"), f.Write(s), f.Close()
+            n++
+        }
+        f := FileOpen(mark, "w", "UTF-8"), f.Write(FN_ID), f.Close()
+        FFMsg("Шрифт «" FnCur().name "» — на весь текст (" n " семейств) · в игре — после перезапуска Roblox")
+        return true
+    } catch as e
+        FFMsg("Шрифт не поставился: " e.Message)
+}
+FnSet(id) {
+    global FN_ID := id, fnListOpen := false
+    try IniWrite id, INI, "Font", "Id"
+    FnList(true)                                   ; только что добавленный шрифт - сразу в списке
+    FnApply()
+    Invalidate()
+}
+FnSetSize(j) {
+    global FN_SIZE := j
+    try IniWrite j, INI, "Font", "Size"
+    if (FN_ID = "" || FN_ID = "-")                 ; шрифт ещё не выбран в pomimakro - размер пригодится потом
+        return (FFMsg("Размер — для шрифта, выбранного здесь: выбери шрифт выше"), Invalidate())
+    FnApply()
+    Invalidate()
+}
+FnToggleList() {
+    global fnListOpen := !fnListOpen
+    FFBlur()
+    Invalidate()
+}
+FnAdd() {                                          ; свой шрифт: скопировать в папку fonts и сразу поставить
+    FFBlur()
+    p := FileSelect(1, , "Выбери шрифт (.ttf или .otf)", "Шрифты (*.ttf; *.otf)")
+    if (p = "")
+        return
+    SplitPath p, &fn
+    try {
+        try b := FileRead(p, "RAW")
+        if (!IsSet(b) || !FnTables(b).Has("hhea"))
+            return FFMsg("Это не шрифт TTF/OTF")
+        DirCreate FnMyDir()
+        FileCopy p, FnMyDir() "\" fn, 1
+    } catch as e
+        return FFMsg("Не скопировался: " e.Message)
+    FnSet("my:" fn)
 }
 
 ; ---- что пишется внизу панели ----
@@ -3602,6 +3927,8 @@ FFSetVia(name) {
     if !L.ok
         return FFMsg(name " не установлен на этом ПК — нажми «Играть», открою, где скачать")
     try FFProto()                                  ; ссылки «Играть» на сайте - туда же
+    if (FN_ID != "")                               ; выбранный шрифт - в моды нового лаунчера
+        try FnApply()
     if (!FileExist(L.json) && FF.Length) {         ; у нового пока нет флагов - переносим текущие
         if FFSave()
             FFMsg("Флаги перенесены в " name " (" FF.Length ")")
@@ -3925,6 +4252,57 @@ DrawFlags(y) {
     y += ch + 6
     Txt("Сохраняется сразу · в игре — после перезапуска Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
     y += 18 + 18
+
+    ; --- текст в игре: свой шрифт (как мод шрифта у Fishstrap) ---
+    y := Section("ТЕКСТ В ИГРЕ", y)
+    cur := FnCur()
+    ch := 72 + 44 + 64 + 2
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 37)
+    Box(x + 12, y + 12, w - 24, 54, 10, ARGB("000000", 60))
+    Txt((cur.cyr ? "Привет! " : "Hello! ") "Blox Fruits 123", x + 16, y + 12, w - 32, 54, ARGB("FFFFFF"), 17, 0, 1
+        , (cur.path != "") ? "file:" cur.path : "")
+    ry := y + 72
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Шрифт", x + 16, ry, 100, 44, ARGB(TEXT1), 12.5)
+    Btn("fnpick", x + w - 14 - 210, ry + 8, 210, 28, cur.name (fnListOpen ? "  ▴" : "  ▾"), () => FnToggleList()
+        , "Выбрать шрифт для всего текста в Roblox")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Размер букв", x + 16, ry + 6, 150, 20, ARGB(TEXT1), 12.5)
+    Txt("«Обычный» — как родной текст", x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
+    Seg("fnsize", x + 14, ry + 30, w - 28, 28, ["Мельче", "Обычный", "Крупнее", "Огромный"], FN_SIZE, (j) => FnSetSize(j)
+        , "Размер букв выбранного шрифта · подгоняется под родной текст Roblox сам")
+    y += ch + 6
+    Txt("Ставится в " FFCur().name " · в игре — после перезапуска Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
+    y += 18 + 8
+    if fnListOpen {
+        items := FnList(), rh := 46
+        ch := items.Length * rh + 4
+        GlassCard(x, y, w, ch)
+        ry := y + 2
+        for i, it in items {
+            if Vis(ry, rh) {
+                hid := "fn:" it.id, hv := HoverT(hid), sel := (it.id = FN_ID)
+                if (i > 1)
+                    Line(x + 14, ry, x + w - 14, ry, ARGB("FFFFFF", 12))
+                if (sel || hv > 0.01)
+                    Box(x + 6, ry + 3, w - 12, rh - 6, 9, sel ? ARGB(ACCENT, 70) : ARGB("FFFFFF", 18 * hv))
+                Txt(it.name, x + 16, ry, w - 130, rh, ARGB("FFFFFF"), 14, 0, 0, (it.path != "") ? "file:" it.path : "")
+                sub := it.cyr ? (it.HasOwnProp("my") ? "свой" : "") : "без русских букв"
+                Txt(sub, x + w - 150, ry, 108, rh, ARGB(TEXT3), 10, 0, 2)
+                if sel
+                    Icon(0xE73E, x + w - 40, ry, 26, rh, ARGB("FFFFFF"), 11)
+                AddHit(x + 6, ry + 3, w - 12, rh - 6, hid, FnSet.Bind(it.id)
+                    , it.name (it.cyr ? "" : " · русский текст будет запасным шрифтом"))
+            }
+            ry += rh
+        }
+        y += ch + 10
+        Btn("fnadd", x, y, w, 36, "Добавить свой шрифт (.ttf / .otf)", () => FnAdd()
+            , "Любой шрифт с компьютера — например, Minecraft. Скопируется в папку fonts рядом с pomimakro", "primary")
+        y += 36 + 18
+    }
 
     ; --- все флаги списком (для тех, кто знает, что делает) ---
     y := Section("РЕДАКТОР ФЛАГОВ", y)
@@ -5797,6 +6175,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [43, "Во «Флагах» новый раздел «Текст в игре»: свой шрифт на весь текст Roblox — пиксельный, Fredoka (как в Blox Fruits), маркер и другие, или любой свой файл (например, Minecraft). Размер букв подгоняется под родной сам, есть «Мельче/Крупнее»"],
     [42, "pomimakro теперь сам лаунчер, как Fishstrap: во «Флагах» выбери «Через: pomimakro» — он сам скачает и обновит Roblox, положит флаги и запустит. Кнопка «Играть» на сайте Roblox тоже пойдёт через него. Вернёшь Fishstrap/Bloxstrap — ссылки уйдут обратно им"],
     [41, "Во «Флагах» над «Играть» — выбор «Через»: Fishstrap, Bloxstrap или Roblox. Если лаунчера нет на ПК, «Играть» откроет, где его скачать; флаги переезжают в новый лаунчер сами"],
     [40, "Вкладка «Флаги» снова как в версии 38: список флагов — под кнопкой «Свои флаги и вставка»"],
