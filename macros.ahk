@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 37   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 38  ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -3067,8 +3067,8 @@ FFParse(s) {                                       ; плоский JSON "Фла
     out := [], pos := 1
     while (pos := RegExMatch(s, '"([A-Za-z0-9_]+)"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(true|false|-?\d+(?:\.\d+)?))', &m, pos)) {
         v := (m[3] != "") ? m[3] : StrReplace(StrReplace(m[2], '\"', '"'), "\\", "\")
-        if (m[3] = "true" || m[3] = "false")
-            v := StrTitle(m[3])                    ; как пишет Fishstrap: True / False
+        if (v = "true" || v = "false")
+            v := StrTitle(v)                       ; как пишет Fishstrap: True / False
         out.Push([m[1], v]), pos += m.Len
     }
     return out
@@ -3180,14 +3180,71 @@ FFAdd() {
     if FFSave()
         FFMsg((old ? "Изменён: " : "Добавлен: ") n " = " v)
 }
-FFPaste() {
-    add := FFParse(A_Clipboard)
-    if !add.Length
-        return FFMsg("В буфере нет флагов — скопируй JSON (как для «Импорт JSON» в Fishstrap)")
-    FFMerge(add)
-    if FFSave()
-        FFMsg("Вставлено флагов: " add.Length)
+; флаги из любого текста: JSON (Fishstrap/Bloxstrap) или строки "Имя = Значение" / "Имя: Значение"
+FFParseAny(s) {
+    out := FFParse(s)
+    if out.Length
+        return out
+    Loop Parse, s, "`n", "`r" {
+        if RegExMatch(A_LoopField, '^\s*"?((?:DF|SF|F)(?:Flag|Int|String|Log)[A-Za-z0-9_]+)"?\s*[:=]\s*"?([^",]*?)"?\s*,?\s*$', &m) && (m[2] != "")
+            out.Push([m[1], FFIsBool(m[2]) ? StrTitle(m[2]) : m[2]])
+    }
+    return out
 }
+; добавить пачку и сказать по-человечески, что вышло
+FFImportArr(add) {
+    nw := 0, ch := 0
+    for f in add
+        if !(i := FFFind(f[1]))
+            nw++
+        else if (FF[i][2] !== f[2])
+            ch++
+    FFMerge(add)
+    if !FFSave()
+        return
+    FFMsg((nw || ch) ? "Добавлено: " nw (ch ? ", изменено: " ch : "") " · " FFAfter()
+        : "Эти флаги уже стоят (" add.Length ") — ничего нового")
+}
+; окно "Вставить флаги", как «Импорт JSON» в Fishstrap: большое поле, Ctrl+V, «Добавить»
+FFImportWin() {
+    static w := 0
+    FFBlur()
+    if w
+        try w.Destroy()
+    w := Gui("+Owner" g.Hwnd " +AlwaysOnTop -MinimizeBox", "Вставить флаги")
+    w.BackColor := "141019", w.MarginX := 16, w.MarginY := 14
+    w.SetFont("s10 c" TEXT1, "Segoe UI")
+    w.AddText("w440", "Вставь сюда флаги (Ctrl+V):`nJSON из Fishstrap/Bloxstrap или строки «Имя = Значение»")
+    w.SetFont("s10 c" TEXT1, "Consolas")
+    ed := w.AddEdit("w440 r14 -Wrap +Multi -E0x200 Background1F1A2A")
+    w.SetFont("s10 cFF8A8D", "Segoe UI")
+    st := w.AddText("w440 h20", "")
+    w.SetFont("s10 c" TEXT1, "Segoe UI")
+    ok := w.AddButton("w212 h32 Default", "Добавить")
+    no := w.AddButton("x+16 w212 h32", "Отмена")
+    for c in [ok, no]
+        DllCall("uxtheme\SetWindowTheme", "Ptr", c.Hwnd, "Str", "DarkMode_Explorer", "Ptr", 0)
+    DllCall("uxtheme\SetWindowTheme", "Ptr", ed.Hwnd, "Str", "DarkMode_CFD", "Ptr", 0)
+    if FFParseAny(A_Clipboard).Length              ; в буфере уже флаги - сразу подставить
+        ed.Value := A_Clipboard
+    ok.OnEvent("Click", (*) => FFImportGo(w, ed, st))
+    no.OnEvent("Click", (*) => w.Destroy())
+    w.OnEvent("Escape", (*) => w.Destroy())
+    DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", w.Hwnd, "Int", 20, "Int*", 1, "Int", 4)   ; тёмный заголовок
+    WinGetPos(&px, &py, &pw, , g)
+    w.Show("x" (px + (FULL ? pw // 2 - 240 : 0)) " y" (py + 120))
+    ed.Focus()
+}
+FFImportGo(w, ed, st) {
+    add := FFParseAny(ed.Value)
+    if !add.Length {
+        st.Value := "Не нашёл флагов. Пример:  FFlagDebugSkyGray = True"
+        return
+    }
+    w.Destroy()
+    FFImportArr(add)
+}
+FFPaste() => FFImportWin()
 FFCopy() {
     A_Clipboard := FFJson()
     FFMsg("JSON с флагами скопирован — можно кинуть другу")
@@ -3325,23 +3382,29 @@ FFChar(c) {
     global ffBuf
     if (c = 22) {                                  ; Ctrl+V
         clip := A_Clipboard
-        if (ffEdit != "pid" && SubStr(ffEdit, 1, 4) != "val:" && InStr(clip, ":") && (add := FFParse(clip)).Length) {
-            FFBlur()                               ; вставили JSON в поле - это импорт
-            FFMerge(add)
-            if FFSave()
-                FFMsg("Вставлено флагов: " add.Length)
+        if (ffEdit != "pid" && SubStr(ffEdit, 1, 4) != "val:" && RegExMatch(clip, "[:=]") && (add := FFParseAny(clip)).Length) {
+            FFBlur()                               ; вставили флаги в поле - это импорт
+            FFImportArr(add)
             return 0
         }
         ffBuf .= StrSplit(Trim(clip, " `t`r`n"), "`n", "`r")[1]
     } else if (c >= 32 && c != 127) {
         if (ffEdit = "pid" && (c < 48 || c > 57))
             return 0
-        ffBuf .= Chr(c)
+        ffBuf .= (ffEdit = "pid") ? Chr(c) : FFLatin(Chr(c))   ; русская раскладка -> латиница по клавишам
     } else
         return 0
     ffBuf := SubStr(ffBuf, 1, 120)
     FFLive()
     return 0
+}
+; флаги только латиницей: напечатал в русской раскладке ("Ааадфп") - берём те же клавиши ("FFflag")
+FFLatin(ch) {
+    static ru := "йцукенгшщзхъфывапролджэячсмитьбюё", en := "qwertyuiop[]asdfghjkl;'zxcvbnm,.``"
+    if !(i := InStr(ru, StrLower(ch), true))
+        return ch
+    e := SubStr(en, i, 1)
+    return (ch == StrLower(ch)) ? e : StrUpper(e)
 }
 FFLive() {
     global ffQ
@@ -3507,7 +3570,7 @@ DrawFlags(y) {
 
     ; --- все флаги списком (для тех, кто знает, что делает) ---
     y := Section("РЕДАКТОР ФЛАГОВ", y)
-    Btn("ffed", x, y, w, 36, ffEditorOpen ? "Скрыть редактор" : "Открыть редактор  ·  флагов: " FF.Length
+    Btn("ffed", x, y, w, 36, ffEditorOpen ? "Скрыть редактор" : "Свои флаги и вставка  ·  флагов: " FF.Length
         , () => FFToggleEditor(), "Все флаги списком — как «Fast Flag Editor» в Fishstrap")
     y += 36
     if !ffEditorOpen
@@ -3524,7 +3587,7 @@ DrawFlags(y) {
         y += 28 + 10
     }
     bw := (w - 16) / 3
-    Btn("ffpaste", x, y, bw, 34, "Вставить JSON", () => FFPaste(), "Взять флаги из скопированного JSON (как «Импорт JSON» в Fishstrap)")
+    Btn("ffpaste", x, y, bw, 34, "Вставить флаги", () => FFPaste(), "Окно, куда вставить флаги: JSON или «Имя = Значение» (как «Импорт JSON» в Fishstrap)", "primary")
     Btn("ffcopy", x + bw + 8, y, bw, 34, "Копировать", () => FFCopy(), "Все флаги — в буфер обмена JSON-ом")
     clr := ffClearT && (A_TickCount - ffClearT < 3000)
     Btn("ffclear", x + 2 * (bw + 8), y, bw, 34, clr ? "Точно?" : "Очистить", () => FFClear(), "Удалить все флаги (спросит ещё раз)", "danger")
@@ -3546,7 +3609,7 @@ DrawFlags(y) {
     rh := 36, ch := shown.Length ? shown.Length * rh + 4 : 56
     GlassCard(x, y, w, ch)
     if !shown.Length
-        Txt(FF.Length ? "Ничего не нашлось" : "Флагов пока нет — добавь выше или вставь JSON", x, y, w, ch, ARGB(TEXT3), 11.5, 0, 1)
+        Txt(FF.Length ? "Ничего не нашлось" : "Флагов пока нет — добавь выше или «Вставить флаги»", x, y, w, ch, ARGB(TEXT3), 11.5, 0, 1)
     ry := y + 2
     for i, f in shown {
         if Vis(ry, rh) {
@@ -5386,6 +5449,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [38, "Флаги вставлять проще: «Свои флаги и вставка» → «Вставить флаги» открывает окно, куда кидаешь JSON или строки «Имя = Значение». Пишет, сколько добавлено и изменено. Имя флага можно печатать и в русской раскладке"],
     [37, "Вкладка «Флаги» стала проще, как в Fishstrap: кнопка «Играть» и понятные настройки графики — рендер, сглаживание, текстуры, без травы, серое небо. Весь список флагов — в «Редакторе флагов» внизу"],
     [36, "Новая вкладка «Флаги»: FastFlags как в Fishstrap — добавить, поменять, выключить, вставить JSON. Кнопка «Играть с флагами» сама запускает Roblox (через Fishstrap, Bloxstrap или напрямую) — можно сразу в Blox Fruits или в любую игру по id"],
     [35, "Поиск теперь строкой слева вверху, прямо под названием pomimakro: кликни и пиши (или Ctrl+F)"],
