@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 64 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 65 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -4759,7 +4759,7 @@ global OVL_SEA := IniInt("Main", "GameFxSea", SEASON ? SEASON : 5)
 if (OVL_SEA < 1 || OVL_SEA > 5)
     OVL_SEA := 5
 global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: [], bursts: [], breq: 0
-    , hop: 0, flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0, blink: 0, mb: false}
+    , hop: 0, flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0, blink: 0, bq: 0}
 ; «Живой экран в игре»: огоньки по краю экрана Roblox, падающие звёзды, искорки от своих кликов (Main/GameLively)
 global GLIVELY := (IniRead(INI, "Main", "GameLively", 1) != "0")
 ToggleGLively() {
@@ -4894,11 +4894,10 @@ OvTick() {
         }
         OV.hop := t                                 ; фигурка у хотбара подпрыгивает
     }
-    ; свой клик ЛКМ/ПКМ (физический, автокликер не считается) - фигурка моргает (v64)
-    mb := GetKeyState("LButton", "P") || GetKeyState("RButton", "P")
-    if (mb && !OV.mb)
-        OV.blink := t
-    OV.mb := mb
+    ; свой клик ЛКМ/ПКМ - фигурка моргает: каждый клик - отдельный морг (закрыла 65 мс, открыла хотя бы 55 мс),
+    ; при спаме клики ждут в очереди (до 3), чтобы глаза не "залипали" закрытыми (v65)
+    if (OV.bq && t - OV.blink >= 120)
+        OV.blink := t, OV.bq -= 1
     if (OVL && GLIVELY)
         OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s)
     sv := DG
@@ -4936,7 +4935,7 @@ OvTick() {
         ovG.Show("NA")
         OV.shown := true
     }
-    SetTimer OvTick, (OV.bursts.Length || IsObject(OV.star)) ? 10 : 20   ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр; вспышка и звезда - 64
+    SetTimer OvTick, (OV.bursts.Length || IsObject(OV.star) || OV.bq || A_TickCount - OV.blink < 130) ? 10 : 20  ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр; вспышка и звезда - 64
 }
 
 ; ---------- «Живой экран в игре» (Настройки → Вид): огоньки по краю, падающие звёзды, искорки от кликов ----------
@@ -5028,8 +5027,8 @@ OvMascot(t, w, h) {
         case 4: MascotPumpkin(t)
         case 5: MascotIceCream(t)
     }
-    if ((MASCOT = 3 || MASCOT = 5) && OV.blink && (el := t - OV.blink) < 220) {   ; у сакуры и пломбира нет глаз - по клику мигают светом
-        a := 1 - el / 220
+    if ((MASCOT = 3 || MASCOT = 5) && OV.blink && (el := t - OV.blink) < 110) {   ; у сакуры и пломбира нет глаз - по клику мигают светом
+        a := 1 - el / 110
         Ellipse(-30, -96, 60, 96, ARGB("FFFFFF", 60 * a))
         Star4(MASCOT = 3 ? 14 : 9, MASCOT = 3 ? -84 : -80, 7 * a + 1, ARGB("FFFFFF", 240 * a))
     }
@@ -5068,8 +5067,13 @@ OvMascot(t, w, h) {
     }
 }
 
-; глаза закрыты: сами раз в period мс на dur мс, и ещё 150 мс после своего клика ЛКМ/ПКМ
-MascotBlink(t, period, dur) => (Mod(t, period) < dur) || (OV.blink && t - OV.blink < 150)
+; глаза закрыты: сами раз в period мс на dur мс, и 65 мс на каждый свой клик ЛКМ/ПКМ
+MascotBlink(t, period, dur) => (Mod(t, period) < dur) || (OV.blink && t - OV.blink < 65)
+; отпустил ЛКМ/ПКМ - в очередь морганий (клики автокликера не считаются)
+MascotClick(*) {
+    if (MASCOT && !clicking)
+        OV.bq := Min(OV.bq + 1, 3)
+}
 
 ; тянка: одна из выбранных (на каждый запуск своя), картинка заранее уменьшена под рост
 MascotTyan(t, S) {
@@ -6931,6 +6935,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [65, "Фигурка моргает на каждый клик, даже когда спамишь: закрыла — открыла, глаза больше не остаются закрытыми"],
     [64, "Фигурка в игре моргает на каждый твой клик ЛКМ/ПКМ: тянка и снеговик закрывают глаза, тыква щурится, а сакура и пломбир мигают светом"],
     [63, "У кликов больше нет эффектов — ни в Roblox (ЛКМ/ПКМ), ни на панели. Вспышка осталась только на комбо"],
     [62, "От кликов меньше эффектов: в Roblox на ЛКМ/ПКМ — пара маленьких искорок без подсветки краёв экрана (она осталась только на комбо), на панели искорок тоже меньше"],
@@ -7178,6 +7183,8 @@ for hk in ["~sc035", "~NumpadDiv"]        ; "/" (и на цифровом бло
 for hk in ["~*Enter", "~*NumpadEnter", "~*Escape", "~*LButton"]
     Hotkey hk, ChatClose
 HotIf
+for hk in ["~*LButton Up", "~*RButton Up"]   ; фигурка в игре моргает на каждый клик (свои клики скрипта хоткеи не ловят)
+    Hotkey hk, MascotClick
 
 UpdAfterStart()
 SetTimer () => CheckUpdate(), -2000
