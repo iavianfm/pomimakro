@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 45   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 46   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1240,14 +1240,15 @@ if (SEASON < 0 || SEASON > 5)
 global partsSea := -1                                            ; для какого сезона сейчас частицы
 global TYAN_SEED := Random(1, 99999)                             ; раскладка тянок: новая при каждом запуске и по клику на "Тянки"
 global PIN := (IniRead(INI, "Main", "Pin", 0) = "1")             ; поверх всех окон
-global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги, 5 текст
+global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги, 5 шрифт
 if (curTab < 1 || curTab > 5)
     curTab := 1
 global PANEL_H := IniInt("Main", "PanelH", 690)                  ; высота панели (тянется за уголок)
 
 ; ---------- размеры (в "единицах" макета; на экране x ZK) ----------
 ; SB_H - строка поиска под названием (с 13 дек; всё, что ниже шапки, сдвинуто на неё), hitDY - сдвиг кликабельных мест
-global UI_W := 372, HDR_H := 48, SB_H := 34, VIEW_Y := 176 + SB_H, FOOT_H := 32, hitDY := 0
+global UI_W := 412, CNT_W := 384   ; ширина панели и карточек (до v46 было 372 / 344)
+global HDR_H := 48, SB_H := 34, VIEW_Y := 176 + SB_H, FOOT_H := 32, hitDY := 0
 global UI_H := PANEL_H, ZK := 1.0, PX_W := 0, PX_H := 0
 ; на весь экран (кнопка в шапке / F11): окно во весь монитор, панель увеличена и стоит по центру,
 ; фон и падающее - на весь экран. OX/OY - где на окне начинается панель (пиксели),
@@ -1917,7 +1918,7 @@ DrawHeader() {
     tw := TxtW("pomimakro", 16, 1)
     Txt("pomimakro", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
     if TRIAL {                                     ; пробная версия - сколько осталось (вместо номера версии)
-        bx := 48 + tw + 6, bw := Min(72, 229 - bx)  ; правее - кнопки шапки; не влезает "проба" - только время
+        bx := 48 + tw + 6, bw := Min(72, UI_W - 143 - bx)  ; правее - кнопки шапки; не влезает "проба" - только время
         Box(bx, 17, bw, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
         Txt((bw >= 66 ? "проба " : "") TrialLeftStr(), bx, 17, bw, 15, ARGB("FDBA74"), 9, 1, 1)
         AddHit(bx, 17, bw, 15, "trialb", 0, "Пробная версия: осталось " TrialLeftStr())
@@ -1925,12 +1926,12 @@ DrawHeader() {
         Box(48 + tw + 6, 17, 28, 15, 7.5, ARGB(ACCENT, 70), ARGB(ACCENT, 170), 1)
         Txt("v" APP_VER, 48 + tw + 6, 17, 28, 15, ARGB(ACC_L), 9.5, 1, 1)
     }
-    HdrBtn("pin", 234, PIN ? 0xE840 : 0xE718, () => TogglePin()
+    HdrBtn("pin", UI_W - 138, PIN ? 0xE840 : 0xE718, () => TogglePin()
         , PIN ? "Открепить: обычное окно" : "Закрепить поверх всех окон (и поверх игры в окне)", PIN)
-    HdrBtn("full", 266, FULL ? 0xE73F : 0xE740, () => ToggleFull()
+    HdrBtn("full", UI_W - 106, FULL ? 0xE73F : 0xE740, () => ToggleFull()
         , FULL ? "Обычное окно (F11 или Esc)" : "На весь экран (F11)", FULL)
-    HdrBtn("min", 298, 0xE921, () => g.Minimize(), "Свернуть в панель задач")
-    HdrBtn("close", 330, 0xE8BB, () => HidePanel()
+    HdrBtn("min", UI_W - 74, 0xE921, () => g.Minimize(), "Свернуть в панель задач")
+    HdrBtn("close", UI_W - 42, 0xE8BB, () => HidePanel()
         , "Спрятать в трей" ShortKey("ht") " — макрос продолжит работать")
 }
 
@@ -2012,7 +2013,7 @@ Avatar(x, y, d) {
 
 ; ---------- большая кнопка вкл/выкл ----------
 DrawMaster() {
-    x := 14, y := 54, w := 344, h := 66
+    x := 14, y := 54, w := CNT_W, h := 66
     hv := HoverT("master"), on := Anim("master", MASTER ? 1 : 0)
     GlassCard(x, y, w, h, 16, MixARGB(ARGB("FFFFFF", 26 + 30 * hv), ARGB(ACCENT, 150 + 70 * hv), on), 1.2)
     TyanUnder(x + 80, y, w - 80, h, 7)                 ; не на шаре-кнопке
@@ -2026,26 +2027,26 @@ DrawMaster() {
     Txt(MASTER ? "Макрос включён" : "Макрос выключен", 82, 62, 196, 24, ARGB(TEXT1), 15.5, 1)
     Txt(MASTER ? "Профиль: " PROF_NAMES[PROF] : "Бинды не срабатывают", 82, 86, 196, 18, ARGB(MASTER ? ACC_L : TEXT3), 11.5)
     AddHit(x, y, w, h, "master", () => ToggleMaster(), "Включить / выключить все бинды сразу")
-    Txt("клавиша", 284, 59, 62, 14, ARGB(TEXT3), 10, 0, 1)
-    KeyChip("mt", 286, 75, 60, 30)
+    Txt("клавиша", UI_W - 88, 59, 62, 14, ARGB(TEXT3), 10, 0, 1)
+    KeyChip("mt", UI_W - 86, 75, 60, 30)
     Decor(x, y, w, 7)
 }
 
 ; ---------- вкладки ----------
 DrawTabs() {
-    x := 14, y := 128, w := 344, h := 38
+    x := 14, y := 128, w := CNT_W, h := 38
     Box(x, y, w, h, 12, ARGB(CARD, 190), ARGB("FFFFFF", 20), 1)
-    ; 5 вкладок; номера по порядку появления (4 - "Флаги", 5 - "Текст"), на экране "Настройки" - последней.
+    ; 5 вкладок; номера по порядку появления (4 - "Флаги", 5 - "Шрифт"), на экране "Настройки" - последней.
     ; Ширина - по длине названия (поровну не влезает "Настройки"), остаток делится поровну.
     order := [1, 2, 4, 5, 3]
-    tabs := [["Бинды", 0xE765], ["Монитор", 0xE9D9], ["Настройки", 0xE713], ["Флаги", 0xE7C1], ["Текст", 0xE8D2]]
+    tabs := [["Бинды", 0xE765], ["Монитор", 0xE9D9], ["Настройки", 0xE713], ["Флаги", 0xE7C1], ["Шрифт", 0xE8D2]]
     hints := ["Кнопки, комбо, спам и автокликер", "Что сейчас происходит: скорость, график, счётчики"
         , "Размер, цвет, фон, клавиши, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"
         , "Шрифт для всего текста в Roblox — как у Minecraft, Starborn и других"]
     need := [], sum := 0
     for k, i in order
         need.Push(TxtW(tabs[i][1], 10.5, 1) + 30), sum += need[k]
-    extra := Max(0, (w - sum) / order.Length), tx := [], acc := 0, pos := 1
+    extra := (w - sum) / order.Length, tx := [], acc := 0, pos := 1   ; не влезает - все чуть уже, но в полосе
     for k, i in order {
         tx.Push([acc, need[k] + extra]), acc += need[k] + extra
         pos := (i = curTab) ? k : pos
@@ -2189,7 +2190,7 @@ CardBox(row, x, y, w, h, title, status, scol, seed) {
 
 ; ---------- вкладка "Бинды" ----------
 DrawBinds(y) {
-    Seg("prof", 14, y, 344, 30, PROF_NAMES, PROF, (j) => SetProfile(j)
+    Seg("prof", 14, y, CNT_W, 30, PROF_NAMES, PROF, (j) => SetProfile(j)
         , "Свой набор биндов под каждый фрукт · ПКМ — переименовать · клавиша смены — в Настройках", (j) => RenameProfile(j))
     y += 30 + 12
     Loop COMBOS
@@ -2207,7 +2208,7 @@ RowStatus(row, trig) {
 }
 
 ComboCard(i, y) {
-    x := 14, w := 344, h := 114, row := "m" i
+    x := 14, w := CNT_W, h := 114, row := "m" i
     st := RowStatus(row, row "t")
     CardBox(row, x, y, w, h, "КОМБО " i, st[1], st[2], i)
     ry := y + 34
@@ -2226,7 +2227,7 @@ ComboCard(i, y) {
 }
 
 SpamCard(y) {
-    x := 14, w := 344, h := 178
+    x := 14, w := CNT_W, h := 178
     st := spamming ? ["идёт · " B["sps"] "/с", ACC_L] : RowStatus("s", "st")
     CardBox("s", x, y, w, h, "СПАМ КЛАВИШИ", st[1], st[2], 4)
     ry := y + 34
@@ -2250,7 +2251,7 @@ SpamCard(y) {
 }
 
 ClickCard(y) {
-    x := 14, w := 344, h := 146
+    x := 14, w := CNT_W, h := 146
     st := clicking ? ["кликает · " B["cps"] "/с", ACC_L] : RowStatus("c", "ct")
     CardBox("c", x, y, w, h, "АВТОКЛИКЕР", st[1], st[2], 5)
     ry := y + 34
@@ -2271,7 +2272,7 @@ ClickCard(y) {
 
 ; ---------- вкладка "Монитор" ----------
 DrawMonitor(y) {
-    x := 14, w := 344, tw := (w - 16) / 3
+    x := 14, w := CNT_W, tw := (w - 16) / 3
     Anchor("mon", y, 78), Anchor("graph", y + 88, 170), Anchor("stats", y + 268, 330)
     Tile(x, y, tw, 78, "Спам", histSpam[histSpam.Length], "/с", ACCENT)
     Tile(x + tw + 8, y, tw, 78, "Клики", histClick[histClick.Length], "/с", PINK)
@@ -2432,7 +2433,7 @@ Section(title, y) {
 }
 
 DrawSettings(y) {
-    x := 14, w := 344
+    x := 14, w := CNT_W
     y := Section("РАЗМЕР ПАНЕЛИ", y)
     cur := 0
     for j, v in SCALES
@@ -2860,9 +2861,9 @@ SearchIdx() {
         SItem("Серое небо", "небо скайбокс графика", 4, "ГРАФИКА", "ffg_sky", "Флаги › Графика"),
         SItem("Застывший свет", "тени освещение лаги графика", 4, "ГРАФИКА", "ffg_vox", "Флаги › Графика"),
         SItem("Полный экран по Alt+Enter", "фулскрин полноэкранный", 4, "ГРАФИКА", "ffg_fs", "Флаги › Графика"),
-        SItem("Шрифт в игре", "текст шрифт буквы майнкрафт minecraft font украсить красивый пиксельный fredoka starborn", 5, "ШРИФТЫ", "", "Текст"),
-        SItem("Размер букв в игре", "шрифт текст крупнее мельче", 5, "ТЕКСТ В ИГРЕ", "fnsize", "Текст"),
-        SItem("Добавить свой шрифт", "ttf otf файл шрифт майнкрафт minecraft", 5, "ШРИФТЫ", "fnadd", "Текст"),
+        SItem("Шрифт в игре", "текст шрифт буквы майнкрафт minecraft font украсить красивый пиксельный fredoka starborn", 5, "ШРИФТЫ", "", "Шрифт"),
+        SItem("Размер букв в игре", "шрифт текст крупнее мельче", 5, "ТЕКСТ В ИГРЕ", "fnsize", "Шрифт"),
+        SItem("Добавить свой шрифт", "ttf otf файл шрифт майнкрафт minecraft", 5, "ШРИФТЫ", "fnadd", "Шрифт"),
         SItem("Редактор флагов", "fastflags фаст флаги fflag json fishstrap bloxstrap фиштрап блокстрап вставить скопировать", 4, "РЕДАКТОР ФЛАГОВ", "ffed", "Флаги"),
         SItem("Сбросить бинды", "по умолчанию сброс", 3, "О POMIMAKRO", "reset", ST "в самом низу"),
         SItem("Выйти из pomimakro", "закрыть выход", 3, "О POMIMAKRO", "quit", ST "в самом низу")
@@ -3285,8 +3286,8 @@ Strap(arg) {
     if (dir = "")
         return RbFail(ui, st, pb, cx, (ver = "") ? "Нет связи с серверами Roblox — проверь интернет" : "Roblox не скачался: " err)
     st.Value := "Кладу флаги и моды…"
-    RbFlags(dir)
-    RbMods(dir)
+    try RbFlags(dir)                               ; файл занят (Roblox уже открыт из этой папки) - всё равно запускаем
+    try RbMods(dir)
     RbClean(root, dir)
     st.Value := "Запускаю Roblox…", pb.Value := 1000
     try Run('"' dir '\RobloxPlayerBeta.exe" ' ((arg != "") ? '"' arg '"' : "--app"), dir)
@@ -3447,6 +3448,9 @@ RbMods(dir) {
             DirCreate dd
             FileCopy src, dst, 1
             s .= rel "`n"
+        } catch {
+            if prev.Has(rel)                       ; файл занят (Roblox открыт) - мод там уже лежит, из списка не терять,
+                s .= rel "`n"                      ; иначе в следующий раз сам мод сохранится как «оригинал»
         }
     }
     try {
@@ -3612,6 +3616,7 @@ FnHasCyr(path) {                                   ; есть ли в шрифт
             DllCall("gdi32\GetGlyphIndicesW", "Ptr", dc, "WStr", "Жя", "Int", 2, "Ptr", idx, "UInt", 1)
             ok := (NumGet(idx, 0, "UShort") != 0xFFFF && NumGet(idx, 2, "UShort") != 0xFFFF) ? 1 : 0
             DllCall("SelectObject", "Ptr", dc, "Ptr", old), DllCall("DeleteDC", "Ptr", dc), DllCall("DeleteObject", "Ptr", hf)
+            DllCall("gdi32\RemoveFontResourceExW", "WStr", path, "UInt", 0x10, "Ptr", 0)      ; подключали только на замер
         }
     }
     return cache[path] := ok
@@ -3632,6 +3637,7 @@ FnGdiCap(path) {                                   ; высота прописн
                 , "Ptr", mat, "UInt") != 0xFFFFFFFF)
                 cap := NumGet(gm, 12, "Int") / 1000        ; gmptGlyphOrigin.y - верх буквы над базовой линией
             DllCall("SelectObject", "Ptr", dc, "Ptr", old), DllCall("DeleteDC", "Ptr", dc), DllCall("DeleteObject", "Ptr", hf)
+            DllCall("gdi32\RemoveFontResourceExW", "WStr", path, "UInt", 0x10, "Ptr", 0)      ; подключали только на замер
         }
     }
     return cap
@@ -3730,7 +3736,7 @@ FnApply() {
                 f := FileOpen(mark, "w", "UTF-8"), f.Write("-"), f.Close()
             } else
                 try FileDelete mark
-            FFMsg("Шрифт — родной · в игре — после перезапуска Roblox")
+            FFMsg("Шрифт — родной · перезапусти Roblox")
             return true
         }
         src := FnPath(FN_ID), cd := FnClientDir()
@@ -3751,7 +3757,7 @@ FnApply() {
             n++
         }
         f := FileOpen(mark, "w", "UTF-8"), f.Write(FN_ID), f.Close()
-        FFMsg("Шрифт «" FnCur().name "» — на весь текст (" n " семейств) · в игре — после перезапуска Roblox")
+        FFMsg("Шрифт «" FnCur().name "» поставлен · перезапусти Roblox")
         return true
     } catch as e
         FFMsg("Шрифт не поставился: " e.Message)
@@ -3767,7 +3773,7 @@ FnSetSize(j) {
     global FN_SIZE := j
     try IniWrite j, INI, "Font", "Size"
     if (FN_ID = "" || FN_ID = "-")                 ; шрифт ещё не выбран в pomimakro - размер пригодится потом
-        return (FFMsg("Размер — для шрифта, выбранного здесь: выбери шрифт выше"), Invalidate())
+        return (FFMsg("Сначала выбери шрифт в списке ниже"), Invalidate())
     FnApply()
     Invalidate()
 }
@@ -4194,9 +4200,9 @@ FFToggleEditor() {
     Invalidate()
 }
 
-; вкладка "Текст": свой шрифт на весь текст Roblox (как мод шрифта у Fishstrap; код - у FnApply)
+; вкладка "Шрифт": свой шрифт на весь текст Roblox (как мод шрифта у Fishstrap; код - у FnApply)
 DrawFonts(y) {
-    x := 14, w := 344
+    x := 14, w := CNT_W
     y := Section("ТЕКСТ В ИГРЕ", y)
     cur := FnCur()
     ch := 72 + 64 + 2
@@ -4249,7 +4255,7 @@ DrawFonts(y) {
 DrawFlags(y) {
     if !FF_LOADED
         FFLoad()
-    x := 14, w := 344, L := FFCur()
+    x := 14, w := CNT_W, L := FFCur()
 
     ; --- играть ---
     pc := (FF_PLACE = 3) ? 40 : 0
@@ -6179,7 +6185,8 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
-    [45, "Шрифты переехали в свою вкладку «Текст» (рядом с «Флагами»): сверху превью и размер букв, ниже сразу весь список шрифтов"],
+    [46, "Панель стала шире — все пять вкладок помещаются, «Настройки» больше не вылезают за край. Вкладка «Текст» теперь называется «Шрифт». Исправлено: «файл скачался битым» при обновлении (GitHub отдавал файлы разных версий); запуск Roblox через pomimakro больше не падает, если флаги не записались; моды не теряются, когда Roblox уже открыт; короче сообщения про шрифт"],
+    [45, "Шрифты переехали в свою вкладку «Шрифт» (рядом с «Флагами»): сверху превью и размер букв, ниже сразу весь список шрифтов"],
     [43, "Во «Флагах» новый раздел «Текст в игре»: свой шрифт на весь текст Roblox — пиксельный, Fredoka (как в Blox Fruits), маркер и другие, или любой свой файл (например, Minecraft). Размер букв подгоняется под родной сам, есть «Мельче/Крупнее»"],
     [42, "pomimakro теперь сам лаунчер, как Fishstrap: во «Флагах» выбери «Через: pomimakro» — он сам скачает и обновит Roblox, положит флаги и запустит. Кнопка «Играть» на сайте Roblox тоже пойдёт через него. Вернёшь Fishstrap/Bloxstrap — ссылки уйдут обратно им"],
     [41, "Во «Флагах» над «Играть» — выбор «Через»: Fishstrap, Bloxstrap или Roblox. Если лаунчера нет на ПК, «Играть» откроет, где его скачать; флаги переезжают в новый лаунчер сами"],
