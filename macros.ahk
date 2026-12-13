@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 71 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 72 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -5013,15 +5013,23 @@ MascotFig(t, rt, cx, base, S, hopDelay) {
     hop := 0
     if (OV.hop && (el := rt - OV.hop - hopDelay) >= 0 && el < 450)
         hop := Sin(3.14159 * el / 450) * 14
+    ; v72 «чуть анимировать»: раз в ~6,5 с сама подпрыгивает - присела, прыжок, пружинка при приземлении
+    q := 0, ip := Mod(t + 2600, 6500)
+    if (ip < 140)
+        q := Sin(3.14159 * ip / 140) * 0.07                       ; присела перед прыжком
+    else if (ip < 600)
+        hop := Max(hop, Sin(3.14159 * (ip - 140) / 460) * 9), q := -0.04 * Sin(3.14159 * (ip - 140) / 460)   ; в воздухе вытянулась
+    else if (ip < 820)
+        q := Sin(3.14159 * (ip - 600) / 220) * 0.06 * (1 - (ip - 600) / 440)   ; пружинит при приземлении
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
     DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", base - 4, "Int", 0)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", S, "Float", S, "Int", 0)
     Ellipse(-26 + hop * 0.4, -4, 52 - hop * 0.8, 8, ARGB("000000", 70 - hop * 2))   ; тень
-    breathe := 1 + 0.018 * Sin(t / 520)
+    breathe := 1 + 0.025 * Sin(t / 520) - q
     st := 0
     DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
     DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -hop, "Int", 0)
-    DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", DG, "Float", Sin(t / 1700) * 2.2, "Int", 0)
+    DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", DG, "Float", Sin(t / 1700) * 3.2 + Sin(t / 730) * 0.8, "Int", 0)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", 2 - breathe, "Float", breathe, "Int", 0)
     switch MASCOT {
         case 1: MascotGirl(t)                       ; (до v57 тут была круглая наклейка из tyans - попросили стоячую)
@@ -6934,6 +6942,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [72, "Фигурки в игре стали живее: иногда сами подпрыгивают с пружинкой, чуть сильнее покачиваются"],
     [71, "На большой кнопке и в мониторе теперь «Трап включён / выключен» вместо «Макрос»"],
     [70, "Мелкие копии фигурок убраны — в игре снова одна фигурка на прежнем месте"],
     [69, "Фигурки больше не реагируют ни на мышь, ни на клавиатуру — просто сами иногда моргают"],
