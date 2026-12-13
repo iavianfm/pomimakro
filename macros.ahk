@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 56 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 57 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -2151,7 +2151,7 @@ Toggle(id, x, y, on, fn, hint) {
 }
 
 ; ряд из нескольких вариантов (выбранный - цветной, плашка плавно переезжает)
-Seg(id, x, y, w, h, labels, cur, onPick, hint, onRight := 0) {
+Seg(id, x, y, w, h, labels, cur, onPick, hint, onRight := 0, fs := 11.5) {
     n := labels.Length, sw := w / n
     Box(x, y, w, h, 9, ARGB("FFFFFF", 12), ARGB("FFFFFF", 20), 1)
     if cur {
@@ -2163,7 +2163,7 @@ Seg(id, x, y, w, h, labels, cur, onPick, hint, onRight := 0) {
         i := A_Index, sid := id ":" i, hv := HoverT(sid)
         if (i != cur && hv > 0.01)
             Box(x + (i - 1) * sw + 2, y + 2, sw - 4, h - 4, 7, ARGB("FFFFFF", 26 * hv))
-        Txt(labels[i], x + (i - 1) * sw, y, sw, h, ARGB((i = cur) ? "FFFFFF" : TEXT2), 11.5, (i = cur) ? 1 : 0, 1)
+        Txt(labels[i], x + (i - 1) * sw, y, sw, h, ARGB((i = cur) ? "FFFFFF" : TEXT2), fs, (i = cur) ? 1 : 0, 1)
         AddHit(x + (i - 1) * sw, y, sw, h, sid, onPick.Bind(i), hint, onRight ? onRight.Bind(i) : 0)
     }
 }
@@ -2676,6 +2676,14 @@ DrawSettings(y) {
         , !OVL ? 6 : (OVL_SEA = 5) ? 1 : OVL_SEA + 1, (j) => (j = 6) ? (OVL ? ToggleGameFx() : 0) : SetGameFxSea([5, 1, 2, 3, 4][j])
         , "Что падает на экране Roblox — своя тема, не зависит от панели; «Нет» — выключить визуалы в игре")
     ry += 64
+    ; фигурка - сразу под темой «В игре» (так попросили); порядок на экране: тянка, снеговик, сакура, пломбир, тыква, нет
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Фигурка в игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Txt("справа от хотбара", x + 150, ry + 8, w - 166, 18, ARGB(TEXT3), 10.5, 0, 2)
+    Seg("mascot", x + 14, ry + 30, w - 28, 28, ["Тянка", "Снеговик", "Сакура", "Пломбир", "Тыква", "Нет"]
+        , [6, 1, 2, 3, 5, 4][MASCOT + 1], (j) => SetMascot([1, 2, 3, 5, 4, 0][j])
+        , "Кто стоит в Roblox внизу справа — рядом с «Summon Sea Beast» в Blox Fruits; при комбо подпрыгивает", 0, 10.5)
+    ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
     Seg("gamefxamt", x + w - 14 - 226, ry + 8, 226, 28, ["Мало", "Средне", "Много"], OVL_AMT
@@ -2691,13 +2699,6 @@ DrawSettings(y) {
     Txt("огоньки, звёзды, искорки", x + 16 + TxtW("Живой экран", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
     Toggle("glively", x + w - 14 - 40, ry + 11, GLIVELY, () => ToggleGLively()
         , "В Roblox: огоньки бегут по краю экрана (при спаме и автоклике — быстрее), иногда падает звезда, от твоих кликов — искорки")
-    ry += 44
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Фигурка в игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
-    Txt("справа от хотбара", x + 150, ry + 8, w - 166, 18, ARGB(TEXT3), 10.5, 0, 2)
-    Seg("mascot", x + 14, ry + 30, w - 28, 28, ["Тянка", "Снеговик", "Сакура", "Тыква", "Нет"]
-        , MASCOT ? MASCOT : 5, (j) => SetMascot((j = 5) ? 0 : j)
-        , "Кто стоит в Roblox внизу справа — рядом с «Summon Sea Beast» в Blox Fruits; при комбо подпрыгивает")
     y += ch + 18
 
     y := Section("ССЫЛКИ", y)
@@ -4984,7 +4985,7 @@ OvLivelyDraw(t, uw, uh, s) {
 ; 0 нет, 1 тянка, 2 снеговик, 3 сакура, 4 тыква (Main/GameMascot). Стоит на нижнем краю окна игры,
 ; чуть покачивается и "дышит", при комбо подпрыгивает. Рисуется в своих единицах: ноги в (0, 0), рост ~100.
 global MASCOT := IniInt("Main", "GameMascot", 0)
-if (MASCOT < 0 || MASCOT > 4)
+if (MASCOT < 0 || MASCOT > 5)                       ; 5 - пломбир (с v57)
     MASCOT := 0
 SetMascot(v) {
     global MASCOT := v
@@ -5014,18 +5015,25 @@ OvMascot(t, w, h) {
     DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", DG, "Float", Sin(t / 1700) * 2.2, "Int", 0)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", 2 - breathe, "Float", breathe, "Int", 0)
     switch MASCOT {
-        case 1: MascotTyan(t, S)
+        case 1: MascotGirl(t)                       ; (до v57 тут была круглая наклейка из tyans - попросили стоячую)
         case 2: MascotSnowman(t)
         case 3: MascotSakura(t)
         case 4: MascotPumpkin(t)
+        case 5: MascotIceCream(t)
     }
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     switch MASCOT {                                  ; что вокруг (не качается вместе с фигуркой)
-        case 1:                                      ; сердечки поднимаются
+        case 1:                                      ; сердечки поднимаются у головы
             Loop 3 {
                 ph := Mod(t / 2600 + A_Index / 3, 1), a := Sin(ph * 3.14159)
-                Heart(-14 + A_Index * 9 + Sin(t / 500 + A_Index) * 5, -70 - ph * 55, 3.4 + A_Index * 0.4
+                Heart(18 + A_Index * 4 + Sin(t / 500 + A_Index) * 5, -78 - ph * 50, 3.2 + A_Index * 0.4
                     , ARGB(["F472B6", "F9A8D4", "E879F9"][A_Index], 220 * a))
+            }
+        case 5:                                      ; холодные искорки
+            Loop 4 {
+                ph := Mod(t / (2400 + A_Index * 450) + A_Index * 0.27, 1), a := Sin(ph * 3.14159)
+                Star4(Sin(A_Index * 4.7) * 26 + Sin(t / 650 + A_Index) * 4, -50 - ph * 45, 2.2 + Mod(A_Index, 2)
+                    , ARGB(["FFFFFF", "DDF0FF"][Mod(A_Index, 2) + 1], 230 * a))
             }
         case 2:                                      ; снежок вокруг
             Loop 7 {
@@ -5072,6 +5080,135 @@ MascotTyan(t, S) {
         key := k2
     }
     DllCall("gdiplus\GdipDrawImageRect", "Ptr", DG, "Ptr", cache, "Float", -ww / 2, "Float", -hh, "Float", ww, "Float", hh)
+}
+
+; толстая плавная линия с круглыми концами (хвост, руки)
+ThickCurve(pts, col, lw) {
+    buf := Buffer(8 * pts.Length), pen := 0
+    for i, pt in pts
+        NumPut("Float", pt[1], "Float", pt[2], buf, (i - 1) * 8)
+    DllCall("gdiplus\GdipCreatePen1", "UInt", col, "Float", lw, "Int", 0, "Ptr*", &pen)
+    DllCall("gdiplus\GdipSetPenLineCap197819", "Ptr", pen, "Int", 2, "Int", 2, "Int", 0)
+    DllCall("gdiplus\GdipDrawCurve2", "Ptr", DG, "Ptr", pen, "Ptr", buf, "Int", pts.Length, "Float", 0.5)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+; дуга эллипса x, y, w, h от угла a0 на sw градусов
+Arc(x, y, w, h, a0, sw, col, lw) {
+    pen := 0
+    DllCall("gdiplus\GdipCreatePen1", "UInt", col, "Float", lw, "Int", 0, "Ptr*", &pen)
+    DllCall("gdiplus\GdipSetPenLineCap197819", "Ptr", pen, "Int", 2, "Int", 2, "Int", 0)
+    DllCall("gdiplus\GdipDrawArc", "Ptr", DG, "Ptr", pen, "Float", x, "Float", y, "Float", w, "Float", h, "Float", a0, "Float", sw)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+
+; тянка в полный рост: кошачьи ушки, длинные сиреневые волосы, матроска, розовая юбка, гольфы;
+; волосы и хвост покачиваются, моргает, иногда машет рукой. Ноги в (0, 0), макушка с ушками ~-112
+MascotGirl(t) {
+    skin := ARGB("FFE6D8"), skinSh := ARGB("F3C9B8"), hair := ARGB("DCCBF0"), hairSh := ARGB("B9A2D6")
+    pink := ARGB("F472B6"), pinkL := ARGB("F9A8D4"), dark := ARGB("3B2A4A")
+    sw := Sin(t / 900) * 1.8                                       ; волосы качаются
+    ; хвост за спиной
+    tw := Sin(t / 650) * 5
+    ThickCurve([[3, -36], [14, -40], [20 + tw * 0.5, -52], [16 + tw, -62]], hairSh, 3.4)
+    ; длинные волосы сзади
+    FillCurve([[-20, -92], [-24, -70], [-22 + sw, -50], [-14 + sw, -44], [0, -48], [14 + sw, -44], [22 + sw, -50], [24, -70], [20, -92]], hairSh)
+    ; ножки: гольфы и туфельки
+    Box(-7.5, -30, 6, 26, 3, skin), Box(1.5, -30, 6, 26, 3, skin)
+    Box(-7.8, -21, 6.6, 18, 3, ARGB("FFFFFF")), Box(1.2, -21, 6.6, 18, 3, ARGB("FFFFFF"))
+    Line(-7.6, -19, -1.4, -19, pinkL, 1.2), Line(1.4, -19, 7.6, -19, pinkL, 1.2)
+    Ellipse(-9.5, -5.5, 9.5, 6, dark), Ellipse(0, -5.5, 9.5, 6, dark)
+    ; юбка в складку
+    FillPoly([[-10, -47], [10, -47], [18, -28], [-18, -28]], pink)
+    for xx in [-9, -3, 3, 9]
+        Line(xx * 0.55, -46, xx * 1.15, -28.5, ARGB("DB2777", 160), 0.8)
+    Box(-18.5, -30, 37, 2.6, 1.3, ARGB("FFFFFF", 235))
+    ; кофточка-матроска
+    Box(-9.5, -61, 19, 16, 5, ARGB("FFFFFF"))
+    ; левая рука вдоль тела
+    rs := RotBegin(-9, -57, 18)
+    Box(-3, -1, 6, 9, 3, ARGB("FFFFFF")), Box(-2.2, 6, 4.4, 10, 2.2, skin), Ellipse(-2.6, 14, 5.2, 5, skin)
+    RotEnd(rs)
+    ; правая рука: раз в ~7 с машет
+    ph := Mod(t, 7000), up := (ph < 1800) ? Sin(3.14159 * Min(1, ph / 300)) * (ph < 1500 ? 1 : 1 - (ph - 1500) / 300) : 0
+    ang := -18 - up * 130 + (up > 0.5 ? Sin(t / 120) * 14 : 0)
+    rs := RotBegin(9, -57, ang)
+    Box(-3, -1, 6, 9, 3, ARGB("FFFFFF")), Box(-2.2, 6, 4.4, 10, 2.2, skin), Ellipse(-2.6, 14, 5.2, 5, skin)
+    RotEnd(rs)
+    ; воротник и бант
+    FillPoly([[-10, -61], [10, -61], [6, -53], [0, -50], [-6, -53]], pinkL)
+    FillPoly([[0, -54], [-5, -57], [-5, -51]], ARGB("E11D48")), FillPoly([[0, -54], [5, -57], [5, -51]], ARGB("E11D48"))
+    Ellipse(-1.4, -55.4, 2.8, 2.8, ARGB("BE123C"))
+    Box(-2.5, -65, 5, 5, 1, skinSh)                                 ; шея
+    ; кошачьи ушки
+    FillPoly([[-19, -92], [-17, -112], [-6, -102]], hair), FillPoly([[-16.5, -96], [-15.5, -107], [-9, -101]], pinkL)
+    FillPoly([[19, -92], [17, -112], [6, -102]], hair), FillPoly([[16.5, -96], [15.5, -107], [9, -101]], pinkL)
+    ; голова
+    Ellipse(-19, -102, 38, 37, skin)
+    ; глаза (моргает раз в ~3,7 с)
+    if (Mod(t, 3700) < 130) {
+        Arc(-11, -82, 8, 5, 0, 180, dark, 1.3), Arc(3, -82, 8, 5, 0, 180, dark, 1.3)
+    } else {
+        for ex in [-7, 7] {
+            Ellipse(ex - 4, -85, 8, 10, ARGB("FFFFFF"))
+            Ellipse(ex - 3.4, -84.4, 6.8, 9, [ARGB("C084FC"), ARGB("6D28D9"), 1])
+            Ellipse(ex - 1.6, -81.8, 3.2, 4, ARGB("2E1065"))
+            Ellipse(ex - 2.6, -83.6, 2.4, 2.4, ARGB("FFFFFF"))
+            Ellipse(ex + 0.6, -79.2, 1.2, 1.2, ARGB("FFFFFF", 220))
+            Arc(ex - 4.3, -85.6, 8.6, 7, 195, 150, dark, 1.4)          ; ресницы - дугой по верху глаза
+        }
+    }
+    Ellipse(-14.5, -76, 7, 3.6, ARGB("FB7185", 90)), Ellipse(7.5, -76, 7, 3.6, ARGB("FB7185", 90))   ; румянец
+    Arc(-2.2, -76.5, 2.2, 2.2, 0, 180, ARGB("9F1239"), 0.9), Arc(0, -76.5, 2.2, 2.2, 0, 180, ARGB("9F1239"), 0.9)   ; ротик "ω"
+    ; чёлка и пряди по бокам
+    FillCurve([[-20, -86], [-19.5, -99], [-8, -106], [8, -106], [19.5, -99], [20, -86], [15, -91], [10, -85], [5, -92], [0, -86], [-5, -92], [-10, -85], [-15, -91]], hair)
+    FillCurve([[-19.5, -94], [-23 + sw, -76], [-21 + sw, -60], [-17 + sw, -63], [-17, -80]], hair)
+    FillCurve([[19.5, -94], [23 + sw, -76], [21 + sw, -60], [17 + sw, -63], [17, -80]], hair)
+    Arc(-12, -104, 14, 8, 200, 60, ARGB("FFFFFF", 120), 1.2)       ; блик на волосах
+    ; заколка-бантик
+    FillPoly([[12, -98], [7, -102], [7, -94]], pink), FillPoly([[12, -98], [17, -102], [17, -94]], pink)
+    Ellipse(10.6, -99.4, 2.8, 2.8, ARGB("BE185D"))
+}
+
+; белый пломбир в вафельном стаканчике: вафля в клетку, мягкий завиток, капелька тает, милое личико
+MascotIceCream(t) {
+    cup := [[-15, -36], [15, -36], [11, 0], [-11, 0]]
+    FillPoly(cup, ARGB("D9954A"))
+    st := 0, path := 0
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)     ; клетка вафли - только внутри стаканчика
+    buf := Buffer(32)
+    for i, pt in cup
+        NumPut("Float", pt[1], "Float", pt[2], buf, (i - 1) * 8)
+    DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path)
+    DllCall("gdiplus\GdipAddPathPolygon", "Ptr", path, "Ptr", buf, "Int", 4)
+    DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 1)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    Box(-16, -36, 9, 36, 0, ARGB("FFFFFF", 30))                      ; блик слева
+    Loop 9 {
+        o := (A_Index - 5) * 7
+        Line(o - 20, -36, o + 16, 0, ARGB("A8692A", 170), 1)
+        Line(o + 20, -36, o - 16, 0, ARGB("A8692A", 170), 1)
+    }
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    Box(-17.5, -40, 35, 6, 3, [ARGB("F2B869"), ARGB("D18B3D"), 1])   ; край стаканчика
+    ; пломбир
+    white := [ARGB("FFFFFF"), ARGB("E3EAF4"), 1]
+    Ellipse(-20, -54, 40, 19, white)
+    Ellipse(-16, -66, 32, 17, white)
+    Ellipse(-11, -76, 22, 14, white)
+    FillCurve([[-3, -73], [-1, -82], [4, -84], [6, -79], [3, -74]], ARGB("FFFFFF"))   ; завиток сверху
+    Arc(-16, -58, 30, 10, 200, 90, ARGB("C9D6E6", 160), 1), Arc(-12, -70, 22, 8, 200, 90, ARGB("C9D6E6", 160), 1)
+    ; капелька: медленно стекает по стаканчику и снова набирается
+    dk := Mod(t, 5200) / 5200, dl := (dk < 0.7) ? dk / 0.7 * 9 : 9 * (1 - (dk - 0.7) / 0.3)
+    Box(8, -40, 4, 4 + dl, 2, ARGB("FFFFFF")), Ellipse(7.4, -38 + dl, 5.2, 5.2, ARGB("FFFFFF"))
+    ; личико
+    if (Mod(t, 4100) < 130) {
+        Line(-7, -61, -3.6, -61, ARGB("3B2A4A"), 1.2), Line(3.6, -61, 7, -61, ARGB("3B2A4A"), 1.2)
+    } else {
+        Ellipse(-6.6, -63, 3, 3.6, ARGB("3B2A4A")), Ellipse(3.6, -63, 3, 3.6, ARGB("3B2A4A"))
+        Ellipse(-5.8, -62.6, 1, 1, ARGB("FFFFFF")), Ellipse(4.4, -62.6, 1, 1, ARGB("FFFFFF"))
+    }
+    Ellipse(-11, -59, 5, 2.6, ARGB("FB7185", 90)), Ellipse(6, -59, 5, 2.6, ARGB("FB7185", 90))
+    Arc(-2, -60.5, 4, 3, 0, 180, ARGB("9F1239"), 0.9)
 }
 
 MascotSnowman(t) {
@@ -6735,6 +6872,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [57, "«Фигурка в игре» теперь сразу под «В игре». Тянка — в полный рост: кошачьи ушки, матроска, хвост качается, моргает и машет рукой. Новая фигурка — белый пломбир в вафельном стаканчике (капелька тает, моргает)"],
     [56, "Фигурка в игре: в Roblox внизу справа от хотбара (рядом с «Summon Sea Beast» в Blox Fruits) может стоять тянка, снеговик, сакура или тыква. Они дышат и покачиваются, вокруг сердечки, снежок, лепестки или искорки, а при комбо фигурка подпрыгивает. Выбрать — Настройки → «Вид» → «Фигурка в игре»"],
     [55, "Вспышка в Roblox (ЛКМ, ПКМ, комбо) стала слабее: меньше частиц, края экрана подсвечиваются вдвое мягче"],
     [54, "В Roblox вспышка теперь и на ПКМ — так же, как на ЛКМ и комбо"],
