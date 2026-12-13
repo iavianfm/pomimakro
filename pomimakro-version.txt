@@ -1,7 +1,7 @@
-version=38
-notes=Флаги вставлять проще: окно «Вставить флаги» (JSON или «Имя = Значение»), пишет, сколько добавлено; имя флага можно печатать в русской раскладке
+version=39
+notes=«Мои флаги» сразу на виду: кнопка «Добавить флаги» — пишешь или вставляешь «Имя = Значение», каждый с новой строки
 revoked=FBD319AA
-file=macros.ahk B79E93123D8FAFAA5820AA893C4A0892206B4209BD27AB3D9E4C9C95BE4A08A5
+file=macros.ahk AE0E7AAAC5081F2D4797E85F7D4AB0E301641AD828925CE3341B5E5889656B54
 file=pomimakro.ico 8CD92D34C1448B0B86DD7C6E4DB030D93D91ABD091170E5F303B3FC553A96FB0
 file=macros-bg.png 775B015FD44A523A4415BEAE9ED45D7F47295E78F3D43B6BC5DB306481DDB3FC
 file=settings-bg.png F83329731F8BB443900A2F5343D281D71755C09B3015A0E8822BF91238564F47
