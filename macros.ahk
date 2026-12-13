@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 65 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 66 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -5007,11 +5007,21 @@ OvMascot(t, w, h) {
     ; +43 пикс. на 1440p (~10 мм на мониторе 60 см) - с v58 отодвинута от хотбара, как попросили
     cx := Min(w / 2 + 225 + 75 + 43 * h / 1440, w - 210 - 50 * S)
     cx := Max(cx, w / 2 + 60)
+    ; мелкая копия (v66): слева, ближе к хотбару (справа - панель скиллов), чуть другие цвета (MINI),
+    ; качается и моргает не в такт с большой, при комбо подпрыгивает чуть позже; на клик моргают обе
+    global MINI := true
+    MascotFig(t + 2300, t, cx - 44 * S, h, S * 0.56, 90)
+    MINI := false
+    MascotFig(t, t, cx, h, S, 0)
+}
+
+; одна фигурка: t - время анимации (у мелкой сдвинуто), rt - настоящее (вспышка на клик), ноги в (cx, base)
+MascotFig(t, rt, cx, base, S, hopDelay) {
     hop := 0
-    if (OV.hop && (el := t - OV.hop) < 450)
+    if (OV.hop && (el := rt - OV.hop - hopDelay) >= 0 && el < 450)
         hop := Sin(3.14159 * el / 450) * 14
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
-    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", h - 4, "Int", 0)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", base - 4, "Int", 0)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", S, "Float", S, "Int", 0)
     Ellipse(-26 + hop * 0.4, -4, 52 - hop * 0.8, 8, ARGB("000000", 70 - hop * 2))   ; тень
     breathe := 1 + 0.018 * Sin(t / 520)
@@ -5027,7 +5037,7 @@ OvMascot(t, w, h) {
         case 4: MascotPumpkin(t)
         case 5: MascotIceCream(t)
     }
-    if ((MASCOT = 3 || MASCOT = 5) && OV.blink && (el := t - OV.blink) < 110) {   ; у сакуры и пломбира нет глаз - по клику мигают светом
+    if ((MASCOT = 3 || MASCOT = 5) && OV.blink && (el := rt - OV.blink) < 110) {   ; у сакуры и пломбира нет глаз - по клику мигают светом
         a := 1 - el / 110
         Ellipse(-30, -96, 60, 96, ARGB("FFFFFF", 60 * a))
         Star4(MASCOT = 3 ? 14 : 9, MASCOT = 3 ? -84 : -80, 7 * a + 1, ARGB("FFFFFF", 240 * a))
@@ -5068,7 +5078,8 @@ OvMascot(t, w, h) {
 }
 
 ; глаза закрыты: сами раз в period мс на dur мс, и 65 мс на каждый свой клик ЛКМ/ПКМ
-MascotBlink(t, period, dur) => (Mod(t, period) < dur) || (OV.blink && t - OV.blink < 65)
+MascotBlink(t, period, dur) => (Mod(t, period) < dur) || (OV.blink && A_TickCount - OV.blink < 65)
+global MINI := false                                ; сейчас рисуется мелкая копия фигурки (свои цвета)
 ; отпустил ЛКМ/ПКМ - в очередь морганий (клики автокликера не считаются)
 MascotClick(*) {
     if (MASCOT && !clicking)
@@ -5127,7 +5138,7 @@ Arc(x, y, w, h, a0, sw, col, lw) {
 ; волосы и хвост покачиваются, моргает, иногда машет рукой. Ноги в (0, 0), макушка с ушками ~-112
 MascotGirl(t) {
     skin := ARGB("FFE6D8"), skinSh := ARGB("F3C9B8"), hair := ARGB("DCCBF0"), hairSh := ARGB("B9A2D6")
-    pink := ARGB("F472B6"), pinkL := ARGB("F9A8D4"), dark := ARGB("3B2A4A")
+    pink := ARGB(MINI ? "C084FC" : "F472B6"), pinkL := ARGB(MINI ? "DDD6FE" : "F9A8D4"), dark := ARGB("3B2A4A")   ; мелкая - в сиреневом
     sw := Sin(t / 900) * 1.8                                       ; волосы качаются
     ; хвост за спиной
     tw := Sin(t / 650) * 5
@@ -5142,7 +5153,7 @@ MascotGirl(t) {
     ; юбка в складку
     FillPoly([[-10, -47], [10, -47], [18, -28], [-18, -28]], pink)
     for xx in [-9, -3, 3, 9]
-        Line(xx * 0.55, -46, xx * 1.15, -28.5, ARGB("DB2777", 160), 0.8)
+        Line(xx * 0.55, -46, xx * 1.15, -28.5, ARGB(MINI ? "7E22CE" : "DB2777", 160), 0.8)
     Box(-18.5, -30, 37, 2.6, 1.3, ARGB("FFFFFF", 235))
     ; кофточка-матроска
     Box(-9.5, -61, 19, 16, 5, ARGB("FFFFFF"))
@@ -5172,8 +5183,8 @@ MascotGirl(t) {
     } else {
         for ex in [-7, 7] {
             Ellipse(ex - 4, -85, 8, 10, ARGB("FFFFFF"))
-            Ellipse(ex - 3.4, -84.4, 6.8, 9, [ARGB("C084FC"), ARGB("6D28D9"), 1])
-            Ellipse(ex - 1.6, -81.8, 3.2, 4, ARGB("2E1065"))
+            Ellipse(ex - 3.4, -84.4, 6.8, 9, MINI ? [ARGB("7DD3FC"), ARGB("1D4ED8"), 1] : [ARGB("C084FC"), ARGB("6D28D9"), 1])   ; у мелкой голубые
+            Ellipse(ex - 1.6, -81.8, 3.2, 4, ARGB(MINI ? "172554" : "2E1065"))
             Ellipse(ex - 2.6, -83.6, 2.4, 2.4, ARGB("FFFFFF"))
             Ellipse(ex + 0.6, -79.2, 1.2, 1.2, ARGB("FFFFFF", 220))
             Arc(ex - 4.3, -85.6, 8.6, 7, 195, 150, dark, 1.4)          ; ресницы - дугой по верху глаза
@@ -5214,18 +5225,19 @@ MascotIceCream(t) {
     Box(-16.5, -40, 33, 5.5, 2.75, [ARGB("F4C27C"), ARGB("C4823A"), 1])     ; бортик
     Line(-14.5, -39.2, 14.5, -39.2, ARGB("FFE2B0", 140), 0.6)
     ; пломбир: три витка завитка, тени снизу-справа, блики сверху-слева
+    cream := MINI ? [ARGB("FFF1F5"), ARGB("F4B4C8"), 2] : [ARGB("FFFFFF"), ARGB("DCE5F0"), 2]   ; мелкий - клубничный
     for L in [[-19, -55, 38, 18], [-15.5, -67, 31, 15.5], [-11, -77.5, 22, 13]] {
-        Ellipse(L[1] + 1.2, L[2] + 1.4, L[3], L[4], ARGB("9FB2C8", 90))
-        Ellipse(L[1], L[2], L[3], L[4], [ARGB("FFFFFF"), ARGB("DCE5F0"), 2])
+        Ellipse(L[1] + 1.2, L[2] + 1.4, L[3], L[4], ARGB(MINI ? "D99AAE" : "9FB2C8", 90))
+        Ellipse(L[1], L[2], L[3], L[4], cream)
         Arc(L[1] + L[3] * 0.12, L[2] + L[4] * 0.12, L[3] * 0.55, L[4] * 0.5, 200, 80, ARGB("FFFFFF", 230), 1.1)
-        Arc(L[1] + 1, L[2] + L[4] * 0.35, L[3] - 2, L[4] * 0.62, 20, 140, ARGB("A9BBD0", 150), 0.8)
+        Arc(L[1] + 1, L[2] + L[4] * 0.35, L[3] - 2, L[4] * 0.62, 20, 140, ARGB(MINI ? "E3A3B8" : "A9BBD0", 150), 0.8)
     }
-    FillCurve([[-3.5, -74.5], [-1.5, -83], [3.5, -86.5], [6, -81], [3, -75]], [ARGB("FFFFFF"), ARGB("DCE5F0"), 2])   ; хвостик сверху
+    FillCurve([[-3.5, -74.5], [-1.5, -83], [3.5, -86.5], [6, -81], [3, -75]], cream)   ; хвостик сверху
     Arc(-1, -85, 6, 5, 200, 80, ARGB("FFFFFF"), 0.8)
     ; капля: стекает по стаканчику и снова набирается
     dk := Mod(t, 5200) / 5200, dl := (dk < 0.7) ? dk / 0.7 * 9 : 9 * (1 - (dk - 0.7) / 0.3)
-    Box(8, -40.5, 3.8, 4 + dl, 1.9, [ARGB("FFFFFF"), ARGB("E3EAF4"), 0])
-    Ellipse(7.3, -38.2 + dl, 5.2, 5.6, [ARGB("FFFFFF"), ARGB("D5DFEC"), 2])
+    Box(8, -40.5, 3.8, 4 + dl, 1.9, [cream[1], cream[2], 0])
+    Ellipse(7.3, -38.2 + dl, 5.2, 5.6, cream)
     Ellipse(8.2, -37.4 + dl, 1.4, 1.4, ARGB("FFFFFF"))
 }
 
@@ -5260,18 +5272,19 @@ MascotSnowman(t) {
     Loop 5                                                             ; улыбка угольками
         Ellipse(-4.6 + (A_Index - 1) * 2.3 - 0.6, -73 - Abs(A_Index - 3) * 0.7 - 0.6, 1.2, 1.2, ARGB("1A1A24"))
     ; шарф в полоску с бахромой
-    Box(-12.5, -69.5, 25, 5.2, 2.6, [ARGB("EF4444"), ARGB("B91C1C"), 1])
+    c1 := MINI ? "60A5FA" : "EF4444", c2 := MINI ? "1D4ED8" : "B91C1C", c3 := MINI ? "3B82F6" : "DC2626", c4 := MINI ? "1E40AF" : "991B1B"   ; у мелкого шарф синий
+    Box(-12.5, -69.5, 25, 5.2, 2.6, [ARGB(c1), ARGB(c2), 1])
     for xx in [-7, -1, 5]
         Box(xx, -69.5, 2, 5.2, 0, ARGB("FFFFFF", 200))
     sw := Sin(t / 450) * 2
-    FillPoly([[4, -67], [9.5, -67], [10.5 + sw, -53], [5 + sw, -53]], [ARGB("DC2626"), ARGB("991B1B"), 1])
+    FillPoly([[4, -67], [9.5, -67], [10.5 + sw, -53], [5 + sw, -53]], [ARGB(c3), ARGB(c4), 1])
     Box(5 + sw * 0.8, -60, 5.2, 1.8, 0, ARGB("FFFFFF", 200))
     Loop 4
-        Line(5.2 + sw + A_Index * 1.2, -53, 5.2 + sw + A_Index * 1.2, -50.5, ARGB("DC2626"), 0.7)
+        Line(5.2 + sw + A_Index * 1.2, -53, 5.2 + sw + A_Index * 1.2, -50.5, ARGB(c3), 0.7)
     ; цилиндр с бликом
     Box(-14, -90.5, 28, 3.6, 1.8, [ARGB("3F3F55"), ARGB("111118"), 1])
     Box(-8.5, -106, 17, 16.5, 2, [ARGB("2A2A3A"), ARGB("0E0E16"), 0])
-    Box(-8.5, -94.5, 17, 3, 0, ARGB("DC2626"))
+    Box(-8.5, -94.5, 17, 3, 0, ARGB(c3))
     Box(-6.8, -105, 2.2, 10, 1.1, ARGB("FFFFFF", 45))
 }
 
@@ -5293,7 +5306,8 @@ MascotSakura(t) {
         dx := sw * (1 + (-c[2] - 45) / 40)
         back := i <= 7
         Ellipse(c[1] - c[3] + dx, c[2] - c[3], c[3] * 2, c[3] * 2
-            , [ARGB(back ? "F9A8D4" : "FFD6EA"), ARGB(back ? "DB2777" : "F472B6"), 1])
+            , MINI ? [ARGB(back ? "FBE4F0" : "FFFFFF"), ARGB(back ? "E89AC0" : "F9C6DE"), 1]   ; у мелкой крона светлее, почти белая
+                   : [ARGB(back ? "F9A8D4" : "FFD6EA"), ARGB(back ? "DB2777" : "F472B6"), 1])
     }
     Loop 16 {                                                          ; отдельные цветочки поверх
         a := A_Index * 2.39, rr := 4 + Mod(A_Index * 7.3, 17)
@@ -5313,7 +5327,9 @@ MascotPumpkin(t) {
     Leaf(-6, -45, 5, -150, "65A30D")
     ; дольки: сзади тёмные, спереди светлее; бороздки и блики
     for L in [[-33, -38, 26, 37, 0.35], [7, -38, 26, 37, 0.35], [-26, -41, 26, 40, 0.15], [0, -41, 26, 40, 0.15], [-13, -42.5, 26, 42, 0]] {
-        Ellipse(L[1], L[2], L[3], L[4], [MixARGB(ARGB("FDBA74"), ARGB("9A3412"), L[5]), MixARGB(ARGB("EA580C"), ARGB("7C2D12"), L[5]), 2])
+        Ellipse(L[1], L[2], L[3], L[4], MINI   ; мелкая тыква пожелтее
+            ? [MixARGB(ARGB("FDE68A"), ARGB("A16207"), L[5]), MixARGB(ARGB("F59E0B"), ARGB("854D0E"), L[5]), 2]
+            : [MixARGB(ARGB("FDBA74"), ARGB("9A3412"), L[5]), MixARGB(ARGB("EA580C"), ARGB("7C2D12"), L[5]), 2])
         Arc(L[1] + L[3] * 0.18, L[2] + L[4] * 0.1, L[3] * 0.35, L[4] * 0.7, 160, 70, ARGB("FFEDD5", 90), 1)
     }
     Arc(-14, -42, 10, 41, 90, 180, ARGB("7C2D12", 110), 0.8), Arc(4, -42, 10, 41, 270, 180, ARGB("7C2D12", 110), 0.8)
@@ -6935,6 +6951,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [66, "У каждой фигурки в игре теперь есть мелкая копия рядом: тянка в сиреневом с голубыми глазами, снеговик в синем шарфе, сакура посветлее, тыква пожелтее, пломбир клубничный. Качается и моргает сама по себе, на твой клик моргают обе"],
     [65, "Фигурка моргает на каждый клик, даже когда спамишь: закрыла — открыла, глаза больше не остаются закрытыми"],
     [64, "Фигурка в игре моргает на каждый твой клик ЛКМ/ПКМ: тянка и снеговик закрывают глаза, тыква щурится, а сакура и пломбир мигают светом"],
     [63, "У кликов больше нет эффектов — ни в Roblox (ЛКМ/ПКМ), ни на панели. Вспышка осталась только на комбо"],
