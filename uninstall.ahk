@@ -5,17 +5,17 @@
 DST := A_ScriptDir
 SetWorkingDir A_Temp                         ; чтобы папку установки ничего не держало
 if !(RegExMatch(DST, "i)\\pomimakro$") && FileExist(DST "\pomimakro.exe") && FileExist(DST "\macros.ahk")) {
-    MsgBox "Это не папка установки pomimakro — ничего не удаляю.", "Удаление pomimakro", "Icon! 0x40000"
+    MsgBox "Это не папка установки PomiTrap — ничего не удаляю.", "Удаление PomiTrap", "Icon! 0x40000"
     ExitApp
 }
-if (MsgBox("Удалить pomimakro с этого компьютера?`n`nБинды и ключ удалятся вместе с ним. Ключ останется у тебя — "
-    . "его можно будет ввести снова после установки.", "Удаление pomimakro", "YesNo Icon? 0x40000") != "Yes")
+if (MsgBox("Удалить PomiTrap с этого компьютера?`n`nБинды и ключ удалятся вместе с ним. Ключ останется у тебя — "
+    . "его можно будет ввести снова после установки.", "Удаление PomiTrap", "YesNo Icon? 0x40000") != "Yes")
     ExitApp
 me := ProcessExist()
 try for p in ComObjGet("winmgmts:").ExecQuery("Select ProcessId, ExecutablePath from Win32_Process where Name='pomimakro.exe'")
     if (p.ProcessId != me && p.ExecutablePath != "" && InStr(p.ExecutablePath, DST "\") = 1)
         try ProcessClose p.ProcessId
-for f in [A_Desktop "\pomimakro.lnk", A_Startup "\pomimakro.lnk"]
+for f in [A_Desktop "\pomimakro.lnk", A_Desktop "\PomiTrap.lnk", A_Startup "\pomimakro.lnk"]
     if FileExist(f) {
         FileGetShortcut f, &target
         if InStr(target, DST "\") = 1                  ; только наши ярлыки
@@ -37,5 +37,5 @@ for p in ["roblox-player", "roblox"] {
 }
 ; сама папка: этот pomimakro.exe сейчас работает - удаляем через пару секунд после выхода
 Run A_ComSpec ' /c ping -n 3 127.0.0.1 >nul & rmdir /s /q "' DST '"', A_Temp, "Hide"   ; не из этой папки, иначе саму папку не удалить
-MsgBox "pomimakro удалён.", "Удаление pomimakro", "Iconi 0x40000 T3"
+MsgBox "PomiTrap удалён.", "Удаление PomiTrap", "Iconi 0x40000 T3"
 ExitApp

@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 47   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 48   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -222,7 +222,7 @@ AskKey(mode := "") {
         brush := DllCall("gdi32\CreateSolidBrush", "UInt", 0x351D25, "Ptr")    ; 251D35 (в BGR)
     W := 320
     try TraySetIcon(A_ScriptDir "\pomimakro.ico", , true)   ; до Gui - тогда и у окна входа своя иконка
-    kg := Gui("-MinimizeBox -MaximizeBox +AlwaysOnTop", "pomimakro — вход")
+    kg := Gui("-MinimizeBox -MaximizeBox +AlwaysOnTop", "PomiTrap — вход")
     kg.BackColor := "15111D"                     ; в тон тёмной панели
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", kg.Hwnd, "UInt", 20, "Int*", 1, "UInt", 4)   ; тёмный заголовок окна
     kg.MarginX := 24, kg.MarginY := 20
@@ -230,7 +230,7 @@ AskKey(mode := "") {
     if FileExist(A_ScriptDir "\pomimakro.ico")
         try av := kg.AddPicture("x" (24 + (W - 76) // 2) " w76 h76", A_ScriptDir "\pomimakro.ico")
     kg.SetFont("s20 bold cF4F1FA", "Segoe UI")
-    kg.AddText("xm w" W " Center y+8", "pomimakro")
+    kg.AddText("xm w" W " Center y+8", "PomiTrap")
     kg.SetFont("s9 norm c9C93B0")
     kg.AddText("xm w" W " Center y+0", "комбо скиллов · спам клавиш · автокликер")
     kg.SetFont("s11 bold cC4B5FD")
@@ -305,8 +305,8 @@ AskKey(mode := "") {
                 IniWrite ActCode(ed.Value), INI, "Access", "Act"
             } catch {    ; папка только для чтения (Program Files и т.п.)
                 MsgBox "Ключ верный, но запомнить его не получилось: в папку макроса нельзя записывать.`n"
-                    . "Перенеси папку pomimakro, например, на рабочий стол - иначе ключ спросит при каждом запуске."
-                    , "pomimakro", "Icon! Owner" kg.Hwnd
+                    . "Перенеси папку PomiTrap, например, на рабочий стол - иначе ключ спросит при каждом запуске."
+                    , "PomiTrap", "Icon! Owner" kg.Hwnd
             }
             LIC := "key", LIC_ID := KeyId(ed.Value), TRIAL := false
             Done()
@@ -432,6 +432,24 @@ global AFK := (IniRead(INI, "Main", "AntiAfk", 0) = "1"), afkLast := 0, afkCount
 global AFK_SEC := IniInt("Main", "AfkSec", 900)                ; скрытая настройка (для проверки), по умолчанию 15 мин
 global RB_EXE := IniRead(INI, "Main", "RbExe", "RobloxPlayerBeta.exe")   ; скрытая настройка (для проверки на другом окне)
 global STARTUP_LNK := A_Startup "\pomimakro.lnk"
+RenameLinks()                                     ; v48: макрос теперь называется PomiTrap - ярлыки тоже
+RenameLinks() {                                   ; папка, exe и автозапуск - прежние (pomimakro), меняются только имена ярлыков
+    ours(f) {
+        try {
+            FileGetShortcut f, &tg
+            return InStr(tg, A_ScriptDir "\") = 1
+        }
+        return false
+    }
+    sm := A_Programs "\pomimakro"
+    if (FileExist(A_Desktop "\pomimakro.lnk") && !FileExist(A_Desktop "\PomiTrap.lnk") && ours(A_Desktop "\pomimakro.lnk"))
+        try FileMove A_Desktop "\pomimakro.lnk", A_Desktop "\PomiTrap.lnk"
+    if (DirExist(sm) && !DirExist(A_Programs "\PomiTrap") && ours(sm "\pomimakro.lnk")) {
+        try FileMove sm "\pomimakro.lnk", sm "\PomiTrap.lnk"
+        try FileMove sm "\Удалить pomimakro.lnk", sm "\Удалить PomiTrap.lnk"
+        try DirMove sm, A_Programs "\PomiTrap"
+    }
+}
 global PROF_NAMES := []                                          ; названия профилей (ПКМ по профилю - переименовать)
 Loop 3
     PROF_NAMES.Push(IniRead(INI, "Main", "ProfName" A_Index, "Профиль " A_Index))
@@ -710,7 +728,7 @@ StartSpam() {
     if (spamming || OFF["s"] || B["sk"] = "")    ; клавиша спама не назначена - слать нечего
         return
     if OUTDATED
-        return Tip("Сначала обнови pomimakro", "warn")
+        return Tip("Сначала обнови PomiTrap", "warn")
     if !MASTER                                    ; весь макрос выключен большой кнопкой
         return Tip("Макрос выключен")
     spamming := true
@@ -758,7 +776,7 @@ StartClick() {
     if (clicking || OFF["c"])
         return
     if OUTDATED
-        return Tip("Сначала обнови pomimakro", "warn")
+        return Tip("Сначала обнови PomiTrap", "warn")
     if !MASTER
         return Tip("Макрос выключен")
     clicking := true
@@ -986,7 +1004,7 @@ ToastTick() {
 ToastDemo() {
     static i := 0
     demos := [["Спам " B["skn"] ": ВКЛ", "spam"], ["Комбо 1: " B["m1an"] " + " B["m1bn"], "combo"], ["Автоклик " ClickName(), "click"]
-        , ["Профиль: " PROF_NAMES[PROF], "prof"], ["pomimakro: выкл", "off"], ["Чат — бинды на паузе", "chat"]]
+        , ["Профиль: " PROF_NAMES[PROF], "prof"], ["PomiTrap: выкл", "off"], ["Чат — бинды на паузе", "chat"]]
     i := Mod(i, demos.Length) + 1
     Tip(demos[i][1], demos[i][2])
 }
@@ -1194,7 +1212,7 @@ SaveBinds() {
 ; Кнопки - не контролы Windows, а прямоугольники, которые запоминаются при рисовании (HITS); мышь сверяется с ними.
 ; Рисует ТОЛЬКО таймер Frame: хоткеи и клики лишь ставят флаги "перерисовать" - так рисование
 ; не прерывается посередине чужим потоком, а хоткеи не ждут, пока дорисуется окно.
-g := Gui("-Caption +E0x80000 -DPIScale", "pomimakro")
+g := Gui("-Caption +E0x80000 -DPIScale", "PomiTrap")
 g.OnEvent("Close", HidePanel)                 ; Alt+F4 - прячет, как раньше крестик
 g.OnEvent("Size", (gui, mm, *) => (mm != -1) ? Invalidate() : 0)   ; развернули из панели задач - дорисовать
 
@@ -1915,8 +1933,8 @@ RenderBase() {
 ; ---------- шапка ----------
 DrawHeader() {
     Avatar(14, 11, 26)
-    tw := TxtW("pomimakro", 16, 1)
-    Txt("pomimakro", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
+    tw := TxtW("PomiTrap", 16, 1)
+    Txt("PomiTrap", 48, 9, tw + 8, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
     if TRIAL {                                     ; пробная версия - сколько осталось (вместо номера версии)
         bx := 48 + tw + 6, bw := Min(72, UI_W - 143 - bx)  ; правее - кнопки шапки; не влезает "проба" - только время
         Box(bx, 17, bw, 15, 7.5, ARGB("FB923C", 55), ARGB("FB923C", 170), 1)
@@ -2443,7 +2461,7 @@ DrawSettings(y) {
     y += 30 + 18
 
     y := Section("ГОРЯЧИЕ КЛАВИШИ", y)
-    rows := [["Вкл / выкл макрос", "mt"], ["Сменить профиль", "pt"], ["Спрятать / показать панель", "ht"], ["Закрыть pomimakro", "xt"]]
+    rows := [["Вкл / выкл макрос", "mt"], ["Сменить профиль", "pt"], ["Спрятать / показать панель", "ht"], ["Закрыть PomiTrap", "xt"]]
     ch := rows.Length * 44 + 4
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 11)
@@ -2482,7 +2500,7 @@ DrawSettings(y) {
     ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Запуск вместе с Windows", x + 16, ry + 8, 250, 20, ARGB(TEXT1), 12.5)
-    Txt("pomimakro сам откроется после включения ПК", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
+    Txt("PomiTrap сам откроется после включения ПК", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
     Toggle("autorun", x + w - 14 - 40, ry + 15, FileExist(STARTUP_LNK) != "", () => ToggleAutostart()
         , "Ярлык в папке «Автозагрузка» Windows")
     ry += 52
@@ -2591,10 +2609,10 @@ DrawSettings(y) {
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
     Txt("Украшения окна", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
-    Txt(SEASON ? "падают и висят на самом pomimakro" : "выключено — окно без украшений", x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
+    Txt(SEASON ? "падают и висят на самом PomiTrap" : "выключено — окно без украшений", x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
     Seg("season", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
         , (SEASON = 5) ? 1 : (SEASON = 0) ? 6 : SEASON + 1, (j) => SetSeason([5, 1, 2, 3, 4, 0][j])
-        , "Украшения окна pomimakro: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
+        , "Украшения окна PomiTrap: тянки — раскиданы где попало (ещё клик — перемешать), зима — снег, весна — сакура, лето — искорки, осень — листья")
     ry += 64
     if all.Length {                                ; какие тянки показывать: клик - убрать / вернуть
         Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
@@ -2643,11 +2661,11 @@ DrawSettings(y) {
         LogoChip("lg" j, x + (j - 1) * (lw + 8), y, lw, 40, L[1], L[2], L[3])
     y += 40 + 18
 
-    y := Section("О POMIMAKRO", y)
+    y := Section("О POMITRAP", y)
     ch := TRIAL ? 172 : 126
     GlassCard(x, y, w, ch)
     Avatar(x + 16, y + 14, 40)
-    Txt("pomimakro", x + 66, y + 12, 200, 22, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 14.5, 1)
+    Txt("PomiTrap", x + 66, y + 12, 200, 22, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 14.5, 1)
     Txt("версия " APP_VER, x + 66, y + 34, 200, 18, ARGB(TEXT3), 11)
     licTxt := (LIC = "owner") ? "Версия автора" : TRIAL ? "Пробная версия · осталось " TrialLeftStr()
         : (LIC = "key") ? (KEY_OFF ? "Доступ отключён · ключ #" : "Лицензия активна · ключ #") LIC_ID : "Лицензия"
@@ -2655,7 +2673,7 @@ DrawSettings(y) {
     Txt(licTxt, x + 34, y + 58, w - 50, 26, ARGB(TEXT2), 11.5)
     bw := (w - 32 - 12) / 3, by := y + 88
     Btn("news", x + 16, by, bw, 30, "Что нового", () => ShowModal("news"), "Что появилось в последних версиях")
-    Btn("tour", x + 16 + bw + 6, by, bw, 30, "Знакомство", () => ShowModal("welcome"), "Коротко: как пользоваться pomimakro")
+    Btn("tour", x + 16 + bw + 6, by, bw, 30, "Знакомство", () => ShowModal("welcome"), "Коротко: как пользоваться PomiTrap")
     Btn("upd", x + 16 + 2 * (bw + 6), by, bw, 30, "Обновить", () => CheckUpdate(true), "Проверить, нет ли новой версии")
     if TRIAL {
         hw2 := (BUY_URL != "") ? (w - 32 - 6) / 2 : w - 32
@@ -2667,7 +2685,7 @@ DrawSettings(y) {
 
     hw := (w - 8) / 2
     Btn("reset", x, y, hw, 36, "Сбросить бинды", () => ResetBinds(), "Вернуть все клавиши и скорости как были по умолчанию")
-    Btn("quit", x + hw + 8, y, hw, 36, "Выйти из pomimakro", () => ExitApp(), "Закрыть макрос совсем" ShortKey("xt"), "danger")
+    Btn("quit", x + hw + 8, y, hw, 36, "Выйти из PomiTrap", () => ExitApp(), "Закрыть макрос совсем" ShortKey("xt"), "danger")
     if (OUTDATED || (updInfo && updInfo.ver > APP_VER)) {      ; вышла новая версия - кнопка в самом конце
         y += 36 + 12
         nv := updInfo ? updInfo.ver : LatestSeen()
@@ -2734,7 +2752,7 @@ DefaultHint() {
     for p in [["mt", "вкл/выкл"], ["ht", "спрятать"], ["xt", "выход"]]
         if (B[p[1]] != "")
             out .= (out = "" ? "" : "   ·   ") (MOUSE_SHORT.Has(B[p[1]]) ? MOUSE_SHORT[B[p[1]]] : B[p[1] "n"]) " — " p[2]
-    return (out = "") ? "pomimakro v" APP_VER : out
+    return (out = "") ? "PomiTrap v" APP_VER : out
 }
 
 ; ---------- поверх: снег, пульс, вспышки (рисуется каждый кадр) ----------
@@ -2820,7 +2838,7 @@ SearchIdx() {
         SItem("Клавиша вкл/выкл макроса", "горячие клавиши f4 включить выключить", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_mt", ST "Горячие клавиши"),
         SItem("Клавиша смены профиля", "горячие клавиши профиль", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_pt", ST "Горячие клавиши"),
         SItem("Клавиша «спрятать панель»", "горячие клавиши скрыть показать f2", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_ht", ST "Горячие клавиши"),
-        SItem("Клавиша «закрыть pomimakro»", "горячие клавиши выход f1", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_xt", ST "Горячие клавиши"),
+        SItem("Клавиша «закрыть PomiTrap»", "горячие клавиши выход f1", 3, "ГОРЯЧИЕ КЛАВИШИ", "set_xt", ST "Горячие клавиши"),
         SItem("Только в Roblox", "вне игры роблокс", 3, "РАБОТА", "onlyrb", ST "Работа"),
         SItem("Пауза в чате", "чат писать", 3, "РАБОТА", "chatp", ST "Работа"),
         SItem("Анти-АФК", "афк кик прыжок отошёл", 3, "РАБОТА", "afk", ST "Работа"),
@@ -2848,10 +2866,10 @@ SearchIdx() {
         SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 3, "ВИД", "gamefxsea", ST "Вид"),
         SItem("Сколько визуалов", "мало средне много снег", 3, "ВИД", "gamefxamt", ST "Вид"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
-        SItem("Что нового", "обновления список изменений версия", 3, "О POMIMAKRO", "news", ST "О pomimakro"),
-        SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMIMAKRO", "tour", ST "О pomimakro"),
-        SItem("Проверить обновления", "обновить новая версия", 3, "О POMIMAKRO", "upd", ST "О pomimakro"),
-        SItem("Ключ и лицензия", "ключ доступ проба купить версия", 3, "О POMIMAKRO", "", ST "О pomimakro"),
+        SItem("Что нового", "обновления список изменений версия", 3, "О POMITRAP", "news", ST "О PomiTrap"),
+        SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMITRAP", "tour", ST "О PomiTrap"),
+        SItem("Проверить обновления", "обновить новая версия", 3, "О POMITRAP", "upd", ST "О PomiTrap"),
+        SItem("Ключ и лицензия", "ключ доступ проба купить версия", 3, "О POMITRAP", "", ST "О PomiTrap"),
         SItem("Играть (запустить Roblox)", "запуск старт роблокс blox fruits флаги", 4, "ЗАПУСК ROBLOX", "ffplay", "Флаги"),
         SItem("Запуск через Fishstrap / Bloxstrap", "лаунчер фиштрап блокстрап corestrap корстрап roblox", 4, "ЗАПУСК ROBLOX", "ffvia", "Флаги"),
         SItem("Рендер", "vulkan directx opengl d3d11 вулкан графика", 4, "ГРАФИКА", "ffg_rend", "Флаги › Графика"),
@@ -2865,8 +2883,8 @@ SearchIdx() {
         SItem("Размер букв в игре", "шрифт текст крупнее мельче", 5, "ТЕКСТ В ИГРЕ", "fnsize", "Шрифт"),
         SItem("Добавить свой шрифт", "ttf otf файл шрифт майнкрафт minecraft", 5, "ШРИФТЫ", "fnadd", "Шрифт"),
         SItem("Редактор флагов", "fastflags фаст флаги fflag json fishstrap bloxstrap фиштрап блокстрап вставить скопировать", 4, "РЕДАКТОР ФЛАГОВ", "ffed", "Флаги"),
-        SItem("Сбросить бинды", "по умолчанию сброс", 3, "О POMIMAKRO", "reset", ST "в самом низу"),
-        SItem("Выйти из pomimakro", "закрыть выход", 3, "О POMIMAKRO", "quit", ST "в самом низу")
+        SItem("Сбросить бинды", "по умолчанию сброс", 3, "О POMITRAP", "reset", ST "в самом низу"),
+        SItem("Выйти из PomiTrap", "закрыть выход", 3, "О POMITRAP", "quit", ST "в самом низу")
     ]
     return idx
 }
@@ -3102,6 +3120,7 @@ FFCur() {
         if a.ok
             return a
 }
+FFNm(n) => (n = "pomimakro") ? "PomiTrap" : n          ; как лаунчер называется на экране (в macros.ini остаётся Via=pomimakro)
 FFRbDirs() => RbDirs()                             ; папки версий своего Roblox (pomimakro как лаунчер)
 FFRbExe() {                                        ; самая свежая
     best := "", bt := 0
@@ -3161,7 +3180,7 @@ FFDeploy() {                                       ; без лаунчера: в
 FFSave() {
     L := FFCur()
     if !L.ok {                                     ; папки лаунчера нет - ничего не создаём
-        FFMsg(L.name " не установлен на этом ПК — выбери другой или нажми «Играть», открою, где скачать")
+        FFMsg(FFNm(L.name) " не установлен на этом ПК — выбери другой или нажми «Играть», открою, где скачать")
         return false
     }
     try {
@@ -3255,10 +3274,10 @@ Strap(arg) {
     acc := IniRead(INI, "Main", "Accent", "8B5CF6")
     if !RegExMatch(acc, "^[0-9A-Fa-f]{6}$")
         acc := "8B5CF6"
-    ui := Gui("-Caption +AlwaysOnTop", "pomimakro · Roblox")
+    ui := Gui("-Caption +AlwaysOnTop", "PomiTrap · Roblox")
     ui.BackColor := "141418", ui.MarginX := 22, ui.MarginY := 16
     ui.SetFont("s14 bold c" acc, "Segoe UI")
-    ui.AddText("w250", "pomimakro")
+    ui.AddText("w250", "PomiTrap")
     ui.SetFont("s9 norm c8A8A9C")
     cx := ui.AddText("x+0 yp+7 w90 Right", "Отмена")
     cx.OnEvent("Click", (*) => ExitApp())
@@ -3716,7 +3735,7 @@ FnScale(src, dst, mult) {
 FnApply() {
     L := FFCur()
     if !L.ok
-        return FFMsg(L.name " не установлен на этом ПК — шрифт ставить некуда")
+        return FFMsg(FFNm(L.name) " не установлен на этом ПК — шрифт ставить некуда")
     fd := FnMods() "\content\fonts", mark := fd "\.pomimakro-font"
     ; чужой шрифт (поставлен до pomimakro) - сначала в папку fonts, чтобы его можно было вернуть из списка
     if (FileExist(fd "\CustomFont.ttf") && !FileExist(mark)) {
@@ -3944,7 +3963,7 @@ FFSetVia(name) {
         return Invalidate()
     }
     FF_LOADED := false
-    FFMsg((name = "pomimakro") ? "pomimakro — сам лаунчер: качает Roblox, кладёт флаги, «Играть» на сайте — через него"
+    FFMsg((name = "pomimakro") ? "PomiTrap — сам лаунчер: качает Roblox, кладёт флаги, «Играть» на сайте — через него"
         : "Флаги — в " name ", «Играть» на сайте — через него")
 }
 FFSetPlace(j) {
@@ -3965,7 +3984,7 @@ FFPlay() {
     L := FFCur()
     if !L.ok {                                     ; выбран лаунчер, которого нет - открыть, где скачать
         try Run(L.url)
-        return FFMsg(L.name " не установлен — открыл страницу скачивания. Поставь и нажми «Играть» ещё раз")
+        return FFMsg(FFNm(L.name) " не установлен — открыл страницу скачивания. Поставь и нажми «Играть» ещё раз")
     }
     if ProcessExist("RobloxPlayerBeta.exe") {
         if (A_TickCount - ffRestartT > 4000) {     ; первый клик - предупредить
@@ -4248,7 +4267,7 @@ DrawFonts(y) {
     }
     y += ch + 10
     Btn("fnadd", x, y, w, 36, "Добавить свой шрифт (.ttf / .otf)", () => FnAdd()
-        , "Любой шрифт с компьютера — например, Minecraft. Скопируется в папку fonts рядом с pomimakro", "primary")
+        , "Любой шрифт с компьютера — например, Minecraft. Скопируется в папку fonts рядом с PomiTrap", "primary")
     return y + 36
 }
 
@@ -4266,11 +4285,11 @@ DrawFlags(y) {
     ry := y + 2
     av := FFAvail(), names := [], cur := 0
     for i, a in av
-        names.Push(a.name), cur := (a.name = L.name) ? i : cur
+        names.Push(FFNm(a.name)), cur := (a.name = L.name) ? i : cur
     Txt("Через", x + 16, ry, 110, 44, ARGB(TEXT1), 12.5)
     Seg("ffvia", x + w - 14 - 210, ry + 8, 210, 28, names, cur, (j) => FFSetVia(av[j].name)
-        , "Чем запускать Roblox и где хранить флаги · pomimakro — сам как лаунчер: качает и обновляет Roblox, «Играть» на сайте тоже через него"
-        . (L.ok ? "" : " · " L.name " не установлен на этом ПК"))
+        , "Чем запускать Roblox и где хранить флаги · PomiTrap — сам как лаунчер: качает и обновляет Roblox, «Играть» на сайте тоже через него"
+        . (L.ok ? "" : " · " FFNm(L.name) " не установлен на этом ПК"))
     ry += 44
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Куда зайти", x + 16, ry, 110, 44, ARGB(TEXT1), 12.5)
@@ -4285,7 +4304,7 @@ DrawFlags(y) {
     }
     restart := ffRestartT && (A_TickCount - ffRestartT < 4000)
     Btn("ffplay", x + 14, ry + 4, w - 28, 42, restart ? "Перезапустить Roblox" : "Играть"
-        , () => FFPlay(), "Запустить Roblox с этими настройками" ((L.exe != "") ? " (через " L.name ")" : ""), "primary")
+        , () => FFPlay(), "Запустить Roblox с этими настройками" ((L.exe != "") ? " (через " FFNm(L.name) ")" : ""), "primary")
     y += ch + 18
 
     ; --- графика: как страница Fast Flags в Fishstrap ---
@@ -5173,7 +5192,7 @@ PickBg() {
                     FileDelete A_LoopFileFullPath
             FileMove dst ".tmp", dst, true
         } catch {
-            MsgBox "Не получилось скопировать картинку рядом со скриптом.", "pomimakro", "Icon! Owner" g.Hwnd
+            MsgBox "Не получилось скопировать картинку рядом со скриптом.", "PomiTrap", "Icon! Owner" g.Hwnd
             return
         }
     }
@@ -5212,7 +5231,7 @@ ToggleMaster() {
         StopCombos()
     }
     ApplyBinds()
-    Tip(MASTER ? "pomimakro: ВКЛ" : "pomimakro: выкл")
+    Tip(MASTER ? "PomiTrap: ВКЛ" : "PomiTrap: выкл")
     Invalidate()
 }
 
@@ -5295,7 +5314,7 @@ FixConflicts() {
 RenameProfile(i) {
     CancelCapture()
     g.Opt("+OwnDialogs")
-    r := InputBox("Название профиля (например, фрукт), до 14 букв:", "pomimakro", "w320 h130", PROF_NAMES[i])
+    r := InputBox("Название профиля (например, фрукт), до 14 букв:", "PomiTrap", "w320 h130", PROF_NAMES[i])
     if (r.Result != "OK")
         return
     v := Trim(SubStr(Trim(r.Value), 1, 14))
@@ -5317,7 +5336,7 @@ ExportBinds() {
             s .= k "=" B[k] "`n"
     for r, v in OFF
         s .= "off_" r "=" (v ? 1 : 0) "`n"
-    try A_Clipboard := "pomimakro-binds:" B64Enc(s)
+    try A_Clipboard := "PomiTrap-binds:" B64Enc(s)
     catch
         return Tip("Буфер обмена занят — попробуй ещё раз", "warn")
     Tip("Код скопирован — кинь другу")
@@ -5327,7 +5346,7 @@ ImportBinds() {
     CancelCapture()
     clip := ""
     try clip := A_Clipboard
-    if !RegExMatch(clip, "pomimakro-binds:([A-Za-z0-9+/=]+)", &m)
+    if !RegExMatch(clip, "i)(?:pomimakro|PomiTrap)-binds:([A-Za-z0-9+/=]+)", &m)   ; старые коды (pomimakro-) тоже
         return Tip("Сначала скопируй код биндов", "warn")
     data := Map()
     for ln in StrSplit(B64Dec(m[1]), "`n", "`r")
@@ -5336,7 +5355,7 @@ ImportBinds() {
     if !data.Has("m1h")
         return Tip("Код битый — попроси скинуть ещё раз", "warn")
     g.Opt("+OwnDialogs")
-    if (MsgBox("Заменить бинды профиля «" PROF_NAMES[PROF] "» на те, что в коде?", "pomimakro", "YesNo Icon? 0x40000") != "Yes")
+    if (MsgBox("Заменить бинды профиля «" PROF_NAMES[PROF] "» на те, что в коде?", "PomiTrap", "YesNo Icon? 0x40000") != "Yes")
         return
     StopSpam()
     StopClick()
@@ -5453,7 +5472,7 @@ ToggleAutostart() {
         try FileDelete STARTUP_LNK
         Tip("Не запускать с Windows")
     } else {
-        try FileCreateShortcut A_AhkPath, STARTUP_LNK, A_ScriptDir, Chr(34) A_ScriptFullPath Chr(34), "pomimakro", A_ScriptDir "\pomimakro.ico"
+        try FileCreateShortcut A_AhkPath, STARTUP_LNK, A_ScriptDir, Chr(34) A_ScriptFullPath Chr(34), "PomiTrap", A_ScriptDir "\pomimakro.ico"
         Tip(FileExist(STARTUP_LNK) ? "Буду запускаться вместе с Windows" : "Не вышло создать ярлык автозапуска")
     }
     Invalidate()
@@ -5530,7 +5549,7 @@ UpdateUI() => Invalidate()
 RefreshSettings() => Invalidate()
 
 UpdateLabels() {
-    A_IconTip := "pomimakro: комбо, спам " B["skn"] ", автоклик (клик - панель" (B["xt"] != "" ? ", " SlotLabel("xt") " - выход" : "") ")"
+    A_IconTip := "PomiTrap: комбо, спам " B["skn"] ", автоклик (клик - панель" (B["xt"] != "" ? ", " SlotLabel("xt") " - выход" : "") ")"
     Invalidate()
 }
 
@@ -5995,7 +6014,7 @@ UpdBanner(title, text, btnText, btnFn := 0, later := false) {
     global updGui, updText, updBtn
     CloseUpdBanner()
     W := P(280), M := P(16), IW := W - 2 * M
-    ug := Gui("-Caption +AlwaysOnTop +ToolWindow +Owner" g.Hwnd, "pomimakro — обновление")
+    ug := Gui("-Caption +AlwaysOnTop +ToolWindow +Owner" g.Hwnd, "PomiTrap — обновление")
     ug.BackColor := "17121F"                   ; тёмная, в тон панели
     ug.MarginX := M, ug.MarginY := P(14)
     ug.SetFont(FS(11) " bold cF4F1FA", "Segoe UI")
@@ -6101,8 +6120,8 @@ KeyRevoked() {
     StopSpam(), StopClick(), StopCombos()
     Suspend true
     Critical "Off"
-    MsgBox "Этот ключ отключён автором pomimakro (например, его выложили в открытый доступ).`n`n"
-        . "Если ты покупал ключ сам — напиши продавцу, тебе выдадут новый.", "pomimakro", "Icon! 0x40000"
+    MsgBox "Этот ключ отключён автором PomiTrap (например, его выложили в открытый доступ).`n`n"
+        . "Если ты покупал ключ сам — напиши продавцу, тебе выдадут новый.", "PomiTrap", "Icon! 0x40000"
     Reload
 }
 
@@ -6134,7 +6153,7 @@ SetOutdated() {
         g.Show("NA")
         Invalidate()
     }
-    Tip("Вышла новая версия — обнови pomimakro", "warn")
+    Tip("Вышла новая версия — обнови PomiTrap", "warn")
 }
 ; доступ по ключу отключён/включён автором (строка off= в манифесте). Помнится в реестре - и без интернета.
 global KEY_OFF := false
@@ -6153,7 +6172,7 @@ SetKeyOff(on) {
             g.Show("NA")
             Invalidate()
         }
-        Tip("Доступ к pomimakro отключён автором", "warn")
+        Tip("Доступ к PomiTrap отключён автором", "warn")
         SetTimer KeyOffPoll, 60000                    ; пока отключён - проверяем каждую минуту
     } else {
         try RegDelete "HKCU\Software\pomimakro", "KeyOff"
@@ -6185,6 +6204,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [48, "pomimakro теперь называется PomiTrap — в панели, во «Флагах» (Через: PomiTrap), на ярлыках. Ключ, бинды и настройки — те же, коды биндов со старым названием тоже вставляются"],
     [47, "Панель снова прежней ширины, а вкладки тоньше — все пять помещаются, «Настройки» не вылезают за край"],
     [46, "Вкладка «Текст» теперь называется «Шрифт». Исправлено: «файл скачался битым» при обновлении (GitHub отдавал файлы разных версий); запуск Roblox через pomimakro больше не падает, если флаги не записались; моды не теряются, когда Roblox уже открыт; короче сообщения про шрифт"],
     [45, "Шрифты переехали в свою вкладку «Шрифт» (рядом с «Флагами»): сверху превью и размер букв, ниже сразу весь список шрифтов"],
@@ -6250,7 +6270,7 @@ WelcomeNext() {
 }
 KeyTitle(slot) => (B[slot] = "") ? "не назначено" : MOUSE_SHORT.Has(B[slot]) ? MOUSE_SHORT[B[slot]] : B[slot "n"]
 WelcomePages() => [
-    [0xE899, "Привет! Это pomimakro", "Комбо скиллов, спам клавиш и автокликер для Roblox — всё на одной панели. Покажу главное за минуту."],
+    [0xE899, "Привет! Это PomiTrap", "Комбо скиллов, спам клавиш и автокликер для Roblox — всё на одной панели. Покажу главное за минуту."],
     [0xE962, "Бинды", "Комбо 1 — " KeyTitle("m1t") ", комбо 2 — " KeyTitle("m2t") ", спам " B["skn"] " — " KeyTitle("st") ", автоклик — " KeyTitle("ct")
         ". Клик по клавише в карточке — назначить свою, правый клик по кнопке запуска — убрать."],
     [0xE7E8, "Вкл / выкл одной кнопкой", "Большая кнопка вверху или " KeyTitle("mt") " — включить или выключить всё сразу. "
@@ -6315,7 +6335,7 @@ DrawNews() {
     Ellipse(x + 18, y + 18, 40, 40, [ARGB(ACC_HI), ARGB(ACCENT), 2])
     Icon(0xE734, x + 18, y + 18, 40, 40, ARGB("FFFFFF"), 14)
     Txt("Что нового", x + 68, y + 16, w - 80, 26, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
-    Txt("pomimakro · версия " APP_VER, x + 68, y + 40, w - 80, 18, ARGB(TEXT3), 11)
+    Txt("PomiTrap · версия " APP_VER, x + 68, y + 40, w - 80, 18, ARGB(TEXT3), 11)
     ry := y + 76
     for i, it in items {
         top := (i = 1)
@@ -6359,7 +6379,7 @@ DrawKeyOffModal() {
     Ellipse(cx - 28, y + 30, 56, 56, [ARGB("FDBA74"), ARGB("EA580C"), 2])
     Icon(0xE72E, cx - 28, y + 30, 56, 56, ARGB("FFFFFF"), 20)
     Txt("Доступ отключён", x + 12, y + 100, w - 24, 30, [ARGB("FFFFFF"), ARGB("FDBA74"), 0], 17, 1, 1)
-    TxtWrap("Автор pomimakro временно отключил доступ по ключу #" LIC_ID ". Как только его включат — всё заработает само, бинды и настройки на месте."
+    TxtWrap("Автор PomiTrap временно отключил доступ по ключу #" LIC_ID ". Как только его включат — всё заработает само, бинды и настройки на месте."
         , x + 24, y + 134, w - 48, 62, ARGB(TEXT2), 11.5, 0, 1)
     if (UPD_MSG != "")
         Txt(UPD_MSG, x + 12, y + h - 82, w - 24, 20, ARGB(ACC_L), 11, 0, 1)
