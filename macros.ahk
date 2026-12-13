@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 43   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 44   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -4260,7 +4260,7 @@ DrawFlags(y) {
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 37)
     Box(x + 12, y + 12, w - 24, 54, 10, ARGB("000000", 60))
-    Txt((cur.cyr ? "Привет! " : "Hello! ") "Blox Fruits 123", x + 16, y + 12, w - 32, 54, ARGB("FFFFFF"), 17, 0, 1
+    Txt((cur.cyr ? "Привет " : "") "Hello 123", x + 16, y + 12, w - 32, 54, ARGB("FFFFFF"), 17, 0, 1
         , (cur.path != "") ? "file:" cur.path : "")
     ry := y + 72
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
