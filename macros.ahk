@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 49   ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 50   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -449,6 +449,26 @@ RenameLinks() {                                   ; папка, exe и авто�
         try FileMove sm "\Удалить pomimakro.lnk", sm "\Удалить PomiTrap.lnk"
         try DirMove sm, A_Programs "\PomiTrap"
     }
+    ; ава на ярлыках: Windows запоминает картинку по пути к файлу и после смены pomimakro.ico показывает старую.
+    ; Поэтому у ярлыков - копия под другим именем (PomiTrap.ico); сменили аву - копия обновится, ярлыки перерисуются.
+    src := A_ScriptDir "\pomimakro.ico", ico := A_ScriptDir "\PomiTrap.ico", fresh := false
+    try if (FileExist(src) && (!FileExist(ico) || FileMd5(ico) != FileMd5(src))) {
+        FileCopy src, ico, 1
+        fresh := true
+    }
+    if !FileExist(ico)
+        return
+    for lk in [A_Desktop "\PomiTrap.lnk", A_Programs "\PomiTrap\PomiTrap.lnk", A_Programs "\PomiTrap\Удалить PomiTrap.lnk"]
+        try if FileExist(lk) {
+            FileGetShortcut lk, &tg, &wd, &args, &desc, &icf
+            if (InStr(tg, A_ScriptDir "\") = 1 && (fresh || icf != ico)) {
+                FileDelete lk                      ; заново - иначе проводник держит старую картинку
+                FileCreateShortcut tg, lk, wd, args, desc, ico
+                fresh := true
+            }
+        }
+    if fresh
+        DllCall("shell32\SHChangeNotify", "Int", 0x08000000, "UInt", 0, "Ptr", 0, "Ptr", 0)   ; проводнику: перерисуй значки
 }
 global PROF_NAMES := []                                          ; названия профилей (ПКМ по профилю - переименовать)
 Loop 3
@@ -6204,6 +6224,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [50, "Ярлык на рабочем столе и в «Пуске» теперь сам меняет картинку на новую аву (раньше Windows показывал старую)"],
     [49, "Новая ава PomiTrap — в шапке, в трее и на ярлыке"],
     [48, "pomimakro теперь называется PomiTrap — в панели, во «Флагах» (Через: PomiTrap), на ярлыках. Ключ, бинды и настройки — те же, коды биндов со старым названием тоже вставляются"],
     [47, "Панель снова прежней ширины, а вкладки тоньше — все пять помещаются, «Настройки» не вылезают за край"],
