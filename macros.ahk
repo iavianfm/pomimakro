@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 51  ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 52 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -2634,7 +2634,7 @@ DrawSettings(y) {
     y := Section("ВИД", y)
     all := AllTyans(), tc := 44, cols := Max(1, Floor((w - 28) / tc))
     tyRows := Ceil(all.Length / cols), tyH := all.Length ? 32 + tyRows * tc + 6 : 0
-    ch := 64 + tyH + 64 + 64 + 44 + 44 + 6
+    ch := 64 + tyH + 64 + 64 + 44 + 44 + 44 + 6
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
@@ -2685,7 +2685,13 @@ DrawSettings(y) {
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Вспышка при комбо", x + 16, ry, 230, 44, ARGB(vcl), 12.5)
     Toggle("gburst", x + w - 14 - 40, ry + 11, GBURST, () => ToggleGBurst()
-        , "Сработало комбо — у курсора в Roblox разлетаются сердечки / снежинки / искры по теме «В игре»")
+        , "Сработало комбо — у курсора в Roblox разлетаются сердечки / снежинки / искры по теме «В игре», края экрана вспыхивают")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Живой экран", x + 16, ry, 230, 44, ARGB(vcl), 12.5)
+    Txt("огоньки, звёзды, искорки", x + 16 + TxtW("Живой экран", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
+    Toggle("glively", x + w - 14 - 40, ry + 11, GLIVELY, () => ToggleGLively()
+        , "В Roblox: огоньки бегут по краю экрана (при спаме и автоклике — быстрее), иногда падает звезда, от твоих кликов — искорки")
     y += ch + 18
 
     y := Section("ССЫЛКИ", y)
@@ -3069,6 +3075,7 @@ SearchIdx() {
         SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 3, "ВИД", "gamefxsea", ST "Вид"),
         SItem("Сколько визуалов", "мало средне много снег", 3, "ВИД", "gamefxamt", ST "Вид"),
         SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 3, "ВИД", "gburst", ST "Вид"),
+        SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 3, "ВИД", "glively", ST "Вид"),
         SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 3, "ОФОРМЛЕНИЕ", "lively", ST "Оформление"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
         SItem("Что нового", "обновления список изменений версия", 3, "О POMITRAP", "news", ST "О PomiTrap"),
@@ -4731,7 +4738,16 @@ if (OVL_AMT < 1 || OVL_AMT > 3)
 global OVL_SEA := IniInt("Main", "GameFxSea", SEASON ? SEASON : 5)
 if (OVL_SEA < 1 || OVL_SEA > 5)
     OVL_SEA := 5
-global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: [], bursts: [], breq: 0}
+global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: [], bursts: [], breq: 0
+    , flash: 0, ang: 0, lb: false, lbT: 0, star: 0, nextStar: 0}
+; «Живой экран в игре»: огоньки по краю экрана Roblox, падающие звёзды, искорки от своих кликов (Main/GameLively)
+global GLIVELY := (IniRead(INI, "Main", "GameLively", 1) != "0")
+ToggleGLively() {
+    global GLIVELY := !GLIVELY
+    try IniWrite GLIVELY ? 1 : 0, INI, "Main", "GameLively"
+    Tip(GLIVELY ? "Живой экран в игре включён" : "Живой экран в игре выключен")
+    Invalidate()
+}
 ; «Вспышка при комбо»: сработало комбо - у курсора в игре разлетаются частицы темы (Main/GameBurst)
 global GBURST := (IniRead(INI, "Main", "GameBurst", 1) != "0")
 ; «Живая панель»: бегущий свет по рамке, блики, искорки от кликов (Main/Lively)
@@ -4853,7 +4869,10 @@ OvTick() {
         if (cx < 0 || cy < 0 || cx >= w || cy >= h)  ; курсор вне игры - по центру экрана
             cx := w / 2, cy := h / 2
         MakeBurst(OV.bursts, cx / k, cy / k, s, 14, 1.25)
+        OV.flash := t                               ; и края экрана мягко вспыхивают
     }
+    if GLIVELY
+        OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s)
     sv := DG
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", OV.g, "UInt", 0)
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
@@ -4861,6 +4880,14 @@ OvTick() {
     for p in OV.parts {
         DG := OV.g
         DrawPart(p, s, true)
+    }
+    if (OV.flash && t - OV.flash < 520) {
+        DG := OV.g
+        OvEdgeFlash(t - OV.flash, uw, uh, s)
+    }
+    if GLIVELY {
+        DG := OV.g
+        OvLivelyDraw(t, uw, uh, s)
     }
     if OV.bursts.Length {
         DG := OV.g
@@ -4875,7 +4902,73 @@ OvTick() {
         ovG.Show("NA")
         OV.shown := true
     }
-    SetTimer OvTick, OV.bursts.Length ? 10 : 20     ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр; вспышка - 64
+    SetTimer OvTick, (OV.bursts.Length || IsObject(OV.star)) ? 10 : 20   ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр; вспышка и звезда - 64
+}
+
+; ---------- «Живой экран в игре» (Настройки → Вид): огоньки по краю, падающие звёзды, искорки от кликов ----------
+OvCol(s) => ["CFE8FF", "F9A8D4", "FFD166", "FB923C", "F472B6"][s]   ; цвет темы в игре
+
+OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s) {
+    ; огоньки по краю: идут сами, а пока идёт спам или автоклик - быстрее
+    OV.ang := Mod(OV.ang + dt * 360 / 9000 * ((spamming || clicking) ? 2.6 : 1), 360)
+    ; свой клик ЛКМ (физический - автоклик не считается) - маленькие искорки у курсора, не чаще ~8 в секунду
+    down := GetKeyState("LButton", "P")
+    if (down && !OV.lb && !clicking && t - OV.lbT > 120) {
+        cp := Buffer(8)
+        DllCall("GetCursorPos", "Ptr", cp)
+        cx := NumGet(cp, 0, "Int") - x, cy := NumGet(cp, 4, "Int") - y
+        if (cx >= 0 && cy >= 0 && cx < w && cy < h)
+            MakeBurst(OV.bursts, cx / k, cy / k, s, 6, 0.8), OV.lbT := t
+    }
+    OV.lb := down
+    ; падающая звезда раз в 10-25 с
+    if (!OV.nextStar)
+        OV.nextStar := t + Random(4000, 10000)
+    if (!IsObject(OV.star) && t >= OV.nextStar) {
+        dir := Random(0, 1) ? 1 : -1, an := Random(18.0, 34.0) * 0.0174533
+        OV.star := {t0: t, life: Random(1000, 1400), x: uw * (dir > 0 ? Random(0.08, 0.5) : Random(0.5, 0.92))
+            , y: uh * Random(0.03, 0.25), dx: Cos(an) * dir, dy: Sin(an), len: uw * Random(0.22, 0.36)}
+        OV.nextStar := t + Random(10000, 25000)
+    }
+    if (IsObject(OV.star) && t - OV.star.t0 >= OV.star.life)
+        OV.star := 0
+}
+
+OvLivelyDraw(t, uw, uh, s) {
+    col := OvCol(s)
+    ; бегущие огоньки по краю экрана (как по рамке панели)
+    path := RRPath(1, 1, uw - 2, uh - 2, 0)
+    for L in [[ARGB(col, 105), 0.08, 6], [ARGB(col, 245), 0.045, 1.6]] {
+        br := BandBrush(0, 0, uw, uh, L[1], OV.ang, 0.5, L[2]), pen := 0
+        DllCall("gdiplus\GdipCreatePen2", "Ptr", br, "Float", L[3], "Int", 0, "Ptr*", &pen)
+        DllCall("gdiplus\GdipDrawPath", "Ptr", DG, "Ptr", pen, "Ptr", path)
+        DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+        DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    }
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    ; падающая звезда: голова-блёстка и тающий хвост
+    if IsObject(st := OV.star) {
+        kk := (t - st.t0) / st.life, e := 1 - (1 - kk) ** 2
+        a := (kk < 0.12) ? kk / 0.12 : (kk > 0.75) ? (1 - kk) / 0.25 : 1
+        hx := st.x + st.dx * st.len * e, hy := st.y + st.dy * st.len * e
+        tl := Min(st.len * e, 70)
+        Loop 7 {                                    ; хвост: отрезки всё прозрачнее и тоньше
+            f0 := (A_Index - 1) / 7, f1 := A_Index / 7
+            Line(hx - st.dx * tl * f0, hy - st.dy * tl * f0, hx - st.dx * tl * f1, hy - st.dy * tl * f1
+                , ARGB(col, 200 * a * (1 - f0) ** 1.3), 2.2 * (1 - f0) + 0.4)
+        }
+        Ellipse(hx - 6, hy - 6, 12, 12, ARGB(col, 60 * a))
+        Star4(hx, hy, 5.5, ARGB("FFFFFF", 240 * a))
+    }
+}
+
+; сработало комбо - края экрана мягко вспыхивают цветом темы
+OvEdgeFlash(el, uw, uh, s) {
+    a := 75 * (1 - el / 520) ** 1.6, c := OvCol(s), d := Min(70, uh * 0.12)
+    Box(0, 0, uw, d, 0, [ARGB(c, a), ARGB(c, 0), 1])
+    Box(0, uh - d, uw, d, 0, [ARGB(c, 0), ARGB(c, a), 1])
+    Box(0, 0, d, uh, 0, [ARGB(c, a), ARGB(c, 0), 0])
+    Box(uw - d, 0, d, uh, 0, [ARGB(c, 0), ARGB(c, a), 0])
 }
 
 ; тянка для слоя в игре: заранее уменьшенные копии (64 пикс.) - рисовать каждый кадр дёшево
@@ -6473,6 +6566,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [52, "В Roblox тоже ожило: по краю экрана бегут огоньки цвета темы (при спаме и автоклике — быстрее), иногда пролетает падающая звезда, от твоих кликов — искорки, а при комбо края экрана мягко вспыхивают. Выключить — Настройки → «Вид» → «Живой экран»"],
     [51, "PomiTrap ожил: по рамке бегут огоньки, по названию и кнопке вкл/выкл скользят блики, от кликов разлетаются искорки (Настройки → «Живая панель»). Снег теперь с кристаллами-снежинками, у сердечек свечение, у частиц есть объём и ветер — и на панели, и в игре. Сработало комбо — у курсора в Roblox вспышка по теме (Настройки → «Вид» → «Вспышка при комбо»)"],
     [50, "Ярлык на рабочем столе и в «Пуске» теперь сам меняет картинку на новую аву (раньше Windows показывал старую)"],
     [49, "Новая ава PomiTrap — в шапке, в трее и на ярлыке"],
