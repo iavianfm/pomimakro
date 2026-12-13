@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 53 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 54 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -4739,7 +4739,7 @@ global OVL_SEA := IniInt("Main", "GameFxSea", SEASON ? SEASON : 5)
 if (OVL_SEA < 1 || OVL_SEA > 5)
     OVL_SEA := 5
 global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: [], bursts: [], breq: 0
-    , flash: 0, ang: 0, lb: false, lbT: 0, star: 0, nextStar: 0}
+    , flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0}
 ; «Живой экран в игре»: огоньки по краю экрана Roblox, падающие звёзды, искорки от своих кликов (Main/GameLively)
 global GLIVELY := (IniRead(INI, "Main", "GameLively", 1) != "0")
 ToggleGLively() {
@@ -4913,15 +4913,16 @@ OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s) {
     OV.ang := Mod(OV.ang + dt * 360 / 9000 * ((spamming || clicking) ? 2.6 : 1), 360)
     ; свой клик ЛКМ (физический - автоклик не считается) - то же, что при комбо: вспышка у курсора
     ; и края экрана; не чаще ~8 раз в секунду
-    down := GetKeyState("LButton", "P")
-    if (down && !OV.lb && !clicking && t - OV.lbT > 120) {
+    ; (с v54 и ПКМ - так же; у каждой кнопки своё "было нажато", пауза между вспышками общая)
+    down := GetKeyState("LButton", "P"), rdown := GetKeyState("RButton", "P")
+    if (((down && !OV.lb) || (rdown && !OV.rb)) && !clicking && t - OV.lbT > 120) {
         cp := Buffer(8)
         DllCall("GetCursorPos", "Ptr", cp)
         cx := NumGet(cp, 0, "Int") - x, cy := NumGet(cp, 4, "Int") - y
         if (cx >= 0 && cy >= 0 && cx < w && cy < h)
             MakeBurst(OV.bursts, cx / k, cy / k, s, 14, 1.25), OV.flash := t, OV.lbT := t
     }
-    OV.lb := down
+    OV.lb := down, OV.rb := rdown
     ; падающая звезда раз в 10-25 с
     if (!OV.nextStar)
         OV.nextStar := t + Random(4000, 10000)
@@ -6567,6 +6568,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [54, "В Roblox вспышка теперь и на ПКМ — так же, как на ЛКМ и комбо"],
     [53, "В Roblox клик ЛКМ теперь как комбо: у курсора большая вспышка по теме и края экрана подсвечиваются (клики автокликера не считаются)"],
     [52, "В Roblox тоже ожило: по краю экрана бегут огоньки цвета темы (при спаме и автоклике — быстрее), иногда пролетает падающая звезда, от твоих кликов — искорки, а при комбо края экрана мягко вспыхивают. Выключить — Настройки → «Вид» → «Живой экран»"],
     [51, "PomiTrap ожил: по рамке бегут огоньки, по названию и кнопке вкл/выкл скользят блики, от кликов разлетаются искорки (Настройки → «Живая панель»). Снег теперь с кристаллами-снежинками, у сердечек свечение, у частиц есть объём и ветер — и на панели, и в игре. Сработало комбо — у курсора в Roblox вспышка по теме (Настройки → «Вид» → «Вспышка при комбо»)"],
