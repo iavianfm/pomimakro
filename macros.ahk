@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 68 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 69 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -4759,7 +4759,7 @@ global OVL_SEA := IniInt("Main", "GameFxSea", SEASON ? SEASON : 5)
 if (OVL_SEA < 1 || OVL_SEA > 5)
     OVL_SEA := 5
 global ovG := 0, OV := {dc: 0, w: 0, h: 0, sea: -1, amt: 0, shown: false, last: 0, parts: [], bursts: [], breq: 0
-    , hop: 0, flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0, blink: 0, bq: 0, blink2: 0, bq2: 0}
+    , hop: 0, flash: 0, ang: 0, lb: false, rb: false, lbT: 0, star: 0, nextStar: 0}
 ; «Живой экран в игре»: огоньки по краю экрана Roblox, падающие звёзды, искорки от своих кликов (Main/GameLively)
 global GLIVELY := (IniRead(INI, "Main", "GameLively", 1) != "0")
 ToggleGLively() {
@@ -4894,12 +4894,6 @@ OvTick() {
         }
         OV.hop := t                                 ; фигурка у хотбара подпрыгивает
     }
-    ; свой клик ЛКМ/ПКМ - фигурка моргает: каждый клик - отдельный морг (закрыла 65 мс, открыла хотя бы 55 мс),
-    ; при спаме клики ждут в очереди (до 3), чтобы глаза не "залипали" закрытыми (v65)
-    if (OV.bq && t - OV.blink >= 120)
-        OV.blink := t, OV.bq -= 1
-    if (OV.bq2 && t - OV.blink2 >= 120)            ; мелкая - так же, но от клавиатуры (v68)
-        OV.blink2 := t, OV.bq2 -= 1
     if (OVL && GLIVELY)
         OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s)
     sv := DG
@@ -4937,7 +4931,7 @@ OvTick() {
         ovG.Show("NA")
         OV.shown := true
     }
-    SetTimer OvTick, (OV.bursts.Length || IsObject(OV.star) || OV.bq || OV.bq2 || A_TickCount - Max(OV.blink, OV.blink2) < 130) ? 10 : 20 ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр; вспышка и звезда - 64
+    SetTimer OvTick, (OV.bursts.Length || IsObject(OV.star)) ? 10 : 20   ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр; вспышка и звезда - 64
 }
 
 ; ---------- «Живой экран в игре» (Настройки → Вид): огоньки по краю, падающие звёзды, искорки от кликов ----------
@@ -5018,7 +5012,7 @@ OvMascot(t, w, h) {
     MINI := false
 }
 
-; одна фигурка: t - время анимации (у мелкой сдвинуто), rt - настоящее (вспышка на клик), ноги в (cx, base)
+; одна фигурка: t - время анимации (у мелкой сдвинуто), rt - настоящее (прыжок при комбо), ноги в (cx, base)
 MascotFig(t, rt, cx, base, S, hopDelay) {
     hop := 0
     if (OV.hop && (el := rt - OV.hop - hopDelay) >= 0 && el < 450)
@@ -5039,12 +5033,6 @@ MascotFig(t, rt, cx, base, S, hopDelay) {
         case 3: MascotSakura(t)
         case 4: MascotPumpkin(t)
         case 5: MascotIceCream(t)
-    }
-    bl := MINI ? OV.blink2 : OV.blink                ; большая моргает от мыши, мелкая - от клавиатуры
-    if ((MASCOT = 3 || MASCOT = 5) && bl && (el := rt - bl) < 110) {   ; у сакуры и пломбира нет глаз - по клику мигают светом
-        a := 1 - el / 110
-        Ellipse(-30, -96, 60, 96, ARGB("FFFFFF", 60 * a))
-        Star4(MASCOT = 3 ? 14 : 9, MASCOT = 3 ? -84 : -80, 7 * a + 1, ARGB("FFFFFF", 240 * a))
     }
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     switch MASCOT {                                  ; что вокруг (не качается вместе с фигуркой)
@@ -5081,28 +5069,9 @@ MascotFig(t, rt, cx, base, S, hopDelay) {
     }
 }
 
-; глаза закрыты: сами раз в period мс на dur мс, и 65 мс на каждый свой клик ЛКМ/ПКМ
-; (большая - от кликов мыши, мелкая с v68 - от нажатий на клавиатуре)
-MascotBlink(t, period, dur) => (Mod(t, period) < dur) || ((bl := MINI ? OV.blink2 : OV.blink) && A_TickCount - bl < 65)
-; нажатия на клавиатуре для мелкой: свои, без автоповтора зажатой клавиши и без того, что шлёт сам макрос
-global kbDown := Map()
-MascotKeyDown(ih, vk, sc) {
-    if kbDown.Has(sc)                               ; автоповтор зажатой клавиши - не в счёт
-        return
-    kbDown[sc] := 1
-    if (MASCOT && OV.shown)
-        OV.bq2 := Min(OV.bq2 + 1, 3)
-}
-MascotKeyUp(ih, vk, sc) {
-    if kbDown.Has(sc)
-        kbDown.Delete(sc)
-}
+; глаза закрыты: сами раз в period мс на dur мс (v64-v68 ещё моргали на клики мыши/клавиатуру - с v69 убрано, попросили)
+MascotBlink(t, period, dur) => Mod(t, period) < dur
 global MINI := false                                ; сейчас рисуется мелкая копия фигурки (свои цвета)
-; отпустил ЛКМ/ПКМ - в очередь морганий (клики автокликера не считаются)
-MascotClick(*) {
-    if (MASCOT && !clicking && OV.shown)
-        OV.bq := Min(OV.bq + 1, 3)
-}
 
 ; тянка: одна из выбранных (на каждый запуск своя), картинка заранее уменьшена под рост
 MascotTyan(t, S) {
@@ -6969,6 +6938,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [69, "Фигурки больше не реагируют ни на мышь, ни на клавиатуру — просто сами иногда моргают"],
     [68, "Мелкая фигурка моргает на каждое нажатие клавиатуры, большая — на клики мыши. Нажатия самого макроса и зажатая клавиша не считаются"],
     [67, "Фигурки поменялись местами: большая теперь слева, ближе к хотбару, мелкая — справа от неё"],
     [66, "У каждой фигурки в игре теперь есть мелкая копия рядом: тянка в сиреневом с голубыми глазами, снеговик в синем шарфе, сакура посветлее, тыква пожелтее, пломбир клубничный. Качается и моргает сама по себе, на твой клик моргают обе"],
@@ -7220,12 +7190,6 @@ for hk in ["~sc035", "~NumpadDiv"]        ; "/" (и на цифровом бло
 for hk in ["~*Enter", "~*NumpadEnter", "~*Escape", "~*LButton"]
     Hotkey hk, ChatClose
 HotIf
-for hk in ["~*LButton Up", "~*RButton Up"]   ; фигурка в игре моргает на каждый клик (свои клики скрипта хоткеи не ловят)
-    Hotkey hk, MascotClick
-kbIH := InputHook("V L0 I1")              ; мелкая фигурка моргает на нажатия клавиатуры; V - клавиши идут дальше как обычно,
-kbIH.KeyOpt("{All}", "N")                 ; I1 - нажатия, которые шлёт сам макрос (спам, комбо), не ловятся
-kbIH.OnKeyDown := MascotKeyDown, kbIH.OnKeyUp := MascotKeyUp
-kbIH.Start()
 
 UpdAfterStart()
 SetTimer () => CheckUpdate(), -2000
