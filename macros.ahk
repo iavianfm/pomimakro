@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 54 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 55 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -4868,7 +4868,7 @@ OvTick() {
         cx := NumGet(cp, 0, "Int") - x, cy := NumGet(cp, 4, "Int") - y
         if (cx < 0 || cy < 0 || cx >= w || cy >= h)  ; курсор вне игры - по центру экрана
             cx := w / 2, cy := h / 2
-        MakeBurst(OV.bursts, cx / k, cy / k, s, 14, 1.25)
+        MakeBurst(OV.bursts, cx / k, cy / k, s, 10, 1.0)   ; (до v55 было 14 / 1.25 - попросили слабее)
         OV.flash := t                               ; и края экрана мягко вспыхивают
     }
     if GLIVELY
@@ -4920,7 +4920,7 @@ OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s) {
         DllCall("GetCursorPos", "Ptr", cp)
         cx := NumGet(cp, 0, "Int") - x, cy := NumGet(cp, 4, "Int") - y
         if (cx >= 0 && cy >= 0 && cx < w && cy < h)
-            MakeBurst(OV.bursts, cx / k, cy / k, s, 14, 1.25), OV.flash := t, OV.lbT := t
+            MakeBurst(OV.bursts, cx / k, cy / k, s, 10, 1.0), OV.flash := t, OV.lbT := t
     }
     OV.lb := down, OV.rb := rdown
     ; падающая звезда раз в 10-25 с
@@ -4966,7 +4966,7 @@ OvLivelyDraw(t, uw, uh, s) {
 
 ; сработало комбо - края экрана мягко вспыхивают цветом темы
 OvEdgeFlash(el, uw, uh, s) {
-    a := 75 * (1 - el / 520) ** 1.6, c := OvCol(s), d := Min(70, uh * 0.12)
+    a := 38 * (1 - el / 520) ** 1.6, c := OvCol(s), d := Min(48, uh * 0.08)   ; (до v55 - 75 и 70: слишком ярко)
     Box(0, 0, uw, d, 0, [ARGB(c, a), ARGB(c, 0), 1])
     Box(0, uh - d, uw, d, 0, [ARGB(c, 0), ARGB(c, a), 1])
     Box(0, 0, d, uh, 0, [ARGB(c, a), ARGB(c, 0), 0])
@@ -6568,6 +6568,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [55, "Вспышка в Roblox (ЛКМ, ПКМ, комбо) стала слабее: меньше частиц, края экрана подсвечиваются вдвое мягче"],
     [54, "В Roblox вспышка теперь и на ПКМ — так же, как на ЛКМ и комбо"],
     [53, "В Roblox клик ЛКМ теперь как комбо: у курсора большая вспышка по теме и края экрана подсвечиваются (клики автокликера не считаются)"],
     [52, "В Roblox тоже ожило: по краю экрана бегут огоньки цвета темы (при спаме и автоклике — быстрее), иногда пролетает падающая звезда, от твоих кликов — искорки, а при комбо края экрана мягко вспыхивают. Выключить — Настройки → «Вид» → «Живой экран»"],
