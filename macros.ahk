@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 72 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 73 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -5003,19 +5003,41 @@ OvMascot(t, w, h) {
     ; +43 пикс. на 1440p (~10 мм на мониторе 60 см) - с v58 отодвинута от хотбара, как попросили
     cx := Min(w / 2 + 225 + 75 + 43 * h / 1440, w - 210 - 50 * S)
     cx := Max(cx, w / 2 + 60)
+    ; v73: гуляет на ±20 мм от своего места (43 пикс. на 1440p ~ 10 мм): постоит 2,5-6 с, идёт к новой точке
+    static pos := 0, tgt := 0, wait := 0, lastT := 0, stepPh := 0
+    R := 86 * h / 1440
+    dt := (lastT && t > lastT) ? Min(100, t - lastT) : 0, lastT := t
+    if (Abs(tgt) > R)                                 ; сменилось разрешение - не уходим дальше 20 мм
+        tgt := Max(-R, Min(R, tgt)), pos := Max(-R, Min(R, pos))
+    d := tgt - pos, walk := 0
+    if (Abs(d) > 0.5) {
+        mv := Min(Abs(d), R / 1300 * dt)              ; 20 мм примерно за 1,3 с
+        pos += (d > 0 ? 1 : -1) * mv, walk := d > 0 ? 1 : -1
+        stepPh += dt / 1000 * 2 * 3.14159 * 2.6       ; ~2,6 шага в секунду
+        wait := t + Random(2500, 6000)
+    } else if (t >= wait) {
+        Loop 5                                        ; новая точка - не слишком близко к текущей
+            if (Abs((tgt := Random(-1.0, 1.0) * R) - pos) > R * 0.35)
+                break
+    }
+    if !walk
+        stepPh := 0
+    x := Max(w / 2 + 225 + 20, Min(cx + pos, w - 210 - 30 * S))   ; на хотбар и панель скиллов не заходит
     ; (v66-v69 рядом стояла мелкая копия в других цветах - MascotFig(t + 2300, t, x, h, S * 0.56, 90) с MINI := true;
     ;  с v70 убрана, попросили; цвета MINI в фигурках оставлены, но не используются)
-    MascotFig(t, t, cx, h, S, 0)
+    MascotFig(t, t, x, h, S, 0, walk, stepPh)
 }
 
 ; одна фигурка: t - время анимации (у мелкой сдвинуто), rt - настоящее (прыжок при комбо), ноги в (cx, base)
-MascotFig(t, rt, cx, base, S, hopDelay) {
+MascotFig(t, rt, cx, base, S, hopDelay, walk := 0, stepPh := 0) {
     hop := 0
     if (OV.hop && (el := rt - OV.hop - hopDelay) >= 0 && el < 450)
         hop := Sin(3.14159 * el / 450) * 14
     ; v72 «чуть анимировать»: раз в ~6,5 с сама подпрыгивает - присела, прыжок, пружинка при приземлении
-    q := 0, ip := Mod(t + 2600, 6500)
-    if (ip < 140)
+    q := 0, ip := Mod(t + 2600, 6500), lean := 0
+    if walk                                                        ; идёт: подскакивает на каждом шаге, наклон вперёд
+        hop := Max(hop, Abs(Sin(stepPh)) * 3.5), q := -0.025 * Cos(2 * stepPh), lean := walk * 5 + Sin(stepPh) * 3
+    else if (ip < 140)
         q := Sin(3.14159 * ip / 140) * 0.07                       ; присела перед прыжком
     else if (ip < 600)
         hop := Max(hop, Sin(3.14159 * (ip - 140) / 460) * 9), q := -0.04 * Sin(3.14159 * (ip - 140) / 460)   ; в воздухе вытянулась
@@ -5029,7 +5051,7 @@ MascotFig(t, rt, cx, base, S, hopDelay) {
     st := 0
     DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
     DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -hop, "Int", 0)
-    DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", DG, "Float", Sin(t / 1700) * 3.2 + Sin(t / 730) * 0.8, "Int", 0)
+    DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", DG, "Float", Sin(t / 1700) * 3.2 + Sin(t / 730) * 0.8 + lean, "Int", 0)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", 2 - breathe, "Float", breathe, "Int", 0)
     switch MASCOT {
         case 1: MascotGirl(t)                       ; (до v57 тут была круглая наклейка из tyans - попросили стоячую)
@@ -6942,6 +6964,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [73, "Фигурка в игре гуляет: отходит на пару сантиметров влево-вправо от своего места и возвращается"],
     [72, "Фигурки в игре стали живее: иногда сами подпрыгивают с пружинкой, чуть сильнее покачиваются"],
     [71, "На большой кнопке и в мониторе теперь «Трап включён / выключен» вместо «Макрос»"],
     [70, "Мелкие копии фигурок убраны — в игре снова одна фигурка на прежнем месте"],
