@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 40 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 41   ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -2815,6 +2815,7 @@ SearchIdx() {
         SItem("Проверить обновления", "обновить новая версия", 3, "О POMIMAKRO", "upd", ST "О pomimakro"),
         SItem("Ключ и лицензия", "ключ доступ проба купить версия", 3, "О POMIMAKRO", "", ST "О pomimakro"),
         SItem("Играть (запустить Roblox)", "запуск старт роблокс blox fruits флаги", 4, "ЗАПУСК ROBLOX", "ffplay", "Флаги"),
+        SItem("Запуск через Fishstrap / Bloxstrap", "лаунчер фиштрап блокстрап corestrap корстрап roblox", 4, "ЗАПУСК ROBLOX", "ffvia", "Флаги"),
         SItem("Рендер", "vulkan directx opengl d3d11 вулкан графика", 4, "ГРАФИКА", "ffg_rend", "Флаги › Графика"),
         SItem("Сглаживание", "msaa края лесенка fps графика", 4, "ГРАФИКА", "ffg_msaa", "Флаги › Графика"),
         SItem("Текстуры", "качество текстур лаги память графика", 4, "ГРАФИКА", "ffg_tex", "Флаги › Графика"),
@@ -3033,11 +3034,19 @@ FFAvail() {
     static out := 0, t := 0
     if (out && A_TickCount - t < 5000)             ; зовётся при каждой перерисовке - диск не дёргаем
         return out
+    ; всегда три варианта; ok - стоит ли на этом ПК. Bloxstrap с 2026 зовётся Corestrap (bloxstraplabs.com -> corestrap.app)
     lad := EnvGet("LOCALAPPDATA"), out := [], t := A_TickCount
-    for n in ["Fishstrap", "Bloxstrap"]
-        if FileExist(lad "\" n "\" n ".exe")
-            out.Push({name: n, exe: lad "\" n "\" n ".exe", json: lad "\" n "\Modifications\ClientSettings\ClientAppSettings.json"})
-    out.Push({name: "Roblox", exe: "", json: A_ScriptDir "\fflags.json"})
+    for L in [["Fishstrap", ["Fishstrap"], "https://github.com/fishstrap/fishstrap/releases/latest"]
+            , ["Bloxstrap", ["Bloxstrap", "Corestrap"], "https://bloxstraplabs.com"]] {
+        dir := lad "\" L[2][1], exe := ""
+        for n in L[2]
+            if FileExist(lad "\" n "\" n ".exe") {
+                dir := lad "\" n, exe := dir "\" n ".exe"
+                break
+            }
+        out.Push({name: L[1], exe: exe, ok: exe != "", url: L[3], json: dir "\Modifications\ClientSettings\ClientAppSettings.json"})
+    }
+    out.Push({name: "Roblox", exe: "", ok: true, url: "https://www.roblox.com/download", json: A_ScriptDir "\fflags.json"})
     return out
 }
 FFCur() {
@@ -3045,7 +3054,9 @@ FFCur() {
     for a in av
         if (a.name = FF_VIA)
             return a
-    return av[1]
+    for a in av                                    ; не выбирали - первый, что стоит на ПК
+        if a.ok
+            return a
 }
 FFRbDirs() {                                       ; папки версий Roblox без лаунчера
     out := []
@@ -3082,6 +3093,8 @@ FFJson() {
 FFLoad() {
     global FF, FF_LOADED := true
     L := FFCur(), p := L.json
+    if !L.ok                                       ; лаунчера нет на ПК - список остаётся как был
+        return
     if (L.name = "Roblox" && !FileExist(p)) {      ; впервые без лаунчера - взять то, что уже лежит у Roblox
         p := ""
         if (exe := FFRbExe())
@@ -3106,6 +3119,10 @@ FFDeploy() {                                       ; без лаунчера: в
 }
 FFSave() {
     L := FFCur()
+    if !L.ok {                                     ; папки лаунчера нет - ничего не создаём
+        FFMsg(L.name " не установлен на этом ПК — выбери другой или нажми «Играть», открою, где скачать")
+        return false
+    }
     try {
         FFWrite(L.json)
         if (L.name = "Roblox")
@@ -3264,6 +3281,14 @@ FFSetVia(name) {
     global FF_LOADED, FF_VIA := name
     FFBlur()
     try IniWrite name, INI, "FF", "Via"
+    L := FFCur()
+    if !L.ok
+        return FFMsg(name " не установлен на этом ПК — нажми «Играть», открою, где скачать")
+    if (!FileExist(L.json) && FF.Length) {         ; у нового пока нет флагов - переносим текущие
+        if FFSave()
+            FFMsg("Флаги перенесены в " name " (" FF.Length ")")
+        return Invalidate()
+    }
     FF_LOADED := false
     FFMsg((name = "Roblox") ? "Флаги — прямо в Roblox, без лаунчера" : "Флаги — в " name ", запуск через него")
 }
@@ -3282,6 +3307,11 @@ FFPlay() {
     pid := ["", FF_BLOX, FF_PID][FF_PLACE]
     if (FF_PLACE = 3 && !RegExMatch(pid, "^\d+$"))
         return (FFStartEdit("pid", FF_PID), FFMsg("Впиши id игры — число из её ссылки"))
+    L := FFCur()
+    if !L.ok {                                     ; выбран лаунчер, которого нет - открыть, где скачать
+        try Run(L.url)
+        return FFMsg(L.name " не установлен — открыл страницу скачивания. Поставь и нажми «Играть» ещё раз")
+    }
     if ProcessExist("RobloxPlayerBeta.exe") {
         if (A_TickCount - ffRestartT > 4000) {     ; первый клик - предупредить
             ffRestartT := A_TickCount
@@ -3522,11 +3552,20 @@ DrawFlags(y) {
 
     ; --- играть ---
     pc := (FF_PLACE = 3) ? 40 : 0
-    ch := 44 + pc + 56
+    ch := 44 + 44 + pc + 56
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 29)
     Anchor("ЗАПУСК ROBLOX", y, ch)
     ry := y + 2
+    av := FFAvail(), names := [], cur := 0
+    for i, a in av
+        names.Push(a.name), cur := (a.name = L.name) ? i : cur
+    Txt("Через", x + 16, ry, 110, 44, ARGB(TEXT1), 12.5)
+    Seg("ffvia", x + w - 14 - 210, ry + 8, 210, 28, names, cur, (j) => FFSetVia(av[j].name)
+        , "Чем запускать Roblox и где хранить флаги · Roblox — без лаунчера"
+        . (L.ok ? "" : " · " L.name " не установлен на этом ПК"))
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Куда зайти", x + 16, ry, 110, 44, ARGB(TEXT1), 12.5)
     Seg("ffplace", x + w - 14 - 210, ry + 8, 210, 28, ["Меню", "Blox Fruits", "Свой id"], FF_PLACE, (j) => FFSetPlace(j)
         , "Меню — просто открыть Roblox · Blox Fruits — сразу в игру · Свой id — в любую игру по номеру")
@@ -3576,16 +3615,6 @@ DrawFlags(y) {
     if !ffEditorOpen
         return y
     y += 12
-    av := FFAvail()
-    if (av.Length > 1) {                           ; есть Fishstrap/Bloxstrap - можно выбрать, куда писать
-        names := [], cur := 0
-        for i, a in av
-            names.Push(a.name), cur := (a.name = L.name) ? i : cur
-        Txt("Флаги хранит", x + 4, y, 120, 28, ARGB(TEXT2), 11.5)
-        Seg("ffvia", x + w - 226, y, 226, 28, names, cur, (j) => FFSetVia(av[j].name)
-            , "Fishstrap / Bloxstrap — флаги в их папке, запуск через них · Roblox — без лаунчера")
-        y += 28 + 10
-    }
     bw := (w - 16) / 3
     Btn("ffpaste", x, y, bw, 34, "Вставить флаги", () => FFPaste(), "Окно, куда вставить флаги: JSON или «Имя = Значение» (как «Импорт JSON» в Fishstrap)", "primary")
     Btn("ffcopy", x + bw + 8, y, bw, 34, "Копировать", () => FFCopy(), "Все флаги — в буфер обмена JSON-ом")
@@ -5449,6 +5478,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [41, "Во «Флагах» над «Играть» — выбор «Через»: Fishstrap, Bloxstrap или Roblox. Если лаунчера нет на ПК, «Играть» откроет, где его скачать; флаги переезжают в новый лаунчер сами"],
     [40, "Вкладка «Флаги» снова как в версии 38: список флагов — под кнопкой «Свои флаги и вставка»"],
     [38, "Флаги вставлять проще: «Свои флаги и вставка» → «Вставить флаги» открывает окно, куда кидаешь JSON или строки «Имя = Значение». Пишет, сколько добавлено и изменено. Имя флага можно печатать и в русской раскладке"],
     [37, "Вкладка «Флаги» стала проще, как в Fishstrap: кнопка «Играть» и понятные настройки графики — рендер, сглаживание, текстуры, без травы, серое небо. Весь список флагов — в «Редакторе флагов» внизу"],
