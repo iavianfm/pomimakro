@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 35     ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 36    ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1233,8 +1233,8 @@ if (SEASON < 0 || SEASON > 5)
 global partsSea := -1                                            ; для какого сезона сейчас частицы
 global TYAN_SEED := Random(1, 99999)                             ; раскладка тянок: новая при каждом запуске и по клику на "Тянки"
 global PIN := (IniRead(INI, "Main", "Pin", 0) = "1")             ; поверх всех окон
-global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки
-if (curTab < 1 || curTab > 3)
+global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги
+if (curTab < 1 || curTab > 4)
     curTab := 1
 global PANEL_H := IniInt("Main", "PanelH", 690)                  ; высота панели (тянется за уголок)
 
@@ -1256,13 +1256,13 @@ global DG := 0                                ; на чём сейчас рис�
 global uiReady := false, frameOn := false, lastFrame := 0
 global baseDirty := true, animBusy := false, needSurface := false, needBg := false
 global HITS := [], HITS_NEW := [], inContent := false, scrollNow := 0, contentH := 0
-global scrollTo := [0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
+global scrollTo := [0, 0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
 global mouseIn := false, mouseX := 0, mouseY := 0, hoverId := "", hoverHint := "", pressId := ""
 global gripY := "", gripH0 := 0
 ; поиск (строка под названием): строка запроса, выбранный результат, куда прыгнуть после смены вкладки;
 ; где что нарисовано на каждой вкладке (для прыжка): CTRLR - кнопки по id, ANCH - разделы и карточки
 global searchOpen := false, searchQ := "", searchSel := 1, searchJump := 0
-global CTRLR := [Map(), Map(), Map()], ANCH := [Map(), Map(), Map()], rTab := 1, secOpen := ""
+global CTRLR := [Map(), Map(), Map(), Map()], ANCH := [Map(), Map(), Map(), Map()], rTab := 1, secOpen := ""
 global hlT := 0, hlTab := 0, hlRect := 0, HL_MS := 2000
 global rbRunning := 0
 global histSpam := [], histClick := [], histCombo := [], lastSpam := 0, lastClick := 0, lastCombo := 0
@@ -1856,7 +1856,7 @@ RenderBase() {
     DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -scrollNow, "Int", 0)
     inContent := true
     y0 := VIEW_Y + 16                            ; запас сверху: украшения первой карточки (наклейка, шапка снега) не обрезаются
-    yEnd := (tab = 1) ? DrawBinds(y0) : (tab = 2) ? DrawMonitor(y0) : DrawSettings(y0)
+    yEnd := (tab = 1) ? DrawBinds(y0) : (tab = 2) ? DrawMonitor(y0) : (tab = 4) ? DrawFlags(y0) : DrawSettings(y0)
     inContent := false
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     if (secOpen != "" && ANCH[tab].Has(secOpen))      ; последний раздел - до конца вкладки
@@ -2006,18 +2006,23 @@ DrawMaster() {
 DrawTabs() {
     x := 14, y := 128, w := 344, h := 38
     Box(x, y, w, h, 12, ARGB(CARD, 190), ARGB("FFFFFF", 20), 1)
-    tw := w / 3
-    px := Anim("tab", (curTab - 1) * tw)
+    ; 4 вкладки; "Флаги" - четвёртой по счёту (номер 4), но на экране перед "Настройками"
+    order := [1, 2, 4, 3], tw := w / 4, pos := 1
+    for k, i in order
+        pos := (i = curTab) ? k : pos
+    px := Anim("tab", (pos - 1) * tw)
     Box(x + px + 3, y + 3, tw - 6, h - 6, 9, [ARGB(ACCENT, 80), ARGB(ACCENT, 40), 1], ARGB(ACCENT, 170), 1)
-    for i, t in [["Бинды", 0xE765], ["Монитор", 0xE9D9], ["Настройки", 0xE713]] {
-        id := "tab" i, hv := HoverT(id), act := (curTab = i)
+    tabs := [["Бинды", 0xE765], ["Монитор", 0xE9D9], ["Настройки", 0xE713], ["Флаги", 0xE7C1]]
+    hints := ["Кнопки, комбо, спам и автокликер", "Что сейчас происходит: скорость, график, счётчики"
+        , "Размер, цвет, фон, клавиши, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"]
+    for k, i in order {
+        t := tabs[i], id := "tab" i, hv := HoverT(id), act := (curTab = i)
         col := act ? ARGB("FFFFFF") : MixARGB(ARGB(TEXT2), ARGB(TEXT1), hv)
-        lw := TxtW(t[1], 12.5, 1) + 20
-        cx := x + (i - 1) * tw + (tw - lw) / 2
-        Icon(t[2], cx - 2, y, 16, h, act ? ARGB(ACC_L) : col, 11.5)
-        Txt(t[1], cx + 20, y, lw, h, col, 12.5, 1)
-        AddHit(x + (i - 1) * tw, y, tw, h, id, SetTab.Bind(i)
-            , ["Кнопки, комбо, спам и автокликер", "Что сейчас происходит: скорость, график, счётчики", "Размер, цвет, фон, клавиши, обновления"][i])
+        lw := TxtW(t[1], 11, 1) + 16
+        cx := x + (k - 1) * tw + (tw - lw) / 2
+        Icon(t[2], cx - 3, y, 14, h, act ? ARGB(ACC_L) : col, 10)
+        Txt(t[1], cx + 14, y, lw, h, col, 11, 1)
+        AddHit(x + (k - 1) * tw, y, tw, h, id, SetTab.Bind(i), hints[i])
     }
 }
 
@@ -2675,8 +2680,9 @@ DrawFooter() {
     y := UI_H - FOOT_H
     Line(16, y, UI_W - 16, y, ARGB("FFFFFF", 16))
     AddHit(0, y, UI_W - 30, FOOT_H, "drag")
-    Txt((hoverHint != "") ? hoverHint : DefaultHint(), 16, y + 1, UI_W - 50, FOOT_H - 2
-        , ARGB((hoverHint != "") ? TEXT2 : TEXT3), 11)
+    fm := FFMsgOn()                                ; что сделалось на вкладке "Флаги" - видно несколько секунд
+    Txt(fm ? FF_MSG : (hoverHint != "") ? hoverHint : DefaultHint(), 16, y + 1, UI_W - 50, FOOT_H - 2
+        , ARGB(fm ? ACC_L : (hoverHint != "") ? TEXT2 : TEXT3), 11)
     if FULL                                        ; на весь экран высота своя - уголка нет
         return
     hv := HoverT("grip"), col := MixARGB(ARGB(TEXT3), ARGB(ACC_L), Max(hv, gripY != "" ? 1 : 0))
@@ -2808,6 +2814,12 @@ SearchIdx() {
         SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMIMAKRO", "tour", ST "О pomimakro"),
         SItem("Проверить обновления", "обновить новая версия", 3, "О POMIMAKRO", "upd", ST "О pomimakro"),
         SItem("Ключ и лицензия", "ключ доступ проба купить версия", 3, "О POMIMAKRO", "", ST "О pomimakro"),
+        SItem("FastFlags", "фаст флаги fflag fastflags fishstrap bloxstrap фиштрап блокстрап json графика", 4, "ФЛАГИ", "", "Флаги"),
+        SItem("Запустить Roblox с флагами", "играть запуск старт роблокс blox fruits", 4, "ЗАПУСК ROBLOX", "ffplay", "Флаги › Запуск Roblox"),
+        SItem("Через что запускать", "fishstrap bloxstrap фиштрап блокстрап лаунчер", 4, "ЗАПУСК ROBLOX", "ffvia", "Флаги › Запуск Roblox"),
+        SItem("Добавить флаг", "новый фаст флаг fflag", 4, "ФЛАГИ", "fld_n", "Флаги"),
+        SItem("Вставить JSON флагов", "импорт буфер фаст флаги", 4, "ФЛАГИ", "ffpaste", "Флаги"),
+        SItem("Скопировать JSON флагов", "экспорт поделиться фаст флаги", 4, "ФЛАГИ", "ffcopy", "Флаги"),
         SItem("Сбросить бинды", "по умолчанию сброс", 3, "О POMIMAKRO", "reset", ST "в самом низу"),
         SItem("Выйти из pomimakro", "закрыть выход", 3, "О POMIMAKRO", "quit", ST "в самом низу")
     ]
@@ -2862,6 +2874,7 @@ OpenSearch() {
     global searchOpen, searchQ, searchSel
     if (MODAL != "" || capturing != "")
         return
+    FFBlur()
     searchOpen := true, searchQ := "", searchSel := 1
     try WinActivate("ahk_id " g.Hwnd)              ; чтобы буквы шли в поле
     Invalidate()
@@ -2926,7 +2939,7 @@ DrawSearch() {
         ry := y + 4 + (i - 1) * rh, id := "sr" i, hv := HoverT(id), sel := (i = searchSel)
         if (sel || hv > 0.01)
             Box(x + 4, ry, w - 8, rh, 9, ARGB(ACCENT, sel ? 70 : 30 * hv), sel ? ARGB(ACC_L, 120) : 0, 1)
-        Icon([0xE765, 0xE9D9, 0xE713][it.tab], x + 10, ry, 26, rh, ARGB(sel ? ACC_L : TEXT2), 11)
+        Icon([0xE765, 0xE9D9, 0xE713, 0xE7C1][it.tab], x + 10, ry, 26, rh, ARGB(sel ? ACC_L : TEXT2), 11)
         Txt(it.label, x + 42, ry + 3, w - 54, 19, ARGB(TEXT1), 12.5, 1)
         Txt(it.where, x + 42, ry + 21, w - 54, 15, ARGB(TEXT3), 10.5)
         AddHit(x + 4, ry, w - 8, rh, id, SearchGo.Bind(it), "Перейти · Enter")
@@ -2938,6 +2951,8 @@ UiKey(wParam, lParam, msg, hwnd) {
     global searchSel
     if (!uiReady || hwnd != g.Hwnd)
         return
+    if (!searchOpen && ffEdit != "")               ; печатают в поле на вкладке "Флаги"
+        return FFKey(wParam)
     if !searchOpen {
         if (wParam = 0x46 && GetKeyState("Ctrl")) {   ; Ctrl+F
             OpenSearch()
@@ -2964,7 +2979,11 @@ UiKey(wParam, lParam, msg, hwnd) {
     return 0
 }
 UiChar(wParam, lParam, msg, hwnd) {
-    if (!uiReady || hwnd != g.Hwnd || !searchOpen)
+    if (!uiReady || hwnd != g.Hwnd)
+        return
+    if (!searchOpen && ffEdit != "")
+        return FFChar(wParam)
+    if !searchOpen
         return
     if (wParam = 22) {                                            ; Ctrl+V
         try SetSearchQ(searchQ StrSplit(Trim(A_Clipboard, " `t`r`n"), "`n", "`r")[1])
@@ -2980,12 +2999,463 @@ UiAct(wParam, lParam, msg, hwnd) {
         return
     if (!(wParam & 0xFFFF) && searchOpen)
         SetTimer CloseSearch, -1
+    if (!(wParam & 0xFFFF) && ffEdit != "")        ; ушёл с панели - набранное в поле флагов сохраняется
+        SetTimer FFBlur, -1
     if (FULL && !PIN)                              ; на весь экран: пока панель активна - поверх панели задач,
         SetTimer FullTop, -1                       ; ушёл в игру (Alt+Tab) - обычное окно, игру не закрывает
 }
 FullTop() {
     if (FULL && !PIN)
         try WinSetAlwaysOnTop WinActive("ahk_id " g.Hwnd) ? 1 : 0, g
+}
+
+; ---------- вкладка "Флаги": FastFlags, как в Fishstrap, и запуск Roblox с ними ----------
+; Флаги - это файл ClientAppSettings.json. Fishstrap / Bloxstrap держат его у себя (Modifications\ClientSettings)
+; и при каждом запуске кладут в папку версии Roblox - туда и пишем, а запускаем через них же.
+; Без лаунчера ("Roblox"): своя копия в fflags.json рядом с макросом + раскладка во все папки версий Roblox
+; (после обновления Roblox папка новая - поэтому раскладываем при сохранении, перед запуском и при старте макроса).
+; Любое изменение сразу пишется в файл; перед первой записью - копия рядом: ClientAppSettings.json.before-pomimakro.
+; Roblox сам принимает только флаги из своего белого списка (в основном графика) - остальные молча игнорирует.
+global FF := [], FF_LOADED := false, FF_MSG := "", FF_MSGT := 0
+global FF_PLACE := IniInt("FF", "Place", 1), FF_PID := IniRead(INI, "FF", "PlaceId", "")
+if (FF_PLACE < 1 || FF_PLACE > 3)
+    FF_PLACE := 1
+global ffEdit := "", ffBuf := "", ffQ := "", ffNewN := "", ffNewV := "", ffRestartT := 0, ffClearT := 0
+global FF_BLOX := "2753915549"                     ; Blox Fruits
+global FF_VIA := IniRead(INI, "FF", "Via", "")      ; Fishstrap / Bloxstrap / Roblox ("" - первый, что есть)
+
+; какие лаунчеры есть на этом ПК (+ всегда Roblox без лаунчера)
+FFAvail() {
+    static out := 0, t := 0
+    if (out && A_TickCount - t < 5000)             ; зовётся при каждой перерисовке - диск не дёргаем
+        return out
+    lad := EnvGet("LOCALAPPDATA"), out := [], t := A_TickCount
+    for n in ["Fishstrap", "Bloxstrap"]
+        if FileExist(lad "\" n "\" n ".exe")
+            out.Push({name: n, exe: lad "\" n "\" n ".exe", json: lad "\" n "\Modifications\ClientSettings\ClientAppSettings.json"})
+    out.Push({name: "Roblox", exe: "", json: A_ScriptDir "\fflags.json"})
+    return out
+}
+FFCur() {
+    av := FFAvail()
+    for a in av
+        if (a.name = FF_VIA)
+            return a
+    return av[1]
+}
+FFRbDirs() {                                       ; папки версий Roblox без лаунчера
+    out := []
+    Loop Files EnvGet("LOCALAPPDATA") "\Roblox\Versions\version-*", "D"
+        if FileExist(A_LoopFileFullPath "\RobloxPlayerBeta.exe")
+            out.Push(A_LoopFileFullPath)
+    return out
+}
+FFRbExe() {                                        ; самая свежая
+    best := "", bt := ""
+    for d in FFRbDirs()
+        if ((t := FileGetTime(d "\RobloxPlayerBeta.exe")) > bt)
+            best := d "\RobloxPlayerBeta.exe", bt := t
+    return best
+}
+
+; ---- файл ----
+FFParse(s) {                                       ; плоский JSON "Флаг": значение -> [[имя, значение], ...]
+    out := [], pos := 1
+    while (pos := RegExMatch(s, '"([A-Za-z0-9_]+)"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(true|false|-?\d+(?:\.\d+)?))', &m, pos)) {
+        v := (m[3] != "") ? m[3] : StrReplace(StrReplace(m[2], '\"', '"'), "\\", "\")
+        if (m[3] = "true" || m[3] = "false")
+            v := StrTitle(m[3])                    ; как пишет Fishstrap: True / False
+        out.Push([m[1], v]), pos += m.Len
+    }
+    return out
+}
+FFJson() {
+    s := "{"
+    for i, f in FF
+        s .= (i > 1 ? "," : "") "`r`n  " '"' f[1] '": "' StrReplace(StrReplace(f[2], "\", "\\"), '"', '\"') '"'
+    return s (FF.Length ? "`r`n" : "") "}"
+}
+FFLoad() {
+    global FF, FF_LOADED := true
+    L := FFCur(), p := L.json
+    if (L.name = "Roblox" && !FileExist(p)) {      ; впервые без лаунчера - взять то, что уже лежит у Roblox
+        p := ""
+        if (exe := FFRbExe())
+            p := RegExReplace(exe, "[^\\]+$") "ClientSettings\ClientAppSettings.json"
+    }
+    FF := []
+    try {
+        if (p != "" && FileExist(p))
+            FF := FFParse(FileRead(p, "UTF-8"))
+    }
+}
+FFWrite(p) {
+    SplitPath p, , &dir
+    DirCreate dir
+    if (FileExist(p) && !FileExist(p ".before-pomimakro"))
+        FileCopy p, p ".before-pomimakro"
+    f := FileOpen(p, "w", "UTF-8-RAW"), f.Write(FFJson()), f.Close()
+}
+FFDeploy() {                                       ; без лаунчера: во все папки версий Roblox
+    for d in FFRbDirs()
+        FFWrite(d "\ClientSettings\ClientAppSettings.json")
+}
+FFSave() {
+    L := FFCur()
+    try {
+        FFWrite(L.json)
+        if (L.name = "Roblox")
+            FFDeploy()
+        return true
+    } catch as e {
+        FFMsg("Не получилось сохранить флаги: " e.Message)
+        return false
+    }
+}
+FFStartDeploy() {                                  ; при старте макроса: Roblox мог обновиться - разложить заново
+    L := FFCur()
+    if (L.name != "Roblox" || !FileExist(L.json))
+        return
+    try {
+        FFLoad()
+        FFDeploy()
+    }
+}
+
+; ---- что пишется внизу панели ----
+FFMsg(s) {
+    global FF_MSG := s, FF_MSGT := A_TickCount
+    SetTimer () => Invalidate(), -4600
+    Invalidate()
+}
+FFMsgOn() => (FF_MSG != "" && A_TickCount - FF_MSGT < 4500)
+
+; ---- список ----
+FFFind(name) {
+    for i, f in FF
+        if (f[1] == name)
+            return i
+    return 0
+}
+FFMerge(arr) {
+    for f in arr
+        if (i := FFFind(f[1]))
+            FF[i][2] := f[2]
+        else
+            FF.Push([f[1], f[2]])
+}
+FFIsBool(v) => (v = "true" || v = "false")
+FFFlip(name) {
+    if !(i := FFFind(name))
+        return
+    FF[i][2] := (FF[i][2] = "true") ? "False" : "True"
+    if FFSave()
+        FFMsg(name " = " FF[i][2])
+}
+FFDel(name) {
+    if !(i := FFFind(name))
+        return
+    v := FF[i][2]
+    FF.RemoveAt(i)
+    if FFSave()
+        FFMsg("Удалён: " name " = " v)
+}
+FFAdd() {
+    global ffNewN, ffNewV
+    FFBlur()
+    n := Trim(ffNewN), v := Trim(ffNewV)
+    if (n = "")
+        return (FFStartEdit("n", ""), FFMsg("Впиши имя флага, например FFlagDebugSkyGray"))
+    if !RegExMatch(n, "^[A-Za-z0-9_]+$")
+        return (FFStartEdit("n", n), FFMsg("В имени флага — только латиница, цифры и _"))
+    if (v = "")
+        return (FFStartEdit("v", ""), FFMsg("Впиши значение: True, False или число"))
+    old := FFFind(n)
+    FFMerge([[n, FFIsBool(v) ? StrTitle(v) : v]])
+    ffNewN := "", ffNewV := ""
+    if FFSave()
+        FFMsg((old ? "Изменён: " : "Добавлен: ") n " = " v)
+}
+FFPaste() {
+    add := FFParse(A_Clipboard)
+    if !add.Length
+        return FFMsg("В буфере нет флагов — скопируй JSON (как для «Импорт JSON» в Fishstrap)")
+    FFMerge(add)
+    if FFSave()
+        FFMsg("Вставлено флагов: " add.Length)
+}
+FFCopy() {
+    A_Clipboard := FFJson()
+    FFMsg("JSON с флагами скопирован — можно кинуть другу")
+}
+FFClear() {
+    global FF, ffClearT
+    if (A_TickCount - ffClearT > 3000) {           ; первый клик - спросить
+        ffClearT := A_TickCount
+        SetTimer () => Invalidate(), -3100
+        return FFMsg("Удалить все флаги? Нажми «Очистить» ещё раз")
+    }
+    ffClearT := 0, FF := []
+    if FFSave()
+        FFMsg("Все флаги удалены (старый файл — рядом, .before-pomimakro)")
+}
+FFSetVia(name) {
+    global FF_LOADED, FF_VIA := name
+    FFBlur()
+    try IniWrite name, INI, "FF", "Via"
+    FF_LOADED := false
+    FFMsg((name = "Roblox") ? "Флаги — прямо в Roblox, без лаунчера" : "Флаги — в " name ", запуск через него")
+}
+FFSetPlace(j) {
+    global FF_PLACE := j
+    try IniWrite j, INI, "FF", "Place"
+    if (j = 3 && FF_PID = "")
+        FFStartEdit("pid", "")
+    Invalidate()
+}
+
+; ---- запуск ----
+FFPlay() {
+    global ffRestartT
+    FFBlur()
+    pid := ["", FF_BLOX, FF_PID][FF_PLACE]
+    if (FF_PLACE = 3 && !RegExMatch(pid, "^\d+$"))
+        return (FFStartEdit("pid", FF_PID), FFMsg("Впиши id игры — число из её ссылки"))
+    if ProcessExist("RobloxPlayerBeta.exe") {
+        if (A_TickCount - ffRestartT > 4000) {     ; первый клик - предупредить
+            ffRestartT := A_TickCount
+            SetTimer () => Invalidate(), -4100
+            return FFMsg("Roblox открыт — флаги возьмёт только после перезапуска. Нажми ещё раз")
+        }
+        Loop 30 {
+            if !ProcessExist("RobloxPlayerBeta.exe")
+                break
+            ProcessClose "RobloxPlayerBeta.exe"
+            Sleep 100
+        }
+        Sleep 700
+    }
+    ffRestartT := 0
+    if !FFSave()
+        return
+    uri := pid ? "roblox://experiences/start?placeId=" pid : ""
+    L := FFCur()
+    try {
+        if (L.exe != "")
+            Run('"' L.exe '" -player' (uri ? ' "' uri '"' : ""))
+        else if (exe := FFRbExe())
+            Run('"' exe '" ' (uri ? '"' uri '"' : "--app"))
+        else
+            return FFMsg("Roblox не найден — установи его с roblox.com")
+        FFMsg("Запускаю Roblox · флагов: " FF.Length)
+    } catch as e
+        FFMsg("Не запустилось: " e.Message)
+}
+
+; ---- поле ввода (рисуется само, буквы - через UiKey/UiChar) ----
+FFStartEdit(key, val) {
+    global ffEdit, ffBuf
+    if (ffEdit = key)                              ; клик по полю, в котором уже печатают
+        return
+    if (ffEdit != "")
+        FFStore()
+    if searchOpen
+        CloseSearch()
+    ffEdit := key, ffBuf := val
+    try WinActivate("ahk_id " g.Hwnd)              ; чтобы буквы шли в поле
+    Invalidate()
+}
+FFStore() {                                        ; набранное - на место
+    global ffNewN, ffNewV, ffQ, FF_PID
+    k := ffEdit, b := Trim(ffBuf)
+    if (k = "n")
+        ffNewN := b
+    else if (k = "v")
+        ffNewV := b
+    else if (k = "q")
+        ffQ := b
+    else if (k = "pid") {
+        FF_PID := b
+        try IniWrite b, INI, "FF", "PlaceId"
+    } else if (SubStr(k, 1, 4) = "val:") {
+        name := SubStr(k, 5)
+        if ((i := FFFind(name)) && b != "" && FF[i][2] !== b) {
+            FF[i][2] := FFIsBool(b) ? StrTitle(b) : b
+            if FFSave()
+                FFMsg(name " = " FF[i][2])
+        }
+    }
+}
+FFBlur(*) {
+    global ffEdit
+    if (ffEdit = "")
+        return
+    FFStore()
+    ffEdit := ""
+    Invalidate()
+}
+FFEnter() {
+    k := ffEdit
+    FFBlur()
+    if (k = "n")
+        FFStartEdit("v", ffNewV)
+    else if (k = "v")
+        FFAdd()
+}
+FFKey(vk) {
+    global ffEdit, ffBuf, ffQ
+    switch vk {
+        case 27:                                   ; Esc - бросить, что набрал
+            if (ffEdit = "q")
+                ffQ := ""
+            ffEdit := ""
+        case 13, 9: FFEnter()                      ; Enter / Tab
+        case 8: ffBuf := GetKeyState("Ctrl") ? "" : SubStr(ffBuf, 1, -1)
+        case 46: ffBuf := ""
+        default: return                            ; буквы придут как WM_CHAR
+    }
+    FFLive()
+    return 0
+}
+FFChar(c) {
+    global ffBuf
+    if (c = 22) {                                  ; Ctrl+V
+        clip := A_Clipboard
+        if (ffEdit != "pid" && SubStr(ffEdit, 1, 4) != "val:" && InStr(clip, ":") && (add := FFParse(clip)).Length) {
+            FFBlur()                               ; вставили JSON в поле - это импорт
+            FFMerge(add)
+            if FFSave()
+                FFMsg("Вставлено флагов: " add.Length)
+            return 0
+        }
+        ffBuf .= StrSplit(Trim(clip, " `t`r`n"), "`n", "`r")[1]
+    } else if (c >= 32 && c != 127) {
+        if (ffEdit = "pid" && (c < 48 || c > 57))
+            return 0
+        ffBuf .= Chr(c)
+    } else
+        return 0
+    ffBuf := SubStr(ffBuf, 1, 120)
+    FFLive()
+    return 0
+}
+FFLive() {
+    global ffQ
+    if (ffEdit = "q")
+        ffQ := ffBuf
+    Invalidate()
+}
+
+FFField(key, x, y, w, h, val, ph, hint) {
+    id := "fld_" key, ed := (ffEdit = key), hv := HoverT(id)
+    if ed
+        Box(x, y, w, h, 9, ARGB("120D1C", 240), ARGB(ACC_L, 210), 1.2)
+    else
+        Box(x, y, w, h, 9, ARGB("120D1C", 190 + 40 * hv), ARGB("FFFFFF", 28 + 40 * hv), 1)
+    s := ed ? ffBuf : val
+    if (s = "" && !ed)
+        Txt(ph, x + 10, y, w - 16, h, ARGB(TEXT3), 11)
+    else if ed {
+        tw := TxtW(s "|", 11.5) - TxtW("|", 11.5)
+        while (tw > w - 22 && StrLen(s) > 1)       ; длинное - видно конец
+            s := SubStr(s, 2), tw := TxtW(s "|", 11.5) - TxtW("|", 11.5)
+        if (s = "")
+            Txt(ph, x + 12, y, w - 18, h, ARGB(TEXT3, 150), 11)
+        else
+            Txt(s, x + 8, y, w - 12, h, ARGB(TEXT1), 11.5)
+        Box(x + 9 + Max(tw, 0), y + (h - 16) / 2, 1.6, 16, 0.8, ARGB(ACC_L))   ; курсор
+    } else
+        Txt(s, x + 8, y, w - 12, h, ARGB(TEXT1), 11.5)
+    AddHit(x, y, w, h, id, FFStartEdit.Bind(key, (key = "q") ? ffQ : val), hint)
+}
+
+DrawFlags(y) {
+    if !FF_LOADED
+        FFLoad()
+    x := 14, w := 344, av := FFAvail(), L := FFCur()
+
+    y := Section("ЗАПУСК ROBLOX", y)
+    pc := (FF_PLACE = 3) ? 40 : 0
+    ch := 44 + 44 + pc + 52 + 26
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 29)
+    ry := y + 2
+    names := [], cur := 0
+    for i, a in av
+        names.Push(a.name), cur := (a.name = L.name) ? i : cur
+    Txt("Через", x + 16, ry, 90, 44, ARGB(TEXT1), 12.5)
+    Seg("ffvia", x + w - 14 - 226, ry + 8, 226, 28, names, cur, (j) => FFSetVia(av[j].name)
+        , "Fishstrap / Bloxstrap — флаги в их папке, они сами кладут их в игру · Roblox — без лаунчера")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Куда", x + 16, ry, 90, 44, ARGB(TEXT1), 12.5)
+    Seg("ffplace", x + w - 14 - 226, ry + 8, 226, 28, ["Меню", "Blox Fruits", "Свой id"], FF_PLACE, (j) => FFSetPlace(j)
+        , "Меню — просто открыть Roblox · Blox Fruits — сразу в игру · Свой id — в любую игру по номеру")
+    ry += 44
+    if (FF_PLACE = 3) {
+        Txt("id игры", x + 16, ry, 100, 32, ARGB(TEXT2), 11.5)
+        FFField("pid", x + w - 14 - 226, ry, 226, 32, FF_PID, "число из ссылки на игру"
+            , "roblox.com/games/ЭТО_ЧИСЛО/… · клик — вписать")
+        ry += 40
+    }
+    restart := ffRestartT && (A_TickCount - ffRestartT < 4000)
+    Btn("ffplay", x + 14, ry + 4, w - 28, 40, restart ? "Перезапустить Roblox с флагами" : "Играть с флагами"
+        , () => FFPlay(), "Сохранить флаги и запустить Roblox" ((L.exe != "") ? " через " L.name : ""), "primary")
+    ry += 52
+    note := (L.name = "Roblox" && !FFRbExe()) ? "Roblox без лаунчера не найден на этом ПК"
+        : "Roblox берёт только разрешённые флаги (графика)"
+    Txt(note, x + 12, ry - 4, w - 24, 22, ARGB(TEXT3), 10.5, 0, 1)
+    y += ch + 18
+
+    y := Section("ФЛАГИ", y)
+    Txt(FF.Length ? FF.Length " шт." : "", x + w - 120, y - 24, 116, 18, ARGB(TEXT3), 10.5, 0, 2)
+    bw := (w - 16) / 3
+    Btn("ffpaste", x, y, bw, 34, "Вставить JSON", () => FFPaste(), "Взять флаги из скопированного JSON (как «Импорт JSON» в Fishstrap)")
+    Btn("ffcopy", x + bw + 8, y, bw, 34, "Копировать", () => FFCopy(), "Все флаги — в буфер обмена JSON-ом")
+    clr := ffClearT && (A_TickCount - ffClearT < 3000)
+    Btn("ffclear", x + 2 * (bw + 8), y, bw, 34, clr ? "Точно?" : "Очистить", () => FFClear(), "Удалить все флаги (спросит ещё раз)", "danger")
+    y += 34 + 10
+    FFField("n", x, y, 196, 32, ffNewN, "Новый флаг", "Имя флага · Enter — к значению · Ctrl+V с JSON — вставить пачкой")
+    FFField("v", x + 204, y, 92, 32, ffNewV, "Значение", "True, False или число · Enter — добавить")
+    Btn("ffadd", x + 304, y, 40, 32, "", () => FFAdd(), "Добавить флаг (Enter)", "primary")
+    Icon(0xE710, x + 304, y, 40, 32, ARGB("FFFFFF"), 11)
+    y += 32 + 10
+    if (FF.Length > 6 || ffQ != "") {
+        FFField("q", x, y, w, 30, ffQ, "Поиск флага…", "Найти флаг по части имени · Esc — сбросить")
+        y += 30 + 10
+    }
+
+    shown := []
+    for f in FF
+        if (ffQ = "" || InStr(f[1], ffQ))
+            shown.Push(f)
+    rh := 36, ch := shown.Length ? shown.Length * rh + 4 : 56
+    GlassCard(x, y, w, ch)
+    if !shown.Length
+        Txt(FF.Length ? "Ничего не нашлось" : "Флагов пока нет — добавь выше или вставь JSON", x, y, w, ch, ARGB(TEXT3), 11.5, 0, 1)
+    ry := y + 2
+    for i, f in shown {
+        if Vis(ry, rh) {
+            name := f[1], v := f[2]
+            if (i > 1)
+                Line(x + 14, ry, x + w - 14, ry, ARGB("FFFFFF", 12))
+            Txt(name, x + 14, ry, 186, rh, ARGB(TEXT1), 10.5)
+            AddHit(x + 8, ry, 192, rh, "ffn:" name, 0, name " = " v)
+            if FFIsBool(v)
+                Toggle("fft:" name, x + 256, ry + 7, v = "true", FFFlip.Bind(name), name " · клик — True / False")
+            else
+                FFField("val:" name, x + 200, ry + 4, 96, 28, v, "", name " · клик — изменить, Enter — сохранить")
+            did := "ffdel:" name, hv := HoverT(did)
+            Box(x + w - 14 - 26, ry + 5, 26, 26, 7, ARGB(RED, 200 * hv))
+            Icon(0xE711, x + w - 14 - 26, ry + 5, 26, 26, MixARGB(ARGB(TEXT2), ARGB("FFFFFF"), hv), 9)
+            AddHit(x + w - 14 - 26, ry + 5, 26, 26, did, FFDel.Bind(name), "Удалить " name)
+        }
+        ry += rh
+    }
+    y += ch + 8
+    Txt((L.exe != "") ? "Сохраняется сразу · " L.name " возьмёт флаги при запуске Roblox"
+        : "Сохраняется сразу · флаги кладутся в папку Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
+    return y + 18
 }
 
 ; ---------- времена года ----------
@@ -3582,6 +4052,8 @@ UiDown(wParam, lParam, msg, hwnd) {
     MsgXY(lParam, &ux, &uy)
     ht := HitAt(ux, uy)
     pressId := ""
+    if (ffEdit != "" && !(ht && ht.id = "fld_" ffEdit))   ; клик мимо поля на вкладке "Флаги" - набранное сохраняется
+        FFBlur()
     if !ht
         return 0
     if (ht.id = "drag") {                          ; за шапку/подвал - перетаскивать окно (на весь экран - некуда)
@@ -3664,7 +4136,10 @@ UiMoved(wParam, lParam, msg, hwnd) {
 
 ; ---------- действия панели ----------
 SetTab(i, *) {
-    global curTab := i
+    global curTab := i, FF_LOADED
+    FFBlur()
+    if (i = 4)                                    ; флаги могли поменять в Fishstrap - перечитать
+        FF_LOADED := false
     try IniWrite i, INI, "Main", "Tab"
     Invalidate()
 }
@@ -4800,6 +5275,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [36, "Новая вкладка «Флаги»: FastFlags как в Fishstrap — добавить, поменять, выключить, вставить JSON. Кнопка «Играть с флагами» сама запускает Roblox (через Fishstrap, Bloxstrap или напрямую) — можно сразу в Blox Fruits или в любую игру по id"],
     [35, "Поиск теперь строкой слева вверху, прямо под названием pomimakro: кликни и пиши (или Ctrl+F)"],
     [34, "Панель можно открыть на весь экран: кнопка ⛶ в шапке, F11 или двойной клик по шапке. Панель становится крупной по центру, фон и снег — на весь экран. Обратно — та же кнопка, F11 или Esc"],
     [33, "Панель стала плавнее: прокрутка и переходы ~55–60 кадров/с вместо ~40, снег и прочее на панели и в игре — 32 кадра/с вместо 21. В «Виде» строка «Панель» теперь называется «Украшения окна»"],
@@ -5013,6 +5489,7 @@ UpdateLabels()
 SetTimer StatTick, 1000                   ; история нажатий для вкладки "Монитор"
 SetTimer AfkTick, 20000                   ; анти-АФК (сам ничего не делает, пока выключен)
 SetTimer OvTick, 300                      ; визуалы в игре: снег, листья, тянки поверх Roblox
+SetTimer FFStartDeploy, -4000             ; флаги без лаунчера: Roblox мог обновиться - разложить в новую папку
 HotIf ChatCond                            ; пауза в чате - только в окне Roblox; ~ - клавиши идут в игру как обычно
 for hk in ["~sc035", "~NumpadDiv"]        ; "/" (и на цифровом блоке) открывает чат
     Hotkey hk, ChatOpen
