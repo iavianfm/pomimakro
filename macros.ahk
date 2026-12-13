@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 70 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 71 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -751,7 +751,7 @@ StartSpam() {
     if OUTDATED
         return Tip("Сначала обнови PomiTrap", "warn")
     if !MASTER                                    ; весь макрос выключен большой кнопкой
-        return Tip("Макрос выключен")
+        return Tip("Трап выключен")
     spamming := true
     spamStopAt := B["sx"] ? A_TickCount + B["sx"] * 1000 : 0   ; 0 = не выключать самим
     UpdateUI()
@@ -799,7 +799,7 @@ StartClick() {
     if OUTDATED
         return Tip("Сначала обнови PomiTrap", "warn")
     if !MASTER
-        return Tip("Макрос выключен")
+        return Tip("Трап выключен")
     clicking := true
     UpdateUI()
     if (B["cm"] = "toggle")
@@ -2077,7 +2077,7 @@ DrawMaster() {
     EllipseLine(ox, oy, d, d, MixARGB(ARGB("FFFFFF", 40), ARGB(ACC_L, 220), on), 1.2)
     Ellipse(ox + 9, oy + 4, d - 18, d / 2 - 6, ARGB("FFFFFF", 18 + 22 * on))   ; блик
     Icon(0xE7E8, ox, oy + 1, d, d, MixARGB(ARGB(TEXT3), ARGB("FFFFFF"), on), 17)
-    Txt(MASTER ? "Макрос включён" : "Макрос выключен", 82, 62, 196, 24, ARGB(TEXT1), 15.5, 1)
+    Txt(MASTER ? "Трап включён" : "Трап выключен", 82, 62, 196, 24, ARGB(TEXT1), 15.5, 1)
     Txt(MASTER ? "Профиль: " PROF_NAMES[PROF] : "Бинды не срабатывают", 82, 86, 196, 18, ARGB(MASTER ? ACC_L : TEXT3), 11.5)
     AddHit(x, y, w, h, "master", () => ToggleMaster(), "Включить / выключить все бинды сразу")
     Txt("клавиша", UI_W - 88, 59, 62, 14, ARGB(TEXT3), 10, 0, 1)
@@ -2254,7 +2254,7 @@ DrawBinds(y) {
 
 RowStatus(row, trig) {
     if !MASTER
-        return ["макрос выключен", TEXT3]
+        return ["трап выключен", TEXT3]
     if OFF[row]
         return ["отключено", TEXT3]
     return (B[trig] = "") ? ["кнопка не назначена", WARN_CLR] : ["готово", OK_CLR]
@@ -2339,7 +2339,7 @@ DrawMonitor(y) {
     for c in statCombo
         combos .= (combos = "" ? "" : "  ·  ") FmtNum(c)
     rows := [["Roblox", rb ? "запущен" : "не запущен", rb ? OK_CLR : TEXT3]
-        , ["Макрос", MASTER ? "включён" : "выключен", MASTER ? ACC_L : TEXT3]
+        , ["Трап", MASTER ? "включён" : "выключен", MASTER ? ACC_L : TEXT3]
         , ["Сейчас работает", now, (spamming || clicking) ? ACC_L : TEXT3]
         , ["Время работы", Uptime(), TEXT1]
         , ["Нажатий спама", FmtNum(statSpam), TEXT1]
@@ -6934,6 +6934,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [71, "На большой кнопке и в мониторе теперь «Трап включён / выключен» вместо «Макрос»"],
     [70, "Мелкие копии фигурок убраны — в игре снова одна фигурка на прежнем месте"],
     [69, "Фигурки больше не реагируют ни на мышь, ни на клавиатуру — просто сами иногда моргают"],
     [68, "Мелкая фигурка моргает на каждое нажатие клавиатуры, большая — на клики мыши. Нажатия самого макроса и зажатая клавиша не считаются"],
