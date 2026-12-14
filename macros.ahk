@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 79 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 80 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -532,6 +532,7 @@ Cleanup(*) {
             try Send "{Blind}{" k " up}"
     DllCall("winmm\timeEndPeriod", "UInt", 1)
     try SaveStats()
+    try SpStop()                           ; невидимый плеер Spotify закрывается вместе с PomiTrap
     for tm in [hiresTimer, comboTimer]
         if tm
             DllCall("CloseHandle", "Ptr", tm)
@@ -1318,8 +1319,12 @@ global searchOpen := false, searchQ := "", searchSel := 1, searchJump := 0
 global CTRLR := [Map(), Map(), Map(), Map(), Map(), Map()], ANCH := [Map(), Map(), Map(), Map(), Map(), Map()], rTab := 1, secOpen := ""
 global hlT := 0, hlTab := 0, hlRect := 0, HL_MS := 2000
 global rbRunning := 0
-; мини-плеер Spotify во вкладке «Монитор» (см. SpotPoll): окно, запущен ли, играет ли, песня, исполнитель
-global SPOT := {hw: 0, run: false, play: false, song: "", art: ""}, SPOT_EQ := 0
+; встроенный плеер Spotify во вкладке «Монитор» (см. MusicCard): что играет, обложка, плейлист и его треки, вход в аккаунт
+global SPOT := {play: false, song: "", art: "", pos: "", dur: "", lastPos: "", cover: "", img: 0, busy: "", shown: false, loginMode: false
+    , login: Integer(IniRead(INI, "Music", "Login", -1)), kind: IniRead(INI, "Music", "Kind", ""), pl: IniRead(INI, "Music", "Id", "")
+    , name: "", tracks: [], cur: 0, all: false, tried: false, after: 0}, SPOT_EQ := 0
+; невидимый Edge с веб-плеером: процесс, окно, WebSocket отладочного порта (CDP)
+global SP := {pid: 0, win: 0, ws: 0, hs: 0, hc: 0, id: 0, port: 9227, dir: A_ScriptDir "\spotify-player"}
 global histSpam := [], histClick := [], histCombo := [], lastSpam := 0, lastClick := 0, lastCombo := 0
 global startTick := A_TickCount
 Loop 60
@@ -2098,15 +2103,15 @@ DrawMaster() {
 DrawTabs() {
     x := 14, y := 128, w := CNT_W, h := 38
     Box(x, y, w, h, 12, ARGB(CARD, 190), ARGB("FFFFFF", 20), 1)
-    ; 6 вкладок; номера по порядку появления (4 - "Флаги", 5 - "Шрифт", 6 - "Украшения"), на экране "Настройки" - последней.
+    ; 6 вкладок; номера по порядку появления (4 - "Флаги", 5 - "Шрифт", 6 - "Оформление", до v80 "Украшения"), на экране "Настройки" - последней.
     ; Ширина - по длине названия (поровну не влезает "Настройки"), остаток делится поровну.
     ; С 6-й вкладкой значки в полосе не влезают (344 ед.) - только названия; значки остались в поиске (TAB_ICONS).
     order := [1, 2, 4, 5, 6, 3]
-    tabs := ["Бинды", "Монитор", "Настройки", "Флаги", "Шрифт", "Украшения"]
+    tabs := ["Бинды", "Монитор", "Настройки", "Флаги", "Шрифт", "Оформление"]
     hints := ["Кнопки, комбо, спам и автокликер", "Что сейчас происходит: скорость, график, счётчики"
-        , "Размер, клавиши, плашки, цвет, фон, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"
+        , "Размер, клавиши, плашки, фон, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"
         , "Шрифт для всего текста в Roblox — как у Minecraft, Starborn и других"
-        , "Тянки, снег, сакура на панели, темы плашек, фигурка и визуалы в Roblox"]
+        , "Цвет панели, тянки и снег на ней, темы плашек, фигурка и визуалы в Roblox"]
     need := [], sum := 0
     for k, i in order
         need.Push(TxtW(tabs[i], 10.5) + 8), sum += need[k]   ; не жирным - иначе вкладки не влезают
@@ -2374,43 +2379,129 @@ DrawMonitor(y) {
     return y + ch
 }
 
-; ---------- музыка: мини-плеер Spotify (вверху «Монитора») ----------
-; Сам Spotify внутрь панели не встроить (веб-плееру нужен браузер с Widevine), поэтому это пульт к приложению Spotify:
-; что играет - из заголовка его окна («Исполнитель - Песня», на паузе там «Spotify Premium/Free»);
-; кнопки шлют WM_APPCOMMAND прямо окну Spotify - не задевают YouTube в браузере и работают, когда Spotify свёрнут в трей.
+; ---------- музыка: встроенный плеер Spotify (вверху «Монитора») ----------
+; Полные треки Spotify отдаёт только своему плееру (защита Widevine), поэтому внутри PomiTrap работает настоящий
+; веб-плеер Spotify в невидимом Edge: свой профиль в папке spotify-player, окна нет ни на экране, ни на панели задач.
+; Управление - через отладочный порт Edge (CDP по WebSocket из WinHTTP): открыть плейлист, нажать трек, пауза, дальше.
+; Список треков - со страницы-виджета open.spotify.com/embed/... (без входа). Войти в Spotify нужно один раз (окно входа
+; показывается и само прячется). Edge закрывается вместе с PomiTrap (Cleanup).
 MusicCard(x, y, w) {
     global SPOT_EQ
-    h := 108, pl := SPOT.play
+    pl := SPOT.play, n := SPOT.tracks.Length
+    if (SPOT.pl != "" && !n && !SPOT.tried) {            ; плейлист из прошлого раза - подгрузить список
+        SPOT.tried := true
+        SetTimer SpLoadSaved, -30
+    }
+    first := 1, last := n
+    if (n > 5 && !SPOT.all)
+        first := Max(1, Min(SPOT.cur - 1, n - 4)), last := first + 4
+    rowsN := n ? last - first + 1 : 0
+    h := (n ? 152 + rowsN * 30 : 164) + 42
     Anchor("music", y, h)
     GlassCard(x, y, w, h, 14, pl ? ARGB(ACCENT, 150) : 0)
     TyanUnder(x, y, w, h, 7)
-    cx := x + 14, cy := y + 16, cs := 76                ; «обложка»: когда играет - пляшущие столбики (DrawOverlay)
+    ; обложка (пока играет - столбики-эквалайзер поверх, DrawOverlay)
+    cx := x + 14, cy := y + 16, cs := 76
     Box(cx - 2, cy - 2, cs + 4, cs + 4, 14, ARGB(ACCENT, pl ? 60 : 26))
-    Box(cx, cy, cs, cs, 12, [ARGB(ACC_HI, 235), ARGB(MixColor(ACCENT, "000000", 0.35), 235), 1], ARGB("FFFFFF", 50), 1)
-    if !pl
-        Icon(0xEC4F, cx, cy, cs, cs, ARGB(ON_ACC, 220), 26)
+    if (SPOT.img && Vis(cy, cs)) {
+        st := 0
+        DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+        path := RRPath(cx, cy, cs, cs, 12)
+        DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 1)
+        DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+        DrawCover(SPOT.img, cx, cy, cs, cs)
+        DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+        Box(cx, cy, cs, cs, 12, 0, ARGB("FFFFFF", 50), 1)
+    } else {
+        Box(cx, cy, cs, cs, 12, [ARGB(ACC_HI, 235), ARGB(MixColor(ACCENT, "000000", 0.35), 235), 1], ARGB("FFFFFF", 50), 1)
+        if !pl
+            Icon(0xEC4F, cx, cy, cs, cs, ARGB(ON_ACC, 220), 26)
+    }
     SPOT_EQ := pl ? [cx, cy - scrollNow, cs, cs] : 0
+    ; что играет
     tx := cx + cs + 14, tw := x + w - 14 - tx
-    st := !SPOT.run ? ["не запущен", TEXT3] : pl ? ["играет", OK_CLR] : ["пауза", TEXT2]
+    st := (SPOT.busy != "") ? [SPOT.busy, ACC_L] : !n ? ["нет плейлиста", TEXT3] : (SPOT.login = 0) ? ["нужно войти", WARN_CLR]
+        : pl ? ["играет", OK_CLR] : (SpAlive() && SPOT.song != "") ? ["пауза", TEXT2] : ["готов", TEXT3]
     Txt("МУЗЫКА · SPOTIFY", tx, y + 10, 150, 18, ARGB(TEXT3), 10.5, 1)
     Ellipse(x + w - 22, y + 16, 6, 6, ARGB(st[2]))
-    Txt(st[1], x + w - 130, y + 10, 104, 18, ARGB(st[2]), 11, 0, 2)
+    Txt(st[1], x + w - 150, y + 10, 124, 18, ARGB(st[2]), 11, 0, 2)
     song := SPOT.song, art := SPOT.art
-    if !SPOT.run
-        song := "Spotify не запущен", art := "Нажми «Открыть» — и включай музыку отсюда"
-    else if (song = "")
-        song := "Ничего не играет", art := "Нажми ▶ или выбери песню в Spotify"
+    if (song = "") {
+        if (n && SPOT.cur)
+            song := SPOT.tracks[SPOT.cur].t, art := SPOT.tracks[SPOT.cur].a
+        else if n
+            song := SPOT.name, art := n " " Plural(n, "трек", "трека", "треков") " · нажми ▶"
+        else
+            song := "Музыка прямо в PomiTrap", art := "Вставь ссылку на плейлист Spotify"
+    }
     Txt(song, tx, y + 28, tw, 22, ARGB(TEXT1), 13.5, 1)
     Txt(art, tx, y + 48, tw, 18, ARGB(TEXT2), 11.5)
     by := y + 70
-    MediaBtn("mprev", tx, by, 32, 30, 0xE892, () => SpotCmd(12), "Предыдущая песня")
-    MediaBtn("mplay", tx + 38, by, 42, 30, pl ? 0xE769 : 0xE768, () => SpotCmd(14), pl ? "Пауза" : "Играть", true)
-    MediaBtn("mnext", tx + 86, by, 32, 30, 0xE893, () => SpotCmd(11), "Следующая песня")
-    Btn("mopen", x + w - 14 - 82, by, 82, 30, SPOT.run ? "Spotify" : "Открыть", SpotOpen
-        , SPOT.run ? "Показать окно Spotify (плейлисты, поиск)" : "Запустить Spotify (если не установлен — откроется веб-плеер)")
+    MediaBtn("mprev", tx, by, 32, 30, 0xE892, () => SpCmd("skip-back"), "Предыдущий трек")
+    MediaBtn("mplay", tx + 38, by, 42, 30, pl ? 0xE769 : 0xE768, () => SpCmd("playpause"), pl ? "Пауза" : "Играть", true)
+    MediaBtn("mnext", tx + 86, by, 32, 30, 0xE893, () => SpCmd("skip-forward"), "Следующий трек")
+    Btn("mlink", x + w - 14 - 86, by, 86, 30, "Плейлист", SpPaste
+        , "Вставить ссылку на плейлист или альбом (в Spotify: Поделиться → Скопировать ссылку)")
+    ; полоска времени
+    py := y + 108, p := TimeSec(SPOT.pos), d := TimeSec(SPOT.dur)
+    Txt(p ? SPOT.pos : "0:00", x + 14, py, 40, 14, ARGB(TEXT3), 9.5)
+    Txt(d ? SPOT.dur : "-:--", x + w - 54, py, 40, 14, ARGB(TEXT3), 9.5, 0, 2)
+    bx := x + 56, bw := w - 112
+    Box(bx, py + 5, bw, 4, 2, ARGB("FFFFFF", 24))
+    if (d && p)
+        Box(bx, py + 5, Max(4, bw * Min(1, p / d)), 4, 2, [ARGB(ACC_HI), ARGB(ACCENT), 0])
+    ; список треков
+    if n {
+        Txt("ПЛЕЙЛИСТ · " StrUpper(SPOT.name), x + 16, y + 130, w - 120, 18, ARGB(TEXT3), 10, 1)
+        if (n > 5) {
+            lbl := SPOT.all ? "свернуть" : "все " n, hv := HoverT("mall")
+            Txt(lbl, x + w - 110, y + 130, 94, 18, MixARGB(ARGB(ACC_L), ARGB("FFFFFF"), hv), 10.5, 1, 2)
+            AddHit(x + w - 110, y + 128, 94, 22, "mall", () => (SPOT.all := !SPOT.all, Invalidate()), SPOT.all ? "Показать только 5 треков" : "Показать весь плейлист")
+        }
+        ry := y + 152, avail := w - 40 - 64
+        Loop rowsN {
+            i := first + A_Index - 1, t := SPOT.tracks[i], id := "mtr" i, hv := HoverT(id), on := (i = SPOT.cur)
+            if (on || hv > 0.01)
+                Box(x + 8, ry, w - 16, 28, 8, on ? ARGB(ACCENT, 50 + 20 * hv) : ARGB("FFFFFF", 16 * hv))
+            if (on && pl)
+                Icon(0xE767, x + 10, ry, 30, 28, ARGB(ACC_L), 11)
+            else
+                Txt(i, x + 10, ry, 30, 28, ARGB(TEXT3), 10.5, 0, 1)
+            t1 := Min(TxtW(t.t, 11.5, on ? 1 : 0) + 4, avail * 0.66)
+            Txt(t.t, x + 42, ry, t1, 28, ARGB(on ? ACC_L : TEXT1), 11.5, on ? 1 : 0)
+            Txt(t.a, x + 46 + t1, ry, avail - t1 - 4, 28, ARGB(TEXT3), 10.5)
+            Txt(FmtDur(t.d), x + w - 62, ry, 46, 28, ARGB(TEXT3), 10.5, 0, 2)
+            AddHit(x + 8, ry, w - 16, 28, id, SpPlayIdx.Bind(i), "Включить этот трек")
+            ry += 30
+        }
+    } else {
+        Txt("Скопируй ссылку на плейлист или альбом → «Плейлист»", x + 16, y + 130, w - 32, 30, ARGB(TEXT3), 10.5)
+        ry := y + 164
+    }
+    ; аккаунт
+    fy := ry + 4, lg := SPOT.login
+    Line(x + 16, fy, x + w - 16, fy, ARGB("FFFFFF", 14))
+    Txt("Аккаунт Spotify", x + 16, fy + 5, 120, 30, ARGB(TEXT2), 11)
+    Txt((lg = 1) ? "подключён" : (lg = 0) ? "не вошёл" : "—", x + 130, fy + 5, 100, 30, ARGB((lg = 1) ? OK_CLR : (lg = 0) ? WARN_CLR : TEXT3), 11, 1)
+    if SPOT.shown
+        Btn("macc", x + w - 14 - 86, fy + 5, 86, 28, "Спрятать", () => (SPOT.loginMode := false, SpShow(false)), "Спрятать окно Spotify")
+    else if (lg != 1)
+        Btn("macc", x + w - 14 - 86, fy + 5, 86, 28, "Войти", SpLogin, "Один раз войти в Spotify (можно бесплатный аккаунт) — тогда треки играют целиком")
     Decor(x, y, w, 7)
     return y + h
 }
+
+TimeSec(s) {                                       ; "1:23" -> 83, "1:02:03" -> 3723, остальное -> 0
+    if !RegExMatch(s, "^\d+(:\d\d){1,2}$")
+        return 0
+    t := 0
+    for v in StrSplit(s, ":")
+        t := t * 60 + v
+    return t
+}
+FmtDur(ms) => (ms // 60000) ":" Format("{:02}", Mod(ms // 1000, 60))
+Plural(n, one, few, many) => (Mod(n, 10) = 1 && Mod(n, 100) != 11) ? one
+    : (Mod(n, 10) >= 2 && Mod(n, 10) <= 4 && (Mod(n, 100) < 10 || Mod(n, 100) >= 20)) ? few : many
 
 MediaBtn(id, x, y, w, h, code, fn, hint, primary := false) {
     hv := HoverT(id)
@@ -2432,75 +2523,479 @@ MusicEq(t) {
     st := 0
     DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
     DllCall("gdiplus\GdipSetClipRect", "Ptr", DG, "Float", 0, "Float", VIEW_Y, "Float", UI_W, "Float", ViewH(), "Int", 0)
-    bx := r[1] + (r[3] - n * bw - (n - 1) * gap) / 2, base := r[2] + r[4] - 16
+    big := !SPOT.img                                ; есть обложка - маленькие столбики в уголке, на тёмной подложке
+    if !big {
+        n := 4, bw := 3.5, gap := 3
+        Box(r[1] + 6, r[2] + r[4] - 30, 30, 24, 7, ARGB("000000", 150))
+    }
+    bx := big ? r[1] + (r[3] - n * bw - (n - 1) * gap) / 2 : r[1] + 11, base := r[2] + r[4] - (big ? 16 : 10)
     Loop n {
         i := A_Index
         k := 0.55 * Abs(Sin(t / (190 + i * 41) + i * 1.7)) + 0.45 * Abs(Sin(t / (330 - i * 23) + i * 0.9))
-        bh := 8 + 36 * k
-        Box(bx + (i - 1) * (bw + gap), base - bh, bw, bh, 3, [ARGB(ON_ACC, 250), ARGB(ON_ACC, 150), 1])
+        bh := big ? 8 + 36 * k : 3 + 11 * k
+        Box(bx + (i - 1) * (bw + gap), base - bh, bw, bh, big ? 3 : 1.5, big ? [ARGB(ON_ACC, 250), ARGB(ON_ACC, 150), 1] : ARGB("FFFFFF", 240))
     }
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
 }
 
-; найти окно Spotify и прочитать, что играет (раз в секунду, пока открыт «Монитор», и после кнопок)
-SpotPoll() {
-    SPOT.hw := 0, SPOT.play := false, SPOT.run := !!ProcessExist("Spotify.exe")
-    if !SPOT.run
+; --- плейлист: ссылка из буфера -> список треков со страницы-виджета Spotify ---
+SpPaste(*) {
+    if !RegExMatch(A_Clipboard, "i)(playlist|album)[/:]([A-Za-z0-9]{22})", &m) {
+        Tip("Скопируй ссылку на плейлист или альбом Spotify и нажми ещё раз", "warn")
         return
-    DetectHiddenWindows true                        ; свёрнут в трей - окно скрыто
-    paused := 0
-    for hw in WinGetList("ahk_exe Spotify.exe") {
-        try cls := WinGetClass(hw), t := WinGetTitle(hw)
-        catch
-            continue
-        if (t = "" || !InStr(cls, "Chrome_WidgetWin"))
-            continue
-        if (p := InStr(t, " - ")) {                 ; «Исполнитель - Песня»
-            SPOT.hw := hw, SPOT.play := true, SPOT.art := SubStr(t, 1, p - 1), SPOT.song := SubStr(t, p + 3)
-            break
-        }
-        if (!paused && SubStr(t, 1, 7) = "Spotify")
-            paused := hw
     }
-    if !SPOT.hw
-        SPOT.hw := paused                           ; на паузе - песня остаётся последняя услышанная
+    SPOT.busy := "загружаю список…", Invalidate()
+    ok := SpLoadList(StrLower(m[1]), m[2])
+    SPOT.busy := "", Invalidate()
+    if ok
+        Tip("«" SPOT.name "» — " SPOT.tracks.Length " " Plural(SPOT.tracks.Length, "трек", "трека", "треков"), "on")
 }
 
-SpotCmd(cmd) {                                      ; 14 - играть/пауза, 11 - следующая, 12 - предыдущая
-    SpotPoll()
-    if !SPOT.run
-        return SpotOpen()
-    if SPOT.hw
-        DllCall("user32\PostMessageW", "Ptr", SPOT.hw, "UInt", 0x319, "Ptr", SPOT.hw, "Ptr", cmd << 16)   ; WM_APPCOMMAND
-    else
-        Send (cmd = 14) ? "{Media_Play_Pause}" : (cmd = 11) ? "{Media_Next}" : "{Media_Prev}"
-    SetTimer SpotRefresh, -400
+SpLoadSaved() {
+    SpLoadList(SPOT.kind, SPOT.pl, true)
+    Invalidate()
 }
 
-SpotRefresh() {
-    SpotPoll()
+SpLoadList(kind, id, quiet := false) {
+    try {
+        req := ComObject("WinHttp.WinHttpRequest.5.1")
+        req.Open("GET", "https://open.spotify.com/embed/" kind "/" id, false)
+        req.SetRequestHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+        req.SetTimeouts(4000, 4000, 6000, 10000)
+        req.Send()
+        html := req.ResponseText
+    } catch {
+        if !quiet
+            Tip("Не получилось загрузить список треков — нет интернета?", "warn")
+        return false
+    }
+    tr := [], pos := 1
+    while (pos := RegExMatch(html, '\{"uri":"spotify:track:(\w+)",(?:"uid":"[^"]*",)?"title":"((?:[^"\\]|\\.)*)","subtitle":"((?:[^"\\]|\\.)*)".*?"duration":(\d+)', &m, pos))
+        tr.Push({id: m[1], t: JUnStr(m[2]), a: JUnStr(m[3]), d: Integer(m[4])}), pos += m.Len
+    if !tr.Length {
+        if !quiet
+            Tip("В этой ссылке не нашлось треков (плейлист закрытый?)", "warn")
+        return false
+    }
+    SPOT.kind := kind, SPOT.pl := id, SPOT.tracks := tr, SPOT.cur := 0, SPOT.all := false
+    SPOT.name := RegExMatch(html, '"name":"((?:[^"\\]|\\.)*)"', &m) ? JUnStr(m[1]) : (kind = "album" ? "Альбом" : "Плейлист")
+    try IniWrite kind, INI, "Music", "Kind"
+    try IniWrite id, INI, "Music", "Id"
+    return true
+}
+
+; --- кнопки ---
+SpPlayIdx(i, *) {
+    if !SPOT.tracks.Length
+        return Tip("Сначала вставь ссылку на плейлист — кнопка «Плейлист»", "warn")
+    SPOT.cur := i
+    if !SpEnsure()
+        return
+    SpPoll()
+    Loop 24 {                                       ; страница ещё грузится - вошёл или нет, пока не видно
+        if (SPOT.login != -1 || !SpAlive())
+            break
+        Sleep 250
+        SpPoll()
+    }
+    if (SPOT.login = 0) {                           ; без входа Spotify не играет - сначала войти, потом включится сам
+        SPOT.after := i
+        return SpLogin()
+    }
+    SPOT.busy := "включаю…", Invalidate()
+    target := "/" SPOT.kind "/" SPOT.pl
+    if (SpEval("location.pathname") != target) {
+        SpNav("https://open.spotify.com" target)
+        Loop 40 {
+            Sleep 250
+            if (SpEval("location.pathname+'|'+document.readyState") = target "|complete")
+                break
+        }
+    }
+    SpEval(SpPlayJs(i))
+    SetTimer SpAfterPlay, -800
+}
+
+SpAfterPlay() {                                     ; дождаться, нашёлся ли трек на странице
+    static tries := 0
+    r := SpEval("String(window.__pt)")
+    if (r = "wait" && ++tries < 30) {
+        SetTimer SpAfterPlay, -500
+        return
+    }
+    tries := 0, SPOT.busy := ""
+    if (r != "ok")
+        Tip("Не получилось включить трек — попробуй ещё раз", "warn")
+    SpPoll()
+    Invalidate()
+}
+
+SpCmd(name) {                                       ; playpause / skip-back / skip-forward
+    if (!SpAlive() || (name = "playpause" && SPOT.song = "")) {
+        if (name = "playpause")
+            SpPlayIdx(Max(SPOT.cur, 1))
+        return
+    }
+    SpBtn(name)
+    SetTimer SpPollUi, -500
+}
+
+SpPollUi() {
+    SpPoll()
     if (uiReady && curTab = 2)
         Invalidate()
 }
 
-; запустить Spotify или вывести его окно вперёд (повторный запуск сам показывает уже открытый, даже из трея)
-SpotOpen(*) {
-    exe := A_AppData "\Spotify\Spotify.exe"
+SpLogin(*) {
+    if !SpEnsure()
+        return
+    SPOT.loginMode := true
+    SpNav("https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F")
+    SpShow(true)
+    Tip("Войди в Spotify в этом окне — потом оно само спрячется", "on")
+}
+
+; показать / спрятать окно плеера (видно только для входа в аккаунт)
+SpShow(show) {
+    if !(SpAlive() && SP.win)
+        return
+    DetectHiddenWindows true
     try {
-        if FileExist(exe)
-            Run exe
-        else if (RegRead("HKEY_CLASSES_ROOT\spotify", , "") != "")   ; версия из Microsoft Store
-            Run "spotify:"
-        else {
-            Run "https://open.spotify.com"
-            Tip("Spotify не установлен — открыл веб-плеер", "warn")
-            return
+        if show {
+            w := 980, h := 720
+            WinMove (A_ScreenWidth - w) // 2, (A_ScreenHeight - h) // 2, w, h, SP.win
+            WinShow SP.win
+            WinActivate SP.win
+        } else {
+            WinHide SP.win
+            WinMove -32000, -32000, , , SP.win
         }
-    } catch {
-        Tip("Не получилось запустить Spotify", "warn")
+    }
+    SPOT.shown := show
+    Invalidate()
+}
+
+; раз в секунду (пока открыт «Монитор» или окно входа) и после кнопок: что играет, вошёл ли, обложка
+SpPoll() {
+    if !SpAlive() {
+        if SP.pid {                                 ; Edge закрыли (крестиком в окне входа или сам упал)
+            SpDrop()
+            SP.pid := 0, SP.win := 0, SPOT.play := false, SPOT.shown := false, SPOT.loginMode := false, SPOT.song := ""
+        }
         return
     }
-    SetTimer SpotRefresh, -2500
+    s := SpEval(SpStateJs())
+    f := StrSplit(s, Chr(31))
+    if (f.Length < 10)
+        return
+    SPOT.song := f[1], SPOT.art := f[2]
+    SPOT.play := (SPOT.song != "") && ((f[3] = "playing") || RegExMatch(f[10], "i)^(pause|пауза)")
+        || (f[3] != "paused" && TimeSec(f[4]) && f[4] != SPOT.lastPos))
+    SPOT.lastPos := f[4], SPOT.pos := f[4], SPOT.dur := f[5]
+    lg := Integer(f[6])
+    if (lg != -1 && lg != SPOT.login) {
+        SPOT.login := lg
+        try IniWrite lg, INI, "Music", "Login"
+    }
+    if (f[7] != SPOT.cover)
+        SpCover(f[7])
+    if (SPOT.song != "")
+        for i, t in SPOT.tracks
+            if (t.t = SPOT.song) {
+                SPOT.cur := i
+                break
+            }
+    if (SPOT.loginMode && lg = 1 && f[9] = "open.spotify.com") {   ; вошёл - окно прячется, музыка включается сама
+        SPOT.loginMode := false
+        SpShow(false)
+        Tip("Spotify подключён — теперь музыка играет прямо из PomiTrap", "on")
+        if SPOT.after {
+            i := SPOT.after, SPOT.after := 0
+            SetTimer SpPlayIdx.Bind(i), -600
+        }
+    }
+}
+
+SpCover(url) {
+    SPOT.cover := url
+    if SPOT.img
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", SPOT.img), SPOT.img := 0
+    if !RegExMatch(url, "^https://")
+        return
+    f := A_Temp "\pomitrap-cover.jpg", im := 0
+    try Download url, f
+    catch
+        return
+    DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", f, "Ptr*", &im)
+    SPOT.img := im
+}
+
+; --- невидимый Edge и связь с ним ---
+SpEdge() {
+    try {
+        p := RegRead("HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe")
+        if FileExist(p)
+            return p
+    }
+    for p in [EnvGet("ProgramFiles(x86)") "\Microsoft\Edge\Application\msedge.exe", A_ProgramFiles "\Microsoft\Edge\Application\msedge.exe"]
+        if FileExist(p)
+            return p
+    return ""
+}
+
+SpAlive() => SP.pid && ProcessExist(SP.pid)
+
+SpEnsure() {
+    if (SpAlive() && (SP.ws || SpConnect()))
+        return true
+    SPOT.busy := "запускаю плеер…", Invalidate()
+    ok := SpStart()
+    SPOT.busy := ""
+    if !ok
+        Tip((SpEdge() = "") ? "Для плеера нужен Microsoft Edge (есть в Windows 10/11)" : "Плеер не запустился — попробуй ещё раз", "warn")
+    Invalidate()
+    return ok
+}
+
+; Edge со своим профилем, за краем экрана и скрытый (Run "Hide" он слушается); остался от прошлого раза - подхватить
+SpStart() {
+    SP.pid := SpFindPid(), SP.win := 0
+    if SP.pid {
+        SpHideWin()
+        if SpConnect()
+            return true
+        try ProcessClose SP.pid
+        ProcessWaitClose SP.pid, 3
+    }
+    exe := SpEdge()
+    if (exe = "")
+        return false
+    try DirCreate SP.dir
+    args := ' --user-data-dir="' SP.dir '" --remote-debugging-port=' SP.port
+        . ' --app=https://open.spotify.com/ --autoplay-policy=no-user-gesture-required'
+        . ' --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows'
+        . ' --no-first-run --no-default-browser-check --window-position=-32000,-32000 --window-size=1100,760'
+    try Run('"' exe '"' args, , "Hide", &pid)
+    catch
+        return false
+    SP.pid := pid
+    t0 := A_TickCount
+    while (A_TickCount - t0 < 20000) {
+        if !ProcessExist(pid)
+            return false
+        SpHideWin()
+        if (SP.win && SpConnect())
+            return true
+        Sleep 150
+    }
+    return false
+}
+
+SpFindPid() {
+    try {
+        for p in ComObjGet("winmgmts:").ExecQuery("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='msedge.exe'") {
+            cl := ""
+            try cl := String(p.CommandLine)
+            if (InStr(cl, SP.dir) && !InStr(cl, "--type="))
+                return p.ProcessId
+        }
+    }
+    return 0
+}
+
+SpHideWin() {
+    DetectHiddenWindows true
+    for hw in WinGetList("ahk_pid " SP.pid " ahk_class Chrome_WidgetWin_1") {
+        if (WinGetTitle(hw) = "")
+            continue
+        SP.win := hw
+        if (!SPOT.shown && DllCall("IsWindowVisible", "Ptr", hw))
+            WinHide hw
+    }
+}
+
+SpConnect() {
+    SpDrop()
+    try {
+        req := ComObject("WinHttp.WinHttpRequest.5.1")
+        req.Open("GET", "http://127.0.0.1:" SP.port "/json/list", false)
+        req.SetTimeouts(500, 500, 500, 1500)
+        req.Send()
+        js := req.ResponseText
+    } catch
+        return false
+    path := "", pos := 1
+    while (pos := RegExMatch(js, "s)\{[^{}]*\}", &m, pos)) {
+        if RegExMatch(m[0], '"type":\s*"page"') && RegExMatch(m[0], '"webSocketDebuggerUrl":\s*"ws://[^/"]+(/[^"]+)"', &u) {
+            path := u[1]
+            break
+        }
+        pos += m.Len
+    }
+    if (path = "")
+        return false
+    hs := DllCall("winhttp\WinHttpOpen", "Ptr", 0, "UInt", 1, "Ptr", 0, "Ptr", 0, "UInt", 0, "Ptr")
+    hc := hs ? DllCall("winhttp\WinHttpConnect", "Ptr", hs, "WStr", "127.0.0.1", "UShort", SP.port, "UInt", 0, "Ptr") : 0
+    hr := hc ? DllCall("winhttp\WinHttpOpenRequest", "Ptr", hc, "WStr", "GET", "WStr", path, "Ptr", 0, "Ptr", 0, "Ptr", 0, "UInt", 0, "Ptr") : 0
+    ws := 0
+    if hr {
+        DllCall("winhttp\WinHttpSetOption", "Ptr", hr, "UInt", 114, "Ptr", 0, "UInt", 0)       ; UPGRADE_TO_WEB_SOCKET
+        DllCall("winhttp\WinHttpSetTimeouts", "Ptr", hr, "Int", 2000, "Int", 2000, "Int", 2000, "Int", 4000)
+        if DllCall("winhttp\WinHttpSendRequest", "Ptr", hr, "Ptr", 0, "UInt", 0, "Ptr", 0, "UInt", 0, "UInt", 0, "UPtr", 0)
+            && DllCall("winhttp\WinHttpReceiveResponse", "Ptr", hr, "Ptr", 0)
+            ws := DllCall("winhttp\WinHttpWebSocketCompleteUpgrade", "Ptr", hr, "UPtr", 0, "Ptr")
+        DllCall("winhttp\WinHttpCloseHandle", "Ptr", hr)
+    }
+    SP.ws := ws, SP.hc := hc, SP.hs := hs
+    if !ws
+        SpDrop()
+    return !!ws
+}
+
+SpDrop() {
+    for k in ["ws", "hc", "hs"]
+        if SP.%k%
+            DllCall("winhttp\WinHttpCloseHandle", "Ptr", SP.%k%), SP.%k% := 0
+}
+
+SpSend(msg) {
+    n := StrPut(msg, "UTF-8") - 1, buf := Buffer(n + 1)
+    StrPut(msg, buf, "UTF-8")
+    return !DllCall("winhttp\WinHttpWebSocketSend", "Ptr", SP.ws, "UInt", 2, "Ptr", buf, "UInt", n)
+}
+
+SpRecv() {                                          ; одно сообщение целиком (может прийти кусками); 0 - связь оборвалась
+    static buf := Buffer(65536)
+    out := Buffer(0), total := 0
+    loop {
+        got := 0, typ := 0
+        if DllCall("winhttp\WinHttpWebSocketReceive", "Ptr", SP.ws, "Ptr", buf, "UInt", buf.Size, "UInt*", &got, "UInt*", &typ)
+            || (typ = 4)
+            return 0
+        out.Size := total + got
+        DllCall("RtlMoveMemory", "Ptr", out.Ptr + total, "Ptr", buf, "UPtr", got)
+        total += got
+        if (typ = 0 || typ = 2)
+            break
+    }
+    return StrGet(out, total, "UTF-8")
+}
+
+SpCall(method, params := "{}") {                    ; метод CDP -> ответ JSON строкой (или "")
+    if (!SP.ws && !(SpAlive() && SpConnect()))
+        return ""
+    id := ++SP.id
+    if !SpSend('{"id":' id ',"method":"' method '","params":' params '}') {
+        SpDrop()
+        return ""
+    }
+    loop 200 {
+        r := SpRecv()
+        if (Type(r) != "String") {
+            SpDrop()
+            return ""
+        }
+        if RegExMatch(r, '^\{"id":' id '[,}]')
+            return r
+    }
+    return ""
+}
+
+SpEval(expr) {                                      ; JS на странице плеера -> значение строкой
+    r := SpCall("Runtime.evaluate", '{"expression":' JStr(expr) ',"returnByValue":true}')
+    if RegExMatch(r, '"result":\{"type":"string","value":"((?:[^"\\]|\\.)*)"', &m)
+        return JUnStr(m[1])
+    if RegExMatch(r, '"result":\{"type":"(?:number|boolean)","value":([^,}]+)', &m)
+        return m[1]
+    return ""
+}
+
+SpNav(url) => SpCall("Page.navigate", '{"url":' JStr(url) '}')
+
+SpBtn(name) => SpEval("(()=>{const b=document.querySelector('[data-testid=`"control-button-" name "`"]');if(b){b.click();return 1}return 0})()")
+
+SpStop() {
+    if SpAlive() {
+        DetectHiddenWindows true
+        try WinClose SP.win
+        if !ProcessWaitClose(SP.pid, 3)
+            try ProcessClose SP.pid
+    }
+    SpDrop()
+    SP.pid := 0, SP.win := 0
+}
+
+JStr(s) {
+    s := StrReplace(s, "\", "\\"), s := StrReplace(s, '"', '\"')
+    s := StrReplace(s, "`n", "\n"), s := StrReplace(s, "`r", "\r"), s := StrReplace(s, "`t", "\t")
+    return '"' s '"'
+}
+
+JUnStr(s) {
+    if !InStr(s, "\")
+        return s
+    out := "", i := 1, n := StrLen(s)
+    while (i <= n) {
+        c := SubStr(s, i, 1)
+        if (c != "\") {
+            out .= c, i++
+            continue
+        }
+        e := SubStr(s, i + 1, 1)
+        if (e == "n")
+            out .= "`n"
+        else if (e == "t")
+            out .= "`t"
+        else if (e == "r")
+            out .= "`r"
+        else if (e == "u")
+            out .= Chr(Integer("0x" SubStr(s, i + 2, 4))), i += 4
+        else if (e != "b" && e != "f")
+            out .= e
+        i += 2
+    }
+    return out
+}
+
+; что играет: название, исполнитель, playing/paused, позиция, длина, вошёл (1/0/-1), обложка, путь, сайт, подпись кнопки
+SpStateJs() {
+    static js := "
+    (
+(()=>{const q=s=>document.querySelector(s),m=navigator.mediaSession,md=m&&m.metadata;
+const a=md&&md.artwork&&md.artwork.length?md.artwork[md.artwork.length-1].src:'';
+const p=q('[data-testid="playback-position"]'),d=q('[data-testid="playback-duration"]'),pp=q('[data-testid="control-button-playpause"]');
+const lg=q('[data-testid="login-button"]')?0:(location.host==='open.spotify.com'&&q('[data-testid="top-bar-back-button"],[data-testid="user-widget-link"]'))?1:-1;
+return [md?md.title:'',md?md.artist:'',m?m.playbackState:'',p?p.textContent:'',d?d.textContent:'',lg,a,
+location.pathname,location.host,pp?(pp.getAttribute('aria-label')||''):''].join('\u001f')})()
+    )"
+    return js
+}
+
+; включить n-й трек открытой страницы плейлиста: листает список (строки подгружаются по мере прокрутки) и жмёт ▶ в строке
+SpPlayJs(n) {
+    js := "
+    (
+(async()=>{window.__pt='wait';const sl=ms=>new Promise(r=>setTimeout(r,ms)),n=%N%;
+const ck=document.querySelector('#onetrust-accept-btn-handler');if(ck)ck.click();
+const rows=()=>[...document.querySelectorAll('[data-testid="tracklist-row"]')];
+const ri=r=>{const p=r.closest('[aria-rowindex]');return p?+p.getAttribute('aria-rowindex')-1:0};
+for(let i=0;i<80&&!rows().length;i++)await sl(250);
+if(!rows().length){window.__pt='norows';return}
+const sp=el=>{while(el&&el!==document.body){const s=getComputedStyle(el);
+ if(/(auto|scroll)/.test(s.overflowY)&&el.scrollHeight>el.clientHeight+4)return el;el=el.parentElement}
+ return document.scrollingElement};
+const sc=sp(rows()[0]);
+for(let i=0;i<150;i++){
+ const r=rows().find(r=>ri(r)===n);
+ if(r){r.scrollIntoView({block:'center'});await sl(200);
+  const b=r.querySelector('[aria-colindex="1"] button');
+  if(b)b.click();else r.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,view:window}));
+  window.__pt='ok';return}
+ const lo=Math.min(...rows().map(ri)),t=sc.scrollTop;
+ sc.scrollTop+=(n<lo?-1:1)*sc.clientHeight*0.7;await sl(200);if(sc.scrollTop===t)break}
+window.__pt='notfound'})()
+    )"
+    return StrReplace(js, "%N%", n)
 }
 
 Tile(x, y, w, h, cap, val, unit, col) {
@@ -2602,10 +3097,11 @@ StatTick() {
     static n := 0
     if (Mod(++n, 60) = 0)                         ; раз в минуту - в ini (и при выходе), чтобы не потерять
         SaveStats()
-    if (curTab = 2 && uiReady && PanelShown()) {
-        SpotPoll()                                ; мини-плеер: что сейчас играет в Spotify
+    shown := (curTab = 2 && uiReady && PanelShown())
+    if (SP.pid && (shown || SPOT.loginMode))       ; плеер Spotify: что играет, вошёл ли
+        SpPoll()
+    if shown
         Invalidate()
-    }
 }
 
 AllStat(k) => ALL0[k] + Map("Spam", statSpam, "Click", statClick, "Combo", SumCombo(), "Sec", (A_TickCount - startTick) // 1000)[k]
@@ -2745,19 +3241,10 @@ DrawSettings(y) {
     Txt("код — это бинды текущего профиля; друг жмёт «Вставить код»", x + 4, y + 40, w - 8, 18, ARGB(TEXT3), 10.5)
     y += 36 + 22 + 18
 
-    y := Section("ОФОРМЛЕНИЕ", y)
-    ch := 72 + 46 + 46 + 44 + 44 + 4             ; «Живая панель» и «Вид» - на вкладке "Украшения"
+    y := Section("ОКНО", y)
+    ch := 46 + 46 + 44 + 44 + 4                  ; «Цвет», «Живая панель», «Вид» - на вкладке "Оформление"
     GlassCard(x, y, w, ch)
-    ry := y + 4
-    Txt("Цвет", x + 16, ry + 2, 200, 26, ARGB(TEXT1), 12.5)
-    custom := true
-    for j, c in SWATCHES {
-        Swatch("sw" j, x + 18 + (j - 1) * 29, ry + 34, 22, c, c = ACCENT, SetAccent.Bind(c))
-        custom := custom && (c != ACCENT)
-    }
-    Swatch("swc", x + 18 + 10 * 29, ry + 34, 22, "", custom, () => PickAccentCustom(), "Свой цвет")
-    ry += 72
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    ry := y + 2
     Txt("Фон", x + 16, ry, 120, 46, ARGB(TEXT1), 12.5)
     Btn("bgpick", x + w - 14 - 196, ry + 9, 96, 28, "Сменить", () => PickBg(), "Своя картинка на фон панели")
     Btn("bgreset", x + w - 14 - 96, ry + 9, 96, 28, "Как было", () => ResetLook(), "Родной фон и фиолетовый цвет")
@@ -2787,17 +3274,27 @@ DrawSettings(y) {
     return SettingsTail(x, y, w)
 }
 
-; ---------- вкладка "Украшения" (с v79; раньше - раздел «Вид» и «Живая панель» в Настройках) ----------
+; ---------- вкладка "Оформление" (с v79 "Украшения", с v80 - "Оформление" и тут же «Цвет» из Настроек) ----------
 DrawDecor(y) {
     x := 14, w := CNT_W
     ; ОКНО И ПЛАШКИ - что на самом PomiTrap и на плашках
     y := Section("ОКНО И ПЛАШКИ", y)
     all := AllTyans(), tc := 44, cols := Max(1, Floor((w - 28) / tc))
     tyRows := Ceil(all.Length / cols), tyH := all.Length ? 32 + tyRows * tc + 6 : 0
-    ch := 64 + tyH + 64 + 44 + 6
+    ch := 72 + 64 + tyH + 64 + 44 + 6
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
+    ; цвет кнопок, подсветки и рамки (с v80 здесь; раньше - в Настройках → Оформление)
+    Txt("Цвет", x + 16, ry + 4, 200, 26, ARGB(TEXT1), 12.5)
+    custom := true
+    for j, c in SWATCHES {
+        Swatch("sw" j, x + 18 + (j - 1) * 29, ry + 36, 22, c, c = ACCENT, SetAccent.Bind(c))
+        custom := custom && (c != ACCENT)
+    }
+    Swatch("swc", x + 18 + 10 * 29, ry + 36, 22, "", custom, () => PickAccentCustom(), "Свой цвет")
+    ry += 72
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Украшения окна", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
     Txt(SEASON ? "падают и висят на самом PomiTrap" : "выключено — окно без украшений", x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
     Seg("season", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
@@ -3217,7 +3714,9 @@ SearchIdx() {
         SItem("Кликов в секунду", "автокликер скорость cps", 1, "card:c", "cps", B1 " › Автокликер"),
         SItem("Режим автоклика", "автокликер держать вкл выкл", 1, "card:c", "cm", B1 " › Автокликер"),
         SItem("Чем кликать", "автокликер левая правая кнопка мыши лкм пкм", 1, "card:c", "cb", B1 " › Автокликер"),
-        SItem("Музыка · Spotify", "спотифай spotify музыка песня плеер трек пауза следующая", 2, "music", "", MN),
+        SItem("Музыка · Spotify", "спотифай spotify музыка песня плеер трек пауза следующая плейлист альбом", 2, "music", "", MN),
+        SItem("Вставить плейлист Spotify", "ссылка плейлист альбом спотифай музыка", 2, "music", "mlink", MN " › Музыка"),
+        SItem("Войти в Spotify", "аккаунт вход логин спотифай", 2, "music", "macc", MN " › Музыка"),
         SItem("Скорость сейчас", "спам клики комбо в секунду", 2, "mon", "", MN),
         SItem("График за минуту", "активность", 2, "graph", "", MN),
         SItem("Счётчики и время работы", "статистика всего нажатий roblox запущен анти-афк", 2, "stats", "", MN),
@@ -3241,21 +3740,21 @@ SearchIdx() {
         SItem("Пример плашки", "показать уведомления", 3, "ПЛАШКИ", "tdemo", ST "Плашки"),
         SItem("Скопировать код биндов", "поделиться отправить другу", 3, "ПОДЕЛИТЬСЯ БИНДАМИ", "bexp", ST "Поделиться биндами"),
         SItem("Вставить код биндов", "поделиться импорт от друга", 3, "ПОДЕЛИТЬСЯ БИНДАМИ", "bimp", ST "Поделиться биндами"),
-        SItem("Цвет кнопок", "акцент цвет фиолетовый розовый свой", 3, "ОФОРМЛЕНИЕ", "", ST "Оформление"),
-        SItem("Фон панели", "картинка обои сменить как было", 3, "ОФОРМЛЕНИЕ", "bgpick", ST "Оформление"),
-        SItem("Затемнение фона", "темнее светлее", 3, "ОФОРМЛЕНИЕ", "dim", ST "Оформление"),
-        SItem("Поверх всех окон", "закрепить булавка", 3, "ОФОРМЛЕНИЕ", "pin2", ST "Оформление"),
-        SItem("На весь экран", "полный экран развернуть растянуть большой f11 фулскрин", 3, "ОФОРМЛЕНИЕ", "full2", ST "Оформление"),
-        SItem("Украшения окна", "тема панели время года тянки зима весна лето осень снег сакура листья оформление", 6, "ОКНО И ПЛАШКИ", "season", "Украшения › Окно и плашки"),
-        SItem("Какие тянки", "выбрать тянок картинки аватарки", 6, "ОКНО И ПЛАШКИ", "ty", "Украшения › Окно и плашки"),
-        SItem("Тема плашек", "тянки зима весна лето осень нет простые без украшений уведомления", 6, "ОКНО И ПЛАШКИ", "tstyle", "Украшения › Окно и плашки"),
-        SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 6, "В ИГРЕ", "gamefxsea", "Украшения › В игре"),
-        SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 6, "В ИГРЕ", "gamefxsea", "Украшения › В игре"),
-        SItem("Сколько визуалов", "мало средне много снег", 6, "В ИГРЕ", "gamefxamt", "Украшения › В игре"),
-        SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 6, "В ИГРЕ", "gburst", "Украшения › В игре"),
-        SItem("Фигурка в игре", "тянка снеговик сакура тыква хотбар summon sea beast blox fruits бф справа стоит", 6, "В ИГРЕ", "mascot", "Украшения › В игре"),
-        SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 6, "В ИГРЕ", "glively", "Украшения › В игре"),
-        SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 6, "ОКНО И ПЛАШКИ", "lively", "Украшения › Окно и плашки"),
+        SItem("Цвет кнопок", "акцент цвет фиолетовый розовый свой оформление", 6, "ОКНО И ПЛАШКИ", "", "Оформление › Окно и плашки"),
+        SItem("Фон панели", "картинка обои сменить как было оформление", 3, "ОКНО", "bgpick", ST "Окно"),
+        SItem("Затемнение фона", "темнее светлее", 3, "ОКНО", "dim", ST "Окно"),
+        SItem("Поверх всех окон", "закрепить булавка", 3, "ОКНО", "pin2", ST "Окно"),
+        SItem("На весь экран", "полный экран развернуть растянуть большой f11 фулскрин", 3, "ОКНО", "full2", ST "Окно"),
+        SItem("Украшения окна", "украшения тема панели время года тянки зима весна лето осень снег сакура листья оформление", 6, "ОКНО И ПЛАШКИ", "season", "Оформление › Окно и плашки"),
+        SItem("Какие тянки", "выбрать тянок картинки аватарки", 6, "ОКНО И ПЛАШКИ", "ty", "Оформление › Окно и плашки"),
+        SItem("Тема плашек", "тянки зима весна лето осень нет простые без украшений уведомления", 6, "ОКНО И ПЛАШКИ", "tstyle", "Оформление › Окно и плашки"),
+        SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 6, "В ИГРЕ", "gamefxsea", "Оформление › В игре"),
+        SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 6, "В ИГРЕ", "gamefxsea", "Оформление › В игре"),
+        SItem("Сколько визуалов", "мало средне много снег", 6, "В ИГРЕ", "gamefxamt", "Оформление › В игре"),
+        SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 6, "В ИГРЕ", "gburst", "Оформление › В игре"),
+        SItem("Фигурка в игре", "тянка снеговик сакура тыква хотбар summon sea beast blox fruits бф справа стоит", 6, "В ИГРЕ", "mascot", "Оформление › В игре"),
+        SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 6, "В ИГРЕ", "glively", "Оформление › В игре"),
+        SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 6, "ОКНО И ПЛАШКИ", "lively", "Оформление › Окно и плашки"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
         SItem("Что нового", "обновления список изменений версия", 3, "О POMITRAP", "news", ST "О PomiTrap"),
         SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMITRAP", "tour", ST "О PomiTrap"),
@@ -6085,8 +6584,8 @@ SetTab(i, *) {
     FFBlur()
     if (i = 4)                                    ; флаги могли поменять в Fishstrap - перечитать
         FF_LOADED := false
-    if (i = 2)                                    ; мини-плеер Spotify - сразу, не ждать секунду
-        SpotPoll()
+    if (i = 2 && SP.pid)                          ; плеер Spotify - сразу, не ждать секунду
+        SpPoll()
     try IniWrite i, INI, "Main", "Tab"
     Invalidate()
 }
@@ -7339,6 +7838,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [80, "Spotify теперь встроен прямо в PomiTrap: в «Мониторе» нажми «Плейлист» со скопированной ссылкой на плейлист или альбом — появится список треков, жми любой, и он играет целиком, без приложения и без сайта. Один раз нужно войти в аккаунт Spotify (подойдёт и бесплатный) — окно входа потом само прячется. Видно обложку, время трека, пауза/назад/вперёд. Вкладка «Украшения» теперь называется «Оформление», и цвет кнопок переехал туда из Настроек"],
     [79, "Новая вкладка «Украшения»: тянки и времена года на панели, темы плашек, «Живая панель», фигурка и всё, что падает в Roblox, — теперь там, а не в Настройках. «Свой цвет» (кружок с плюсом в Оформлении) — теперь своя тёмная палитра вместо белого окна Windows. На светлых цветах (белый, жёлтый) текст и значки на кнопках сами становятся тёмными; тянки над карточкой больше не бывают двумя одинаковыми. Тянка-фигурка в игре ходит нормально: ножки по очереди приподнимаются, а не перекрещиваются; сердечки вылетают над ушком, а не на бантик. В «Мониторе» сверху — мини-плеер Spotify: видно, какая песня играет, кнопки пауза/назад/вперёд и «Открыть», пока играет — пляшут столбики"],
     [78, "Исправлена ошибка у пломбира (вылетала при таянии); свечение улыбающейся тыквы стало мягким"],
     [77, "Снеговик не ходит: у него иногда падает морковка (и он делает рот «о»), а тыква улыбается и разгорается, пока улыбается"],
