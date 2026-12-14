@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 78 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 79 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -937,11 +937,11 @@ Tip(text, kind := "") {
         Tyan(Mod(A_TickCount // 97, 50), x0 + 24, y0 + 8, 58, -8)
         Ellipse(x0 + 34, y0 + lh - 19, 17, 17, ARGB(pal[2]))
         Ellipse(x0 + 35.5, y0 + lh - 17.5, 14, 14, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
-        Icon(kd.glyph, x0 + 35.5, y0 + lh - 17.5, 14, 14, ARGB("FFFFFF"), 6.5)
+        Icon(kd.glyph, x0 + 35.5, y0 + lh - 17.5, 14, 14, ARGB(OnAccFor(c)), 6.5)
     } else {
         Ellipse(x0 + 7, y0 + r - 13, 26, 26, ARGB(c, 55))                                    ; свечение значка
         Ellipse(x0 + 9, y0 + r - 11, 22, 22, [ARGB(MixColor(c, "FFFFFF", 0.25)), ARGB(c), 2])
-        Icon(kd.glyph, x0 + 9, y0, 22, lh, ARGB("FFFFFF"), 10.5)
+        Icon(kd.glyph, x0 + 9, y0, 22, lh, ARGB(OnAccFor(c)), 10.5)
     }
     if st
         Decor(x0 + 6, y0, lw - 12, seed, st)     ; по верхнему краю - как на карточках панели: снег, сакура, солнце, листья
@@ -1245,12 +1245,18 @@ global DEF_ACCENT := "8B5CF6"                 ; фиолетовый
 global ACCENT := IniRead(INI, "Main", "Accent", DEF_ACCENT)
 if !RegExMatch(ACCENT, "^[0-9A-Fa-f]{6}$")
     ACCENT := DEF_ACCENT
-global ACC_L := "", ACC_HI := "", TXT_ACCENT := ""
+global ACC_L := "", ACC_HI := "", TXT_ACCENT := "", ON_ACC := "FFFFFF"
 AccentDerive()
 AccentDerive() {                              ; светлый оттенок (текст) и чуть светлее (верх градиента)
-    global ACC_L := MixColor(ACCENT, "FFFFFF", 0.45), ACC_HI := MixColor(ACCENT, "FFFFFF", 0.2)
+    lk := Lum(ACCENT)                         ; очень тёмный цвет - текст акцентом светлее, иначе не читается
+    global ACC_L := MixColor(ACCENT, "FFFFFF", (lk < 0.3) ? 0.65 : 0.45), ACC_HI := MixColor(ACCENT, "FFFFFF", 0.2)
     global TXT_ACCENT := ACC_L
+    global ON_ACC := OnAccFor(ACCENT)         ; текст и значки поверх заливки акцентом
 }
+; яркость цвета RRGGBB 0..1 (как видит глаз: зелёный ярче синего)
+Lum(c) => (0.299 * Integer("0x" SubStr(c, 1, 2)) + 0.587 * Integer("0x" SubStr(c, 3, 2)) + 0.114 * Integer("0x" SubStr(c, 5, 2))) / 255
+; поверх светлого цвета (белый, жёлтый, светло-голубой…) - тёмный текст, поверх обычного - белый
+OnAccFor(c) => (Lum(c) > 0.62) ? "1A1424" : "FFFFFF"
 
 ; смесь двух цветов RRGGBB: t=0 - первый, t=1 - второй
 MixColor(c1, c2, t) {
@@ -1279,8 +1285,8 @@ if (SEASON < 0 || SEASON > 5)
 global partsSea := -1                                            ; для какого сезона сейчас частицы
 global TYAN_SEED := Random(1, 99999)                             ; раскладка тянок: новая при каждом запуске и по клику на "Тянки"
 global PIN := (IniRead(INI, "Main", "Pin", 0) = "1")             ; поверх всех окон
-global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги, 5 шрифт
-if (curTab < 1 || curTab > 5)
+global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги, 5 шрифт, 6 украшения
+if (curTab < 1 || curTab > 6)
     curTab := 1
 global PANEL_H := IniInt("Main", "PanelH", 690)                  ; высота панели (тянется за уголок)
 
@@ -1303,15 +1309,17 @@ global DG := 0                                ; на чём сейчас рис�
 global uiReady := false, frameOn := false, lastFrame := 0
 global baseDirty := true, animBusy := false, needSurface := false, needBg := false
 global HITS := [], HITS_NEW := [], inContent := false, scrollNow := 0, contentH := 0
-global scrollTo := [0, 0, 0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
+global scrollTo := [0, 0, 0, 0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
 global mouseIn := false, mouseX := 0, mouseY := 0, hoverId := "", hoverHint := "", pressId := ""
 global gripY := "", gripH0 := 0
 ; поиск (строка под названием): строка запроса, выбранный результат, куда прыгнуть после смены вкладки;
 ; где что нарисовано на каждой вкладке (для прыжка): CTRLR - кнопки по id, ANCH - разделы и карточки
 global searchOpen := false, searchQ := "", searchSel := 1, searchJump := 0
-global CTRLR := [Map(), Map(), Map(), Map(), Map()], ANCH := [Map(), Map(), Map(), Map(), Map()], rTab := 1, secOpen := ""
+global CTRLR := [Map(), Map(), Map(), Map(), Map(), Map()], ANCH := [Map(), Map(), Map(), Map(), Map(), Map()], rTab := 1, secOpen := ""
 global hlT := 0, hlTab := 0, hlRect := 0, HL_MS := 2000
 global rbRunning := 0
+; мини-плеер Spotify во вкладке «Монитор» (см. SpotPoll): окно, запущен ли, играет ли, песня, исполнитель
+global SPOT := {hw: 0, run: false, play: false, song: "", art: ""}, SPOT_EQ := 0
 global histSpam := [], histClick := [], histCombo := [], lastSpam := 0, lastClick := 0, lastCombo := 0
 global startTick := A_TickCount
 Loop 60
@@ -1826,7 +1834,7 @@ EnsureFrame() {
 
 ; анимации, которые идут сами (снег, пульс кнопки, идущий спам/клик)
 ; пока активен Roblox, а панель не закреплена поверх - её не видно, кадры не рисуем (StatTick запустит снова)
-LiveFx() => (Sea() || MASTER || spamming || clicking || LIVELY) && (PIN || !WinActive("ahk_exe " RB_EXE))
+LiveFx() => (Sea() || MASTER || spamming || clicking || LIVELY || (SPOT.play && curTab = 2)) &&(PIN || !WinActive("ahk_exe " RB_EXE))
 
 FxActive() {
     if (hlT && A_TickCount - hlT < HL_MS)         ; подсветка найденного поиском
@@ -1939,7 +1947,8 @@ RenderBase() {
     DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -scrollNow, "Int", 0)
     inContent := true
     y0 := VIEW_Y + 16                            ; запас сверху: украшения первой карточки (наклейка, шапка снега) не обрезаются
-    yEnd := (tab = 1) ? DrawBinds(y0) : (tab = 2) ? DrawMonitor(y0) : (tab = 4) ? DrawFlags(y0) : (tab = 5) ? DrawFonts(y0) : DrawSettings(y0)
+    yEnd := (tab = 1) ? DrawBinds(y0) : (tab = 2) ? DrawMonitor(y0) : (tab = 4) ? DrawFlags(y0) : (tab = 5) ? DrawFonts(y0)
+        : (tab = 6) ? DrawDecor(y0) : DrawSettings(y0)
     inContent := false
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     if (secOpen != "" && ANCH[tab].Has(secOpen))      ; последний раздел - до конца вкладки
@@ -2076,7 +2085,7 @@ DrawMaster() {
     Ellipse(ox, oy, d, d, [MixARGB(ARGB("3A3348"), ARGB(ACC_HI), on), MixARGB(ARGB("1E1928"), ARGB(ACCENT), on), 2])
     EllipseLine(ox, oy, d, d, MixARGB(ARGB("FFFFFF", 40), ARGB(ACC_L, 220), on), 1.2)
     Ellipse(ox + 9, oy + 4, d - 18, d / 2 - 6, ARGB("FFFFFF", 18 + 22 * on))   ; блик
-    Icon(0xE7E8, ox, oy + 1, d, d, MixARGB(ARGB(TEXT3), ARGB("FFFFFF"), on), 17)
+    Icon(0xE7E8, ox, oy + 1, d, d, MixARGB(ARGB(TEXT3), ARGB(ON_ACC), on), 17)
     Txt(MASTER ? "Трап включён" : "Трап выключен", 82, 62, 196, 24, ARGB(TEXT1), 15.5, 1)
     Txt(MASTER ? "Профиль: " PROF_NAMES[PROF] : "Бинды не срабатывают", 82, 86, 196, 18, ARGB(MASTER ? ACC_L : TEXT3), 11.5)
     AddHit(x, y, w, h, "master", () => ToggleMaster(), "Включить / выключить все бинды сразу")
@@ -2089,16 +2098,18 @@ DrawMaster() {
 DrawTabs() {
     x := 14, y := 128, w := CNT_W, h := 38
     Box(x, y, w, h, 12, ARGB(CARD, 190), ARGB("FFFFFF", 20), 1)
-    ; 5 вкладок; номера по порядку появления (4 - "Флаги", 5 - "Шрифт"), на экране "Настройки" - последней.
+    ; 6 вкладок; номера по порядку появления (4 - "Флаги", 5 - "Шрифт", 6 - "Украшения"), на экране "Настройки" - последней.
     ; Ширина - по длине названия (поровну не влезает "Настройки"), остаток делится поровну.
-    order := [1, 2, 4, 5, 3]
-    tabs := [["Бинды", 0xE765], ["Монитор", 0xE9D9], ["Настройки", 0xE713], ["Флаги", 0xE7C1], ["Шрифт", 0xE8D2]]
+    ; С 6-й вкладкой значки в полосе не влезают (344 ед.) - только названия; значки остались в поиске (TAB_ICONS).
+    order := [1, 2, 4, 5, 6, 3]
+    tabs := ["Бинды", "Монитор", "Настройки", "Флаги", "Шрифт", "Украшения"]
     hints := ["Кнопки, комбо, спам и автокликер", "Что сейчас происходит: скорость, график, счётчики"
-        , "Размер, цвет, фон, клавиши, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"
-        , "Шрифт для всего текста в Roblox — как у Minecraft, Starborn и других"]
+        , "Размер, клавиши, плашки, цвет, фон, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"
+        , "Шрифт для всего текста в Roblox — как у Minecraft, Starborn и других"
+        , "Тянки, снег, сакура на панели, темы плашек, фигурка и визуалы в Roblox"]
     need := [], sum := 0
     for k, i in order
-        need.Push(TxtW(tabs[i][1], 10.5) + 24), sum += need[k]   ; не жирным - иначе 5 вкладок не влезают
+        need.Push(TxtW(tabs[i], 10.5) + 8), sum += need[k]   ; не жирным - иначе вкладки не влезают
     extra := (w - sum) / order.Length, tx := [], acc := 0, pos := 1   ; не влезает - все чуть уже, но в полосе
     for k, i in order {
         tx.Push([acc, need[k] + extra]), acc += need[k] + extra
@@ -2109,10 +2120,7 @@ DrawTabs() {
     for k, i in order {
         t := tabs[i], id := "tab" i, hv := HoverT(id), act := (curTab = i)
         col := act ? ARGB("FFFFFF") : MixARGB(ARGB(TEXT2), ARGB(TEXT1), hv)
-        lw := TxtW(t[1], 10.5) + 4
-        cx := x + tx[k][1] + (tx[k][2] - lw - 14) / 2
-        Icon(t[2], cx, y, 14, h, act ? ARGB(ACC_L) : col, 10)
-        Txt(t[1], cx + 15, y, lw, h, col, 10.5)
+        Txt(t, x + tx[k][1] - 2, y, tx[k][2] + 4, h, col, 10.5, 0, 1)
         AddHit(x + tx[k][1], y, tx[k][2], h, id, SetTab.Bind(i), hints[i])
     }
 }
@@ -2135,7 +2143,7 @@ Chip(id, x, y, w, h, lbl, kind, fn, hint, rfn := 0) {
     hv := HoverT(id)
     if (kind = "cap") {
         Box(x, y, w, h, 9, [ARGB(ACC_HI), ARGB(ACCENT), 1], ARGB(ACC_L), 1.2)
-        Txt(lbl, x, y, w, h, ARGB("FFFFFF"), 12.5, 1, 1)
+        Txt(lbl, x, y, w, h, ARGB(ON_ACC), 12.5, 1, 1)
     } else if (kind = "acc") {
         Box(x, y, w, h, 9, [ARGB(ACC_HI, 66 + 40 * hv), ARGB(ACCENT, 38 + 40 * hv), 1], ARGB(ACCENT, 180 + 75 * hv), 1.2)
         Txt(lbl, x + 4, y, w - 8, h, MixARGB(ARGB(ACC_L), ARGB("FFFFFF"), hv), 12.5, 1, 1)
@@ -2158,7 +2166,9 @@ Toggle(id, x, y, on, fn, hint) {
     Box(x, y, 40, 22, 11, [MixARGB(ARGB("3A3448"), ARGB(ACC_HI), t), MixARGB(ARGB("2C2638"), ARGB(ACCENT), t), 1]
         , MixARGB(ARGB("FFFFFF", 24 + 30 * hv), ARGB(ACC_L, 200), t), 1)
     Ellipse(x + 3 + 18 * t, y + 4.2, 16, 16, ARGB("000000", 70))          ; тень ручки
-    Ellipse(x + 3 + 18 * t, y + 3, 16, 16, [ARGB("FFFFFF"), MixARGB(ARGB("BDB6CC"), ARGB("E9E4F5"), Max(t, hv)), 1])
+    dk := (ON_ACC != "FFFFFF") ? t : 0            ; светлый акцент: на белой дорожке ручка тёмная
+    Ellipse(x + 3 + 18 * t, y + 3, 16, 16, [MixARGB(ARGB("FFFFFF"), ARGB("3A3348"), dk)
+        , MixARGB(MixARGB(ARGB("BDB6CC"), ARGB("E9E4F5"), Max(t, hv)), ARGB("1E1928"), dk), 1])
     AddHit(x - 4, y - 5, 48, 32, id, fn, hint)
 }
 
@@ -2175,7 +2185,7 @@ Seg(id, x, y, w, h, labels, cur, onPick, hint, onRight := 0, fs := 11.5) {
         i := A_Index, sid := id ":" i, hv := HoverT(sid)
         if (i != cur && hv > 0.01)
             Box(x + (i - 1) * sw + 2, y + 2, sw - 4, h - 4, 7, ARGB("FFFFFF", 26 * hv))
-        Txt(labels[i], x + (i - 1) * sw, y, sw, h, ARGB((i = cur) ? "FFFFFF" : TEXT2), fs, (i = cur) ? 1 : 0, 1)
+        Txt(labels[i], x + (i - 1) * sw, y, sw, h, ARGB((i = cur) ? ON_ACC : TEXT2), fs, (i = cur) ? 1 : 0, 1)
         AddHit(x + (i - 1) * sw, y, sw, h, sid, onPick.Bind(i), hint, onRight ? onRight.Bind(i) : 0)
     }
 }
@@ -2193,7 +2203,7 @@ RunBtn(id, x, y, w, h, running, enabled, fn, hint) {
         Box(x, y, w, h, 9, [ARGB(ACC_HI), ARGB(ACCENT), 1], ARGB(ACC_L, 220), 1.2)
     else
         Box(x, y, w, h, 9, ARGB("FFFFFF", (enabled ? 14 : 6) + 18 * hv), ARGB("FFFFFF", 32 + 34 * hv), 1)
-    col := running ? ARGB("FFFFFF") : enabled ? MixARGB(ARGB(TEXT1), ARGB("FFFFFF"), hv) : ARGB(TEXT3)
+    col := running ? ARGB(ON_ACC) : enabled ? MixARGB(ARGB(TEXT1), ARGB("FFFFFF"), hv) : ARGB(TEXT3)
     Icon(running ? 0xE71A : 0xE768, x + 8, y, 18, h, col, 10.5)
     Txt(running ? "Стоп" : "Старт", x + 26, y, w - 30, h, col, 12, 1, 1)
     AddHit(x, y, w, h, id, fn, hint)
@@ -2207,7 +2217,7 @@ Btn(id, x, y, w, h, label, fn, hint, kind := "") {
     } else if (kind = "primary") {                ; главная кнопка - залита акцентом и светится
         Box(x - 2, y - 2, w + 4, h + 4, 12, ARGB(ACCENT, 40 + 40 * hv))
         Box(x, y, w, h, 10, [ARGB(MixColor(ACC_HI, "FFFFFF", 0.1 * hv)), ARGB(ACCENT), 1], ARGB("FFFFFF", 50 + 40 * hv), 1)
-        col := ARGB("FFFFFF")
+        col := ARGB(ON_ACC)
     } else {
         Box(x, y, w, h, 10, ARGB("FFFFFF", 14 + 18 * hv), ARGB("FFFFFF", 32 + 36 * hv), 1)
         col := MixARGB(ARGB(TEXT1), ARGB("FFFFFF"), hv)
@@ -2326,6 +2336,7 @@ ClickCard(y) {
 ; ---------- вкладка "Монитор" ----------
 DrawMonitor(y) {
     x := 14, w := CNT_W, tw := (w - 16) / 3
+    y := MusicCard(x, y, w) + 10
     Anchor("mon", y, 78), Anchor("graph", y + 88, 170), Anchor("stats", y + 268, 330)
     Tile(x, y, tw, 78, "Спам", histSpam[histSpam.Length], "/с", ACCENT)
     Tile(x + tw + 8, y, tw, 78, "Клики", histClick[histClick.Length], "/с", PINK)
@@ -2350,7 +2361,7 @@ DrawMonitor(y) {
         , ["Анти-АФК", !AFK ? "выключен" : afkCount ? "прыгал " afkCount " раз" : "ждёт", AFK ? OK_CLR : TEXT3]]
     ch := rows.Length * 32 + 10
     GlassCard(x, y, w, ch)
-    TyanUnder(x, y, w, ch, 9)
+    TyanUnder(x, y, w - 80, ch, 9)                 ; не правее - там над карточкой подпись графика «сейчас»
     ry := y + 5
     for i, r in rows {
         Txt(r[1], x + 16, ry, 160, 32, ARGB(TEXT2), 12)
@@ -2361,6 +2372,135 @@ DrawMonitor(y) {
     }
     Decor(x, y, w, 9)
     return y + ch
+}
+
+; ---------- музыка: мини-плеер Spotify (вверху «Монитора») ----------
+; Сам Spotify внутрь панели не встроить (веб-плееру нужен браузер с Widevine), поэтому это пульт к приложению Spotify:
+; что играет - из заголовка его окна («Исполнитель - Песня», на паузе там «Spotify Premium/Free»);
+; кнопки шлют WM_APPCOMMAND прямо окну Spotify - не задевают YouTube в браузере и работают, когда Spotify свёрнут в трей.
+MusicCard(x, y, w) {
+    global SPOT_EQ
+    h := 108, pl := SPOT.play
+    Anchor("music", y, h)
+    GlassCard(x, y, w, h, 14, pl ? ARGB(ACCENT, 150) : 0)
+    TyanUnder(x, y, w, h, 7)
+    cx := x + 14, cy := y + 16, cs := 76                ; «обложка»: когда играет - пляшущие столбики (DrawOverlay)
+    Box(cx - 2, cy - 2, cs + 4, cs + 4, 14, ARGB(ACCENT, pl ? 60 : 26))
+    Box(cx, cy, cs, cs, 12, [ARGB(ACC_HI, 235), ARGB(MixColor(ACCENT, "000000", 0.35), 235), 1], ARGB("FFFFFF", 50), 1)
+    if !pl
+        Icon(0xEC4F, cx, cy, cs, cs, ARGB(ON_ACC, 220), 26)
+    SPOT_EQ := pl ? [cx, cy - scrollNow, cs, cs] : 0
+    tx := cx + cs + 14, tw := x + w - 14 - tx
+    st := !SPOT.run ? ["не запущен", TEXT3] : pl ? ["играет", OK_CLR] : ["пауза", TEXT2]
+    Txt("МУЗЫКА · SPOTIFY", tx, y + 10, 150, 18, ARGB(TEXT3), 10.5, 1)
+    Ellipse(x + w - 22, y + 16, 6, 6, ARGB(st[2]))
+    Txt(st[1], x + w - 130, y + 10, 104, 18, ARGB(st[2]), 11, 0, 2)
+    song := SPOT.song, art := SPOT.art
+    if !SPOT.run
+        song := "Spotify не запущен", art := "Нажми «Открыть» — и включай музыку отсюда"
+    else if (song = "")
+        song := "Ничего не играет", art := "Нажми ▶ или выбери песню в Spotify"
+    Txt(song, tx, y + 28, tw, 22, ARGB(TEXT1), 13.5, 1)
+    Txt(art, tx, y + 48, tw, 18, ARGB(TEXT2), 11.5)
+    by := y + 70
+    MediaBtn("mprev", tx, by, 32, 30, 0xE892, () => SpotCmd(12), "Предыдущая песня")
+    MediaBtn("mplay", tx + 38, by, 42, 30, pl ? 0xE769 : 0xE768, () => SpotCmd(14), pl ? "Пауза" : "Играть", true)
+    MediaBtn("mnext", tx + 86, by, 32, 30, 0xE893, () => SpotCmd(11), "Следующая песня")
+    Btn("mopen", x + w - 14 - 82, by, 82, 30, SPOT.run ? "Spotify" : "Открыть", SpotOpen
+        , SPOT.run ? "Показать окно Spotify (плейлисты, поиск)" : "Запустить Spotify (если не установлен — откроется веб-плеер)")
+    Decor(x, y, w, 7)
+    return y + h
+}
+
+MediaBtn(id, x, y, w, h, code, fn, hint, primary := false) {
+    hv := HoverT(id)
+    if primary {
+        Box(x - 2, y - 2, w + 4, h + 4, h / 2 + 2, ARGB(ACCENT, 40 + 40 * hv))
+        Box(x, y, w, h, h / 2, [ARGB(MixColor(ACC_HI, "FFFFFF", 0.1 * hv)), ARGB(ACCENT), 1], ARGB("FFFFFF", 50 + 40 * hv), 1)
+        col := ARGB(ON_ACC)
+    } else {
+        Box(x, y, w, h, h / 2, ARGB("FFFFFF", 14 + 18 * hv), ARGB("FFFFFF", 32 + 36 * hv), 1)
+        col := MixARGB(ARGB(TEXT1), ARGB("FFFFFF"), hv)
+    }
+    Icon(code, x, y, w, h, col, primary ? 13 : 11)
+    AddHit(x, y, w, h, id, fn, hint)
+}
+
+; столбики-эквалайзер в «обложке», пока играет (каждый кадр, поверх основы)
+MusicEq(t) {
+    r := SPOT_EQ, n := 5, bw := 7, gap := 5
+    st := 0
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+    DllCall("gdiplus\GdipSetClipRect", "Ptr", DG, "Float", 0, "Float", VIEW_Y, "Float", UI_W, "Float", ViewH(), "Int", 0)
+    bx := r[1] + (r[3] - n * bw - (n - 1) * gap) / 2, base := r[2] + r[4] - 16
+    Loop n {
+        i := A_Index
+        k := 0.55 * Abs(Sin(t / (190 + i * 41) + i * 1.7)) + 0.45 * Abs(Sin(t / (330 - i * 23) + i * 0.9))
+        bh := 8 + 36 * k
+        Box(bx + (i - 1) * (bw + gap), base - bh, bw, bh, 3, [ARGB(ON_ACC, 250), ARGB(ON_ACC, 150), 1])
+    }
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+}
+
+; найти окно Spotify и прочитать, что играет (раз в секунду, пока открыт «Монитор», и после кнопок)
+SpotPoll() {
+    SPOT.hw := 0, SPOT.play := false, SPOT.run := !!ProcessExist("Spotify.exe")
+    if !SPOT.run
+        return
+    DetectHiddenWindows true                        ; свёрнут в трей - окно скрыто
+    paused := 0
+    for hw in WinGetList("ahk_exe Spotify.exe") {
+        try cls := WinGetClass(hw), t := WinGetTitle(hw)
+        catch
+            continue
+        if (t = "" || !InStr(cls, "Chrome_WidgetWin"))
+            continue
+        if (p := InStr(t, " - ")) {                 ; «Исполнитель - Песня»
+            SPOT.hw := hw, SPOT.play := true, SPOT.art := SubStr(t, 1, p - 1), SPOT.song := SubStr(t, p + 3)
+            break
+        }
+        if (!paused && SubStr(t, 1, 7) = "Spotify")
+            paused := hw
+    }
+    if !SPOT.hw
+        SPOT.hw := paused                           ; на паузе - песня остаётся последняя услышанная
+}
+
+SpotCmd(cmd) {                                      ; 14 - играть/пауза, 11 - следующая, 12 - предыдущая
+    SpotPoll()
+    if !SPOT.run
+        return SpotOpen()
+    if SPOT.hw
+        DllCall("user32\PostMessageW", "Ptr", SPOT.hw, "UInt", 0x319, "Ptr", SPOT.hw, "Ptr", cmd << 16)   ; WM_APPCOMMAND
+    else
+        Send (cmd = 14) ? "{Media_Play_Pause}" : (cmd = 11) ? "{Media_Next}" : "{Media_Prev}"
+    SetTimer SpotRefresh, -400
+}
+
+SpotRefresh() {
+    SpotPoll()
+    if (uiReady && curTab = 2)
+        Invalidate()
+}
+
+; запустить Spotify или вывести его окно вперёд (повторный запуск сам показывает уже открытый, даже из трея)
+SpotOpen(*) {
+    exe := A_AppData "\Spotify\Spotify.exe"
+    try {
+        if FileExist(exe)
+            Run exe
+        else if (RegRead("HKEY_CLASSES_ROOT\spotify", , "") != "")   ; версия из Microsoft Store
+            Run "spotify:"
+        else {
+            Run "https://open.spotify.com"
+            Tip("Spotify не установлен — открыл веб-плеер", "warn")
+            return
+        }
+    } catch {
+        Tip("Не получилось запустить Spotify", "warn")
+        return
+    }
+    SetTimer SpotRefresh, -2500
 }
 
 Tile(x, y, w, h, cap, val, unit, col) {
@@ -2462,8 +2602,10 @@ StatTick() {
     static n := 0
     if (Mod(++n, 60) = 0)                         ; раз в минуту - в ini (и при выходе), чтобы не потерять
         SaveStats()
-    if (curTab = 2 && uiReady && PanelShown())
+    if (curTab = 2 && uiReady && PanelShown()) {
+        SpotPoll()                                ; мини-плеер: что сейчас играет в Spotify
         Invalidate()
+    }
 }
 
 AllStat(k) => ALL0[k] + Map("Spam", statSpam, "Click", statClick, "Combo", SumCombo(), "Sec", (A_TickCount - startTick) // 1000)[k]
@@ -2604,7 +2746,7 @@ DrawSettings(y) {
     y += 36 + 22 + 18
 
     y := Section("ОФОРМЛЕНИЕ", y)
-    ch := 72 + 46 + 46 + 44 + 44 + 44 + 4
+    ch := 72 + 46 + 46 + 44 + 44 + 4             ; «Живая панель» и «Вид» - на вкладке "Украшения"
     GlassCard(x, y, w, ch)
     ry := y + 4
     Txt("Цвет", x + 16, ry + 2, 200, 26, ARGB(TEXT1), 12.5)
@@ -2633,19 +2775,26 @@ DrawSettings(y) {
     Txt("F11", x + 16 + TxtW("На весь экран", 12.5) + 8, ry, 60, 44, ARGB(TEXT3), 10.5)
     Toggle("full2", x + w - 14 - 40, ry + 11, FULL, () => ToggleFull()
         , "Панель крупно по центру экрана, фон на весь экран (то же, что кнопка в шапке; выйти — F11 или Esc)")
-    ry += 44
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Живая панель", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
-    Txt("свет по рамке и блики", x + 16 + TxtW("Живая панель", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
-    Toggle("lively", x + w - 14 - 40, ry + 11, LIVELY, () => ToggleLively()
-        , "Бегущий свет по рамке, блики на названии и кнопке вкл/выкл (на слабом ПК можно выключить)")
     y += ch + 18
 
-    ; ВИД - все темы в одном месте: панель, плашки, визуалы в Roblox (у каждого своя)
-    y := Section("ВИД", y)
+    y := Section("ССЫЛКИ", y)
+    lw := (w - 3 * 8) / 4
+    links := [["tiktok", "https://www.tiktok.com", "TikTok"], ["youtube", "https://www.youtube.com", "YouTube"]
+        , ["chatgpt", "https://chatgpt.com", "ChatGPT"], ["discord", DISCORD_RUN, "Discord"]]
+    for j, L in links
+        LogoChip("lg" j, x + (j - 1) * (lw + 8), y, lw, 40, L[1], L[2], L[3])
+    y += 40 + 18
+    return SettingsTail(x, y, w)
+}
+
+; ---------- вкладка "Украшения" (с v79; раньше - раздел «Вид» и «Живая панель» в Настройках) ----------
+DrawDecor(y) {
+    x := 14, w := CNT_W
+    ; ОКНО И ПЛАШКИ - что на самом PomiTrap и на плашках
+    y := Section("ОКНО И ПЛАШКИ", y)
     all := AllTyans(), tc := 44, cols := Max(1, Floor((w - 28) / tc))
     tyRows := Ceil(all.Length / cols), tyH := all.Length ? 32 + tyRows * tc + 6 : 0
-    ch := 64 + tyH + 64 + 64 + 44 + 44 + 44 + 64 + 6
+    ch := 64 + tyH + 64 + 44 + 6
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 23)
     ry := y + 2, tcl := TOASTS ? TEXT1 : TEXT3, vcl := OVL ? TEXT1 : TEXT3
@@ -2670,7 +2819,7 @@ DrawSettings(y) {
                 , ARGB(on ? ACC_L : "FFFFFF", on ? 200 : 30 + 60 * hv), on ? 1.6 : 1)
             DrawTyanEntry(t, cx + tc / 2, cy + tc / 2, tc - 10, 0, on ? 1 : 0.3)
             if on
-                Ellipse(cx + tc - 15, cy + 4, 11, 11, ARGB(ACCENT)), Icon(0xE73E, cx + tc - 15, cy + 4, 11, 11, ARGB("FFFFFF"), 6.5)
+                Ellipse(cx + tc - 15, cy + 4, 11, 11, ARGB(ACCENT)), Icon(0xE73E, cx + tc - 15, cy + 4, 11, 11, ARGB(ON_ACC), 6.5)
             AddHit(cx, cy, tc, tc, id, ToggleTyan.Bind(t[7]), on ? "Клик — убрать эту тянку" : "Клик — вернуть эту тянку")
         }
         ry += tyH
@@ -2682,7 +2831,19 @@ DrawSettings(y) {
         , "Тема плашек: тянка, снег, сакура, солнце, листья; «Нет» — простая плашка без украшений")
     ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("В игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Txt("Живая панель", x + 16, ry, 230, 44, ARGB(TEXT1), 12.5)
+    Txt("свет по рамке и блики", x + 16 + TxtW("Живая панель", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
+    Toggle("lively", x + w - 14 - 40, ry + 11, LIVELY, () => ToggleLively()
+        , "Бегущий свет по рамке, блики на названии и кнопке вкл/выкл (на слабом ПК можно выключить)")
+    y += ch + 18
+
+    ; В ИГРЕ - поверх Roblox; своя тема, не зависит от панели
+    y := Section("В ИГРЕ", y)
+    ch := 64 + 64 + 44 + 44 + 44 + 4
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 29)
+    ry := y + 2
+    Txt("Что падает", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
     Txt(OVL ? "падают поверх Roblox, кликам не мешают" : "выключено — в игре ничего не падает", x + 90, ry + 8, w - 106, 18, ARGB(TEXT3), 10.5, 0, 2)
     Seg("gamefxsea", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
         , !OVL ? 6 : (OVL_SEA = 5) ? 1 : OVL_SEA + 1, (j) => (j = 6) ? (OVL ? ToggleGameFx() : 0) : SetGameFxSea([5, 1, 2, 3, 4][j])
@@ -2711,16 +2872,11 @@ DrawSettings(y) {
     Txt("огоньки и звёзды", x + 16 + TxtW("Живой экран", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
     Toggle("glively", x + w - 14 - 40, ry + 11, GLIVELY, () => ToggleGLively()
         , "В Roblox: огоньки бегут по краю экрана (при спаме и автоклике — быстрее), иногда падает звезда")
-    y += ch + 18
+    return y + ch
+}
 
-    y := Section("ССЫЛКИ", y)
-    lw := (w - 3 * 8) / 4
-    links := [["tiktok", "https://www.tiktok.com", "TikTok"], ["youtube", "https://www.youtube.com", "YouTube"]
-        , ["chatgpt", "https://chatgpt.com", "ChatGPT"], ["discord", DISCORD_RUN, "Discord"]]
-    for j, L in links
-        LogoChip("lg" j, x + (j - 1) * (lw + 8), y, lw, 40, L[1], L[2], L[3])
-    y += 40 + 18
-
+; конец вкладки "Настройки": о программе, сброс, выход, обновление
+SettingsTail(x, y, w) {
     y := Section("О POMITRAP", y)
     ch := TRIAL ? 172 : 126
     GlassCard(x, y, w, ch)
@@ -2852,6 +3008,8 @@ DrawOverlay() {
         }
         DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     }
+    if (curTab = 2 && SPOT.play && IsObject(SPOT_EQ))
+        MusicEq(t)
     if (hlT && hlTab = curTab && IsObject(hlRect) && (el := A_TickCount - hlT) < HL_MS) {   ; найденное поиском мигает
         a := (1 - el / HL_MS) ** 0.7 * (0.6 + 0.4 * Cos(el / 650 * 6.2832))
         st := 0
@@ -3059,6 +3217,7 @@ SearchIdx() {
         SItem("Кликов в секунду", "автокликер скорость cps", 1, "card:c", "cps", B1 " › Автокликер"),
         SItem("Режим автоклика", "автокликер держать вкл выкл", 1, "card:c", "cm", B1 " › Автокликер"),
         SItem("Чем кликать", "автокликер левая правая кнопка мыши лкм пкм", 1, "card:c", "cb", B1 " › Автокликер"),
+        SItem("Музыка · Spotify", "спотифай spotify музыка песня плеер трек пауза следующая", 2, "music", "", MN),
         SItem("Скорость сейчас", "спам клики комбо в секунду", 2, "mon", "", MN),
         SItem("График за минуту", "активность", 2, "graph", "", MN),
         SItem("Счётчики и время работы", "статистика всего нажатий roblox запущен анти-афк", 2, "stats", "", MN),
@@ -3087,16 +3246,16 @@ SearchIdx() {
         SItem("Затемнение фона", "темнее светлее", 3, "ОФОРМЛЕНИЕ", "dim", ST "Оформление"),
         SItem("Поверх всех окон", "закрепить булавка", 3, "ОФОРМЛЕНИЕ", "pin2", ST "Оформление"),
         SItem("На весь экран", "полный экран развернуть растянуть большой f11 фулскрин", 3, "ОФОРМЛЕНИЕ", "full2", ST "Оформление"),
-        SItem("Украшения окна", "тема панели время года тянки зима весна лето осень снег сакура листья оформление", 3, "ВИД", "season", ST "Вид"),
-        SItem("Какие тянки", "выбрать тянок картинки аватарки", 3, "ВИД", "ty", ST "Вид"),
-        SItem("Тема плашек", "тянки зима весна лето осень нет простые без украшений уведомления", 3, "ВИД", "tstyle", ST "Вид"),
-        SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 3, "ВИД", "gamefxsea", ST "Вид"),
-        SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 3, "ВИД", "gamefxsea", ST "Вид"),
-        SItem("Сколько визуалов", "мало средне много снег", 3, "ВИД", "gamefxamt", ST "Вид"),
-        SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 3, "ВИД", "gburst", ST "Вид"),
-        SItem("Фигурка в игре", "тянка снеговик сакура тыква хотбар summon sea beast blox fruits бф справа стоит", 3, "ВИД", "mascot", ST "Вид"),
-        SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 3, "ВИД", "glively", ST "Вид"),
-        SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 3, "ОФОРМЛЕНИЕ", "lively", ST "Оформление"),
+        SItem("Украшения окна", "тема панели время года тянки зима весна лето осень снег сакура листья оформление", 6, "ОКНО И ПЛАШКИ", "season", "Украшения › Окно и плашки"),
+        SItem("Какие тянки", "выбрать тянок картинки аватарки", 6, "ОКНО И ПЛАШКИ", "ty", "Украшения › Окно и плашки"),
+        SItem("Тема плашек", "тянки зима весна лето осень нет простые без украшений уведомления", 6, "ОКНО И ПЛАШКИ", "tstyle", "Украшения › Окно и плашки"),
+        SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 6, "В ИГРЕ", "gamefxsea", "Украшения › В игре"),
+        SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 6, "В ИГРЕ", "gamefxsea", "Украшения › В игре"),
+        SItem("Сколько визуалов", "мало средне много снег", 6, "В ИГРЕ", "gamefxamt", "Украшения › В игре"),
+        SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 6, "В ИГРЕ", "gburst", "Украшения › В игре"),
+        SItem("Фигурка в игре", "тянка снеговик сакура тыква хотбар summon sea beast blox fruits бф справа стоит", 6, "В ИГРЕ", "mascot", "Украшения › В игре"),
+        SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 6, "В ИГРЕ", "glively", "Украшения › В игре"),
+        SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 6, "ОКНО И ПЛАШКИ", "lively", "Украшения › Окно и плашки"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
         SItem("Что нового", "обновления список изменений версия", 3, "О POMITRAP", "news", ST "О PomiTrap"),
         SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMITRAP", "tour", ST "О PomiTrap"),
@@ -3234,7 +3393,7 @@ DrawSearch() {
         ry := y + 4 + (i - 1) * rh, id := "sr" i, hv := HoverT(id), sel := (i = searchSel)
         if (sel || hv > 0.01)
             Box(x + 4, ry, w - 8, rh, 9, ARGB(ACCENT, sel ? 70 : 30 * hv), sel ? ARGB(ACC_L, 120) : 0, 1)
-        Icon([0xE765, 0xE9D9, 0xE713, 0xE7C1][it.tab], x + 10, ry, 26, rh, ARGB(sel ? ACC_L : TEXT2), 11)
+        Icon([0xE765, 0xE9D9, 0xE713, 0xE7C1, 0xE8D2, 0xE790][it.tab], x + 10, ry, 26, rh, ARGB(sel ? ACC_L : TEXT2), 11)
         Txt(it.label, x + 42, ry + 3, w - 54, 19, ARGB(TEXT1), 12.5, 1)
         Txt(it.where, x + 42, ry + 21, w - 54, 15, ARGB(TEXT3), 10.5)
         AddHit(x + 4, ry, w - 8, rh, id, SearchGo.Bind(it), "Перейти · Enter")
@@ -3249,6 +3408,10 @@ UiKey(wParam, lParam, msg, hwnd) {
     if (!searchOpen && ffEdit != "")               ; печатают в поле на вкладке "Флаги"
         return FFKey(wParam)
     if !searchOpen {
+        if (MODAL = "color" && (wParam = 27 || wParam = 13)) {   ; «Свой цвет»: Esc - отмена, Enter - готово
+            SetTimer((wParam = 13) ? CPDone : CloseModal, -1)
+            return 0
+        }
         if (wParam = 0x46 && GetKeyState("Ctrl")) {   ; Ctrl+F
             OpenSearch()
             return 0
@@ -4745,7 +4908,7 @@ DrawPart(p, s, ov := false) {
 }
 
 ; ---------- визуалы в игре: снег / сакура / искорки / листья / тянки поверх окна Roblox ----------
-; Своя тема OVL_SEA (не зависит от оформления панели); выбирается в Настройках → «Вид» вместе с темами панели и плашек.
+; Своя тема OVL_SEA (не зависит от оформления панели); выбирается на вкладке «Украшения» вместе с темами панели и плашек.
 ; Отдельное прозрачное окно ровно поверх Roblox: мышь проходит насквозь, фокус не берёт, в игру не лезет
 ; (как плашки). Видно, только пока активен Roblox; ушёл в другое окно - прячется.
 ; Рисует свой таймер OvTick (~30 кадров/с); общий DG он сохраняет и возвращает - как Tip,
@@ -4934,7 +5097,7 @@ OvTick() {
     SetTimer OvTick, (OV.bursts.Length || IsObject(OV.star)) ? 10 : 20   ; через тик = 32 кадра/с (было 33 -> на деле 47 мс, 21 к/с); ~1 мс на кадр; вспышка и звезда - 64
 }
 
-; ---------- «Живой экран в игре» (Настройки → Вид): огоньки по краю, падающие звёзды, искорки от кликов ----------
+; ---------- «Живой экран в игре» (Украшения → В игре): огоньки по краю, падающие звёзды, искорки от кликов ----------
 OvCol(s) => ["CFE8FF", "F9A8D4", "FFD166", "FB923C", "F472B6"][s]   ; цвет темы в игре
 
 OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s) {
@@ -4982,7 +5145,7 @@ OvLivelyDraw(t, uw, uh, s) {
     }
 }
 
-; ---------- фигурка в игре (Настройки → Вид → «Фигурка»): справа от хотбара, у «Summon Sea Beast» в Blox Fruits ----------
+; ---------- фигурка в игре (Украшения → В игре → «Фигурка»): справа от хотбара, у «Summon Sea Beast» в Blox Fruits ----------
 ; 0 нет, 1 тянка, 2 снеговик, 3 сакура, 4 тыква (Main/GameMascot). Стоит на нижнем краю окна игры,
 ; чуть покачивается и "дышит", при комбо подпрыгивает. Рисуется в своих единицах: ноги в (0, 0), рост ~100.
 global MASCOT := IniInt("Main", "GameMascot", 0)
@@ -5072,10 +5235,10 @@ MascotFig(t, rt, cx, base, S, hopDelay, walk := 0, stepPh := 0) {
     }
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     switch MASCOT {                                  ; что вокруг (не качается вместе с фигуркой)
-        case 1:                                      ; сердечки поднимаются у головы
+        case 1:                                      ; сердечки поднимаются над ушком (раньше - от щеки, налезали на бантик)
             Loop 3 {
                 ph := Mod(t / 2600 + A_Index / 3, 1), a := Sin(ph * 3.14159)
-                Heart(18 + A_Index * 4 + Sin(t / 500 + A_Index) * 5, -78 - ph * 50, 3.2 + A_Index * 0.4
+                Heart(24 + A_Index * 4 + Sin(t / 500 + A_Index) * 4, -106 - ph * 44, 3.2 + A_Index * 0.4
                     , ARGB(["F472B6", "F9A8D4", "E879F9"][A_Index], 220 * a))
             }
         case 5:                                      ; холодные искорки
@@ -5169,11 +5332,13 @@ MascotGirl(t) {
     ThickCurve([[3, -36], [14, -40], [20 + tw * 0.5, -52], [16 + tw, -62]], hairSh, 3.4)
     ; длинные волосы сзади
     FillCurve([[-20, -92], [-24, -70], [-22 + sw, -50], [-14 + sw, -44], [0, -48], [14 + sw, -44], [22 + sw, -50], [24, -70], [20, -92]], hairSh)
-    ; ножки: гольфы и туфельки; при ходьбе шагают по очереди от бедра, шагающая чуть приподнята (v74)
+    ; ножки: гольфы и туфельки. При ходьбе - по очереди приподнимаются и чуть клонятся по ходу.
+    ; (v74 махали от бедра на ±24° в стороны - она стоит к нам лицом, и ноги то разъезжались, то перекрещивались)
     ws := MW ? Sin(MSP) : 0
-    for L in [[-4.5, -5, ws * 24], [4.5, -4.5, -ws * 24]] {
-        lift := MW ? Max(0, -L[3] * MW) / 24 * 2.5 : 0             ; нога, что идёт вперёд (стопа в сторону ходьбы), - в воздухе
-        rs := RotBegin(L[1], -30 - lift, L[3])
+    for L in [[-4.5, -5, 1], [4.5, -4.5, -1]] {
+        k := ws * L[3]                                             ; > 0 - эта нога сейчас шагает
+        lift := MW ? Max(0, k) * 5 : 0                             ; шагающая поднята (верх уходит под юбку)
+        rs := RotBegin(L[1], -30 - lift, MW ? MW * (3 + 3 * k) : 0)
         Box(-3, 0, 6, 26, 3, skin)
         Box(-3.3, 9, 6.6, 18, 3, ARGB("FFFFFF"))
         Line(-3.1, 11, 3.1, 11, pinkL, 1.2)
@@ -5540,7 +5705,7 @@ Star4(x, y, r, col) {
 }
 
 ; наклейки с тянками: все png из папки tyans (можно докинуть свои картинки с прозрачностью);
-; в Настройках → «Вид» → «Какие тянки» можно убрать ненужных (Main/TyansOff - имена файлов через |)
+; на вкладке «Украшения» → «Какие тянки» можно убрать ненужных (Main/TyansOff - имена файлов через |)
 global TYANS_OFF := "|" IniRead(INI, "Main", "TyansOff", "") "|"
 global tyanPoolCache := 0
 
@@ -5647,13 +5812,15 @@ DrawTyanEntry(t, cx, cy, size, ang := 0, alpha := 1) {
 TyanUnder(x, y, w, h, seed) {
     if (Sea() != 5 || !Vis(y - 40, h + 60))
         return
-    n := 1 + (Rh(seed * 1.7) > 0.55)
+    np := TyanPool().Length
+    n := 1 + (np > 1 && Rh(seed * 1.7) > 0.55)
+    i1 := Floor(Rh(seed * 11.3) * 997)           ; вторая - всегда другая (раньше могли выпасть две одинаковые рядом)
     Loop n {                                     ; выглядывают из-за верхнего края (по половинке ширины на каждую)
         s := seed * 10 + A_Index
         size := 28 + Rh(s * 3.1) * 14
         cx := x + 190 + (A_Index - 1 + Rh(s * 7.7)) * (w - 214) / n   ; правее заголовка секции - не закрывают его
         cy := y - size * 0.22 + (Rh(s * 9.1) - 0.5) * 4
-        Tyan(Floor(Rh(s * 11.3) * 997), cx, cy, size, (Rh(s * 13.7) - 0.5) * 36)
+        Tyan((A_Index = 1) ? i1 : Mod(i1, np) + 1 + Floor(Rh(s * 11.3) * (np - 1)), cx, cy, size, (Rh(s * 13.7) - 0.5) * 36)
         if (Rh(s * 15.1) > 0.4)
             Heart(cx + size * 0.45, cy - size * 0.35, 3.2, ARGB(["F472B6", "F9A8D4", "E879F9"][Floor(Rh(s * 17.9) * 3) + 1], 235))
     }
@@ -5777,6 +5944,16 @@ UiMove(wParam, lParam, msg, hwnd) {
         }
         return 0
     }
+    if (CP.drag != "") {                           ; тянут кружок в окошке «Свой цвет»
+        if !GetKeyState("LButton", "P") {
+            CP.drag := ""
+            DllCall("ReleaseCapture")
+            return 0
+        }
+        MsgXY(lParam, &ux, &uy)
+        CPDragAt(ux, uy)
+        return 0
+    }
     if !mouseIn {
         mouseIn := true
         tme := Buffer(24, 0)
@@ -5819,6 +5996,12 @@ UiDown(wParam, lParam, msg, hwnd) {
             PostMessage 0xA1, 2, 0, , "ahk_id " hwnd   ; WM_NCLBUTTONDOWN, HTCAPTION
         return 0
     }
+    if (ht.id = "cp_sv" || ht.id = "cp_hue") {     ; «Свой цвет»: кружок прыгает под мышь и дальше тянется
+        CP.drag := SubStr(ht.id, 4)
+        DllCall("SetCapture", "Ptr", hwnd)
+        CPDragAt(ux, uy)
+        return 0
+    }
     if (ht.id = "grip" && !FULL) {
         pt := Buffer(8)
         DllCall("GetCursorPos", "Ptr", pt)
@@ -5838,6 +6021,12 @@ UiUp(wParam, lParam, msg, hwnd) {
         gripY := ""
         DllCall("ReleaseCapture")
         try IniWrite PANEL_H, INI, "Main", "PanelH"
+        Invalidate()
+        return 0
+    }
+    if (CP.drag != "") {
+        CP.drag := ""
+        DllCall("ReleaseCapture")
         Invalidate()
         return 0
     }
@@ -5896,6 +6085,8 @@ SetTab(i, *) {
     FFBlur()
     if (i = 4)                                    ; флаги могли поменять в Fishstrap - перечитать
         FF_LOADED := false
+    if (i = 2)                                    ; мини-плеер Spotify - сразу, не ждать секунду
+        SpotPoll()
     try IniWrite i, INI, "Main", "Tab"
     Invalidate()
 }
@@ -5982,8 +6173,126 @@ SetAccent(c, *) {
 RGB2CR(c) => (Integer("0x" SubStr(c, 5, 2)) << 16) | (Integer("0x" SubStr(c, 3, 2)) << 8) | Integer("0x" SubStr(c, 1, 2))
 CR2RGB(cr) => Format("{:02X}{:02X}{:02X}", cr & 0xFF, (cr >> 8) & 0xFF, (cr >> 16) & 0xFF)
 
-; свой цвет - стандартное окно выбора цвета Windows (внизу готовые варианты)
+; свой цвет - своё тёмное окошко поверх панели (с v79; раньше - белое окно выбора цвета Windows):
+; квадрат (насыщенность / яркость), полоска оттенка, готовые цвета, было/стало, цвет из буфера
+global CP := {h: 0, s: 0, v: 0, old: "", drag: ""}
 PickAccentCustom() {
+    CPLoad(ACCENT)
+    CP.old := ACCENT, CP.drag := ""
+    CancelCapture()
+    ShowModal("color")
+}
+CPLoad(c) {
+    hsv := RGB2HSV(c)
+    CP.h := hsv[1], CP.s := hsv[2], CP.v := hsv[3]
+}
+CPCol() => HSV2RGB(CP.h, CP.s, CP.v)
+CPSet(c, *) {
+    CPLoad(c)
+    Invalidate()
+}
+CPDone() {
+    c := CPCol()
+    CloseModal()
+    SetAccent(c)
+}
+CPPaste() {
+    if RegExMatch(A_Clipboard, "#?\b([0-9A-Fa-f]{6})\b", &m)
+        CPSet(StrUpper(m[1]))
+    else
+        Tip("В буфере нет цвета вида #8B5CF6")
+}
+; тянут кружок в квадрате или на полоске (UiDown / UiMove)
+CPDragAt(ux, uy) {
+    for ht in HITS
+        if (ht.id = "cp_" CP.drag) {
+            k := Min(1, Max(0, (ux - ht.x) / ht.w))
+            if (CP.drag = "sv")
+                CP.s := k, CP.v := 1 - Min(1, Max(0, (uy - ht.y) / ht.h))
+            else
+                CP.h := k * 359.9
+            Invalidate()
+            return
+        }
+}
+; h 0-360, s и v 0-1 -> RRGGBB
+HSV2RGB(h, s, v) {
+    h := Mod(h, 360), c := v * s, x := c * (1 - Abs(Mod(h / 60, 2) - 1)), m := v - c
+    t := [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Floor(h / 60) + 1]
+    return Format("{:02X}{:02X}{:02X}", Round((t[1] + m) * 255), Round((t[2] + m) * 255), Round((t[3] + m) * 255))
+}
+RGB2HSV(c) {
+    r := Integer("0x" SubStr(c, 1, 2)) / 255, gr := Integer("0x" SubStr(c, 3, 2)) / 255, bl := Integer("0x" SubStr(c, 5, 2)) / 255
+    mx := Max(r, gr, bl), d := mx - Min(r, gr, bl), h := 0
+    if (d > 0) {
+        if (mx = r)
+            h := 60 * Mod((gr - bl) / d + 6, 6)
+        else if (mx = gr)
+            h := 60 * ((bl - r) / d + 2)
+        else
+            h := 60 * ((r - gr) / d + 4)
+    }
+    return [h, mx ? d / mx : 0, mx]
+}
+; полоска всех оттенков (красный - жёлтый - зелёный - голубой - синий - розовый - красный)
+HueBar(x, y, w, h) {
+    path := RRPath(x, y, w, h, h / 2), br := 0, rc := Buffer(16), cols := Buffer(28), pos := Buffer(28)
+    NumPut("Float", x, "Float", y, "Float", w, "Float", h, rc)
+    DllCall("gdiplus\GdipCreateLineBrushFromRect", "Ptr", rc, "UInt", 0xFFFF0000, "UInt", 0xFFFF0000, "Int", 0, "Int", 3, "Ptr*", &br)
+    for i, c in ["FF0000", "FFFF00", "00FF00", "00FFFF", "0000FF", "FF00FF", "FF0000"]
+        NumPut("UInt", ARGB(c), cols, (i - 1) * 4), NumPut("Float", (i - 1) / 6, pos, (i - 1) * 4)
+    DllCall("gdiplus\GdipSetLinePresetBlend", "Ptr", br, "Ptr", cols, "Ptr", pos, "Int", 7)
+    DllCall("gdiplus\GdipFillPath", "Ptr", DG, "Ptr", br, "Ptr", path)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+}
+DrawColorModal() {
+    c := CPCol(), cl := MixColor(c, "FFFFFF", 0.45), hc := HSV2RGB(CP.h, 1, 1)
+    x := 20, w := UI_W - 40, h := 398, y := Round((UI_H - h) / 2)
+    Box(x, y, w, h, 18, ARGB("120D1A", 240))
+    GlassCard(x, y, w, h, 18, [ARGB(cl, 210), ARGB(c, 50), 1], 1.3)
+    Ellipse(x + 16, y + 16, 44, 44, ARGB(c, 50))                       ; шапка: кружок с новым цветом
+    Ellipse(x + 21, y + 21, 34, 34, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
+    Txt("Свой цвет", x + 68, y + 16, w - 84, 26, [ARGB("FFFFFF"), ARGB(cl), 0], 16, 1)
+    Txt("кнопки, подсветка и рамка панели", x + 68, y + 40, w - 84, 18, ARGB(TEXT3), 11)
+    ; квадрат: слева бледнее, справа ярче, книзу темнее
+    sx := x + 16, sy := y + 72, sw := w - 32, sh := 140
+    Box(sx, sy, sw, sh, 10, [ARGB("FFFFFF"), ARGB(hc), 0])
+    Box(sx, sy, sw, sh, 10, [ARGB("000000", 0), ARGB("000000"), 1], ARGB("FFFFFF", 40), 1)
+    AddHit(sx, sy, sw, sh, "cp_sv", () => 0, "Тяни: левее — бледнее, ниже — темнее")
+    px := sx + CP.s * sw, py := sy + (1 - CP.v) * sh
+    EllipseLine(px - 8.5, py - 8.5, 17, 17, ARGB("000000", 90), 2.5)
+    Ellipse(px - 7, py - 7, 14, 14, ARGB(c))
+    EllipseLine(px - 7, py - 7, 14, 14, ARGB("FFFFFF"), 2)
+    ; полоска оттенка
+    hy := sy + sh + 14, hh := 14
+    HueBar(sx, hy, sw, hh)
+    AddHit(sx - 6, hy - 7, sw + 12, hh + 14, "cp_hue", () => 0, "Тяни: какой цвет")
+    kx := sx + CP.h / 360 * sw, ky := hy + hh / 2
+    EllipseLine(kx - 10.5, ky - 10.5, 21, 21, ARGB("000000", 90), 2.5)
+    Ellipse(kx - 9, ky - 9, 18, 18, ARGB(hc))
+    EllipseLine(kx - 9, ky - 9, 18, 18, ARGB("FFFFFF"), 2.2)
+    ; готовые цвета
+    gy := hy + hh + 18, gap := (sw - 4 - 22) / (SWATCHES.Length - 1)
+    for j, sc in SWATCHES
+        Swatch("cpp" j, sx + 2 + (j - 1) * gap, gy, 22, sc, sc = c, CPSet.Bind(sc), "Взять этот цвет и подправить")
+    ; было / стало, код цвета, из буфера
+    ry := gy + 22 + 16
+    Box(sx, ry, 40, 30, 8, ARGB(CP.old), ARGB("FFFFFF", 50), 1)
+    AddHit(sx, ry, 40, 30, "cp_old", CPSet.Bind(CP.old), "Было — клик, чтобы вернуть")
+    Box(sx + 44, ry, 40, 30, 8, ARGB(c), ARGB("FFFFFF", 90), 1.2)
+    Txt("#" c, sx + 94, ry, 110, 30, ARGB(TEXT1), 12.5, 1, 0, "Consolas")
+    Btn("cphex", sx + sw - 112, ry, 112, 30, "Из буфера", () => CPPaste(), "Вставить скопированный цвет вида #8B5CF6")
+    by := ry + 30 + 18, bw := (w - 32 - 8) / 2
+    Btn("cpno", x + 16, by, bw, 38, "Отмена", () => CloseModal(), "Оставить как было (Esc)")
+    global ACCENT, ACC_HI, ON_ACC                  ; «Готово» - уже новым цветом (на время одной кнопки)
+    sa := ACCENT, sh2 := ACC_HI, so := ON_ACC, ACCENT := c, ACC_HI := MixColor(c, "FFFFFF", 0.2), ON_ACC := OnAccFor(c)
+    Btn("cpok", x + 16 + bw + 8, by, bw, 38, "Готово", () => CPDone(), "Поставить этот цвет (Enter)", "primary")
+    ACCENT := sa, ACC_HI := sh2, ON_ACC := so
+}
+
+; окно выбора цвета Windows: init - RRGGBB; вернёт выбранный RRGGBB или "" (отмена). С v79 не используется
+ChooseColorDlg(init) {
     static cust := 0
     CancelCapture()
     if !cust {
@@ -5995,11 +6304,10 @@ PickAccentCustom() {
     cc := Buffer(9 * A_PtrSize, 0)               ; CHOOSECOLORW
     NumPut("UInt", cc.Size, cc, 0)
     NumPut("Ptr", g.Hwnd, cc, A_PtrSize)
-    NumPut("UInt", RGB2CR(ACCENT), cc, 3 * A_PtrSize)
+    NumPut("UInt", RGB2CR(init), cc, 3 * A_PtrSize)
     NumPut("Ptr", cust.Ptr, cc, 4 * A_PtrSize)
     NumPut("UInt", 0x3, cc, 5 * A_PtrSize)       ; CC_RGBINIT | CC_FULLOPEN
-    if DllCall("comdlg32\ChooseColorW", "Ptr", cc)
-        SetAccent(CR2RGB(NumGet(cc, 3 * A_PtrSize, "UInt")))
+    return DllCall("comdlg32\ChooseColorW", "Ptr", cc) ? CR2RGB(NumGet(cc, 3 * A_PtrSize, "UInt")) : ""
 }
 
 PickBg() {
@@ -6848,7 +7156,7 @@ UpdBanner(title, text, btnText, btnFn := 0, later := false) {
     ug.AddText("w" IW " Center", title)
     ug.SetFont(FS(9) " norm cB3ABC6")
     updText := ug.AddText("w" IW " Center y+" P(4) " r" Max(2, StrSplit(text, "`n").Length), text)
-    ug.SetFont(FS(10) " bold cFFFFFF")
+    ug.SetFont(FS(10) " bold c" ON_ACC)
     updBtn := ug.AddText("w" IW " h" P(32) " y+" P(10) " Center 0x200 +E0x80000 Background" ACCENT, btnText)
     updBtn.OnEvent("Click", btnFn ? btnFn : CloseUpdBanner)
     if later {
@@ -7031,6 +7339,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [79, "Новая вкладка «Украшения»: тянки и времена года на панели, темы плашек, «Живая панель», фигурка и всё, что падает в Roblox, — теперь там, а не в Настройках. «Свой цвет» (кружок с плюсом в Оформлении) — теперь своя тёмная палитра вместо белого окна Windows. На светлых цветах (белый, жёлтый) текст и значки на кнопках сами становятся тёмными; тянки над карточкой больше не бывают двумя одинаковыми. Тянка-фигурка в игре ходит нормально: ножки по очереди приподнимаются, а не перекрещиваются; сердечки вылетают над ушком, а не на бантик. В «Мониторе» сверху — мини-плеер Spotify: видно, какая песня играет, кнопки пауза/назад/вперёд и «Открыть», пока играет — пляшут столбики"],
     [78, "Исправлена ошибка у пломбира (вылетала при таянии); свечение улыбающейся тыквы стало мягким"],
     [77, "Снеговик не ходит: у него иногда падает морковка (и он делает рот «о»), а тыква улыбается и разгорается, пока улыбается"],
     [76, "Пломбир больше не ходит и не прыгает — стоит и потихоньку подтаивает: оседает, капает, внизу лужица, потом снова как новый"],
@@ -7148,6 +7457,8 @@ DrawModal() {
         DrawKeyOffModal()
     else if (MODAL = "news")
         DrawNews()
+    else if (MODAL = "color")
+        DrawColorModal()
     else
         DrawWelcome()
 }
@@ -7161,7 +7472,7 @@ DrawWelcome() {
         Tyan(pg * 2 + 1, x + w - 34, y + 4, 62, 12)
     Ellipse(cx - 38, y + 26, 76, 76, ARGB(ACCENT, 45))
     Ellipse(cx - 30, y + 34, 60, 60, [ARGB(ACC_HI), ARGB(ACCENT), 2])
-    Icon(p[1], cx - 30, y + 34, 60, 60, ARGB("FFFFFF"), 21)
+    Icon(p[1], cx - 30, y + 34, 60, 60, ARGB(ON_ACC), 21)
     Txt(p[2], x + 12, y + 112, w - 24, 32, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 17, 1, 1)
     TxtWrap(p[3], x + 24, y + 152, w - 48, 110, ARGB(TEXT2), 12, 0, 1)
     dw := n * 18 - 8, dx := cx - dw / 2               ; точки страниц
@@ -7190,14 +7501,14 @@ DrawNews() {
     Box(x, y, w, h, 18, ARGB("120D1A", 240))
     GlassCard(x, y, w, h, 18, [ARGB(ACC_L, 210), ARGB(ACCENT, 50), 1], 1.3)
     Ellipse(x + 18, y + 18, 40, 40, [ARGB(ACC_HI), ARGB(ACCENT), 2])
-    Icon(0xE734, x + 18, y + 18, 40, 40, ARGB("FFFFFF"), 14)
+    Icon(0xE734, x + 18, y + 18, 40, 40, ARGB(ON_ACC), 14)
     Txt("Что нового", x + 68, y + 16, w - 80, 26, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 16, 1)
     Txt("PomiTrap · версия " APP_VER, x + 68, y + 40, w - 80, 18, ARGB(TEXT3), 11)
     ry := y + 76
     for i, it in items {
         top := (i = 1)
         Box(x + 16, ry + 1, 40, 19, 9.5, top ? [ARGB(ACC_HI), ARGB(ACCENT), 1] : ARGB("FFFFFF", 16), top ? 0 : ARGB("FFFFFF", 30), 1)
-        Txt("v" it[1][1], x + 16, ry + 1, 40, 19, ARGB(top ? "FFFFFF" : TEXT2), 10, 1, 1)
+        Txt("v" it[1][1], x + 16, ry + 1, 40, 19, ARGB(top ? ON_ACC : TEXT2), 10, 1, 1)
         TxtWrap(it[1][2], x + 66, ry, tw, it[2] + 4, ARGB(top ? TEXT1 : TEXT2), 11.5)
         ry += it[2] + 14
     }
@@ -7216,7 +7527,7 @@ DrawUpdModal() {
         Tyan(7, x + w - 34, y + 4, 62, 12)
     Ellipse(cx - 36, y + 22, 72, 72, ARGB(ACCENT, 45))
     Ellipse(cx - 28, y + 30, 56, 56, [ARGB(ACC_HI), ARGB(ACCENT), 2])
-    Icon(0xE896, cx - 28, y + 30, 56, 56, ARGB("FFFFFF"), 20)
+    Icon(0xE896, cx - 28, y + 30, 56, 56, ARGB(ON_ACC), 20)
     Txt("Вышла версия " nv, x + 12, y + 100, w - 24, 30, [ARGB("FFFFFF"), ARGB(ACC_L), 0], 17, 1, 1)
     TxtWrap("Старая версия больше не работает. Обнови — это пара секунд: бинды, ключ и настройки останутся."
         , x + 24, y + 134, w - 48, 44, ARGB(TEXT2), 11.5, 0, 1)
