@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 83 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 84 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1291,8 +1291,8 @@ if (SEASON < 0 || SEASON > 5)
 global partsSea := -1                                            ; для какого сезона сейчас частицы
 global TYAN_SEED := Random(1, 99999)                             ; раскладка тянок: новая при каждом запуске и по клику на "Тянки"
 global PIN := (IniRead(INI, "Main", "Pin", 0) = "1")             ; поверх всех окон
-global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги, 5 шрифт, 6 украшения
-if (curTab < 1 || curTab > 6)
+global curTab := IniInt("Main", "Tab", 1)                        ; 1 бинды, 2 монитор, 3 настройки, 4 флаги, 5 шрифт, 6 украшения, 7 главная
+if (curTab < 1 || curTab > 7)
     curTab := 1
 global PANEL_H := IniInt("Main", "PanelH", 690)                  ; высота панели (тянется за уголок)
 
@@ -1315,13 +1315,13 @@ global DG := 0                                ; на чём сейчас рис�
 global uiReady := false, frameOn := false, lastFrame := 0
 global baseDirty := true, animBusy := false, needSurface := false, needBg := false
 global HITS := [], HITS_NEW := [], inContent := false, scrollNow := 0, contentH := 0
-global scrollTo := [0, 0, 0, 0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
+global scrollTo := [0, 0, 0, 0, 0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
 global mouseIn := false, mouseX := 0, mouseY := 0, hoverId := "", hoverHint := "", pressId := ""
 global gripY := "", gripH0 := 0
 ; поиск (строка под названием): строка запроса, выбранный результат, куда прыгнуть после смены вкладки;
 ; где что нарисовано на каждой вкладке (для прыжка): CTRLR - кнопки по id, ANCH - разделы и карточки
 global searchOpen := false, searchQ := "", searchSel := 1, searchJump := 0
-global CTRLR := [Map(), Map(), Map(), Map(), Map(), Map()], ANCH := [Map(), Map(), Map(), Map(), Map(), Map()], rTab := 1, secOpen := ""
+global CTRLR := [Map(), Map(), Map(), Map(), Map(), Map(), Map()], ANCH := [Map(), Map(), Map(), Map(), Map(), Map(), Map()], rTab := 1, secOpen := ""
 global hlT := 0, hlTab := 0, hlRect := 0, HL_MS := 2000
 global rbRunning := 0
 ; встроенный плеер Spotify во вкладке «Монитор» (см. MusicCard): что играет, обложка, плейлист и его треки, вход в аккаунт
@@ -1844,7 +1844,7 @@ EnsureFrame() {
 
 ; анимации, которые идут сами (снег, пульс кнопки, идущий спам/клик)
 ; пока активен Roblox, а панель не закреплена поверх - её не видно, кадры не рисуем (StatTick запустит снова)
-LiveFx() => (Sea() || MASTER || spamming || clicking || LIVELY || (SPOT.play && curTab = 2)) &&(PIN || !WinActive("ahk_exe " RB_EXE))
+LiveFx() => (Sea() || MASTER || spamming || clicking || LIVELY) &&(PIN || !WinActive("ahk_exe " RB_EXE))
 
 FxActive() {
     if (hlT && A_TickCount - hlT < HL_MS)         ; подсветка найденного поиском
@@ -1958,7 +1958,7 @@ RenderBase() {
     inContent := true
     y0 := VIEW_Y + 16                            ; запас сверху: украшения первой карточки (наклейка, шапка снега) не обрезаются
     yEnd := (tab = 1) ? DrawBinds(y0) : (tab = 2) ? DrawMonitor(y0) : (tab = 4) ? DrawFlags(y0) : (tab = 5) ? DrawFonts(y0)
-        : (tab = 6) ? DrawDecor(y0) : DrawSettings(y0)
+        : (tab = 6) ? DrawDecor(y0) : (tab = 7) ? DrawHome(y0) : DrawSettings(y0)
     inContent := false
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     if (secOpen != "" && ANCH[tab].Has(secOpen))      ; последний раздел - до конца вкладки
@@ -2111,15 +2111,18 @@ DrawTabs() {
     ; 6 вкладок; номера по порядку появления (4 - "Флаги", 5 - "Шрифт", 6 - "Оформление", до v80 "Украшения"), на экране "Настройки" - последней.
     ; Ширина - по длине названия (поровну не влезает "Настройки"), остаток делится поровну.
     ; С 6-й вкладкой значки в полосе не влезают (344 ед.) - только названия; значки остались в поиске (TAB_ICONS).
-    order := [1, 2, 4, 5, 6, 3]
-    tabs := ["Бинды", "Монитор", "Настройки", "Флаги", "Шрифт", "Оформление"]
+    ; 7 - "Главная" (15 дек: запуск Roblox и музыка) - первой в полосе; с 7 вкладками шрифт 10, а не 10.5
+    static TAB_FS := 10
+    order := [7, 1, 2, 4, 5, 6, 3]
+    tabs := ["Бинды", "Монитор", "Настройки", "Флаги", "Шрифт", "Оформление", "Главная"]
     hints := ["Кнопки, комбо, спам и автокликер", "Что сейчас происходит: скорость, график, счётчики"
-        , "Размер, клавиши, плашки, фон, обновления", "FastFlags (как в Fishstrap) и запуск Roblox с ними"
+        , "Размер, клавиши, плашки, фон, обновления", "FastFlags (как в Fishstrap): графика и свои флаги"
         , "Шрифт для всего текста в Roblox — как у Minecraft, Starborn и других"
-        , "Цвет панели, тянки и снег на ней, темы плашек, фигурка и визуалы в Roblox"]
+        , "Цвет панели, тянки и снег на ней, темы плашек, фигурка и визуалы в Roblox"
+        , "Запуск Roblox"]
     need := [], sum := 0
     for k, i in order
-        need.Push(TxtW(tabs[i], 10.5) + 8), sum += need[k]   ; не жирным - иначе вкладки не влезают
+        need.Push(TxtW(tabs[i], TAB_FS) + 8), sum += need[k]   ; не жирным - иначе вкладки не влезают
     extra := (w - sum) / order.Length, tx := [], acc := 0, pos := 1   ; не влезает - все чуть уже, но в полосе
     for k, i in order {
         tx.Push([acc, need[k] + extra]), acc += need[k] + extra
@@ -2130,7 +2133,7 @@ DrawTabs() {
     for k, i in order {
         t := tabs[i], id := "tab" i, hv := HoverT(id), act := (curTab = i)
         col := act ? ARGB("FFFFFF") : MixARGB(ARGB(TEXT2), ARGB(TEXT1), hv)
-        Txt(t, x + tx[k][1] - 2, y, tx[k][2] + 4, h, col, 10.5, 0, 1)
+        Txt(t, x + tx[k][1] - 2, y, tx[k][2] + 4, h, col, TAB_FS, 0, 1)
         AddHit(x + tx[k][1], y, tx[k][2], h, id, SetTab.Bind(i), hints[i])
     }
 }
@@ -2346,7 +2349,6 @@ ClickCard(y) {
 ; ---------- вкладка "Монитор" ----------
 DrawMonitor(y) {
     x := 14, w := CNT_W, tw := (w - 16) / 3
-    y := MusicCard(x, y, w) + 10
     Anchor("mon", y, 78), Anchor("graph", y + 88, 170), Anchor("stats", y + 268, 330)
     Tile(x, y, tw, 78, "Спам", histSpam[histSpam.Length], "/с", ACCENT)
     Tile(x + tw + 8, y, tw, 78, "Клики", histClick[histClick.Length], "/с", PINK)
@@ -2647,7 +2649,7 @@ SpCmd(name) {                                       ; playpause / skip-back / sk
 
 SpPollUi() {
     SpPoll()
-    if (uiReady && curTab = 2)
+    if (uiReady && curTab = 7)                    ; плеер - на «Главной»
         Invalidate()
 }
 
@@ -3102,9 +3104,7 @@ StatTick() {
     static n := 0
     if (Mod(++n, 60) = 0)                         ; раз в минуту - в ini (и при выходе), чтобы не потерять
         SaveStats()
-    shown := (curTab = 2 && uiReady && PanelShown())
-    if (SP.pid && (shown || SPOT.loginMode))       ; плеер Spotify: что играет, вошёл ли
-        SpPoll()
+    shown := ((curTab = 2 || curTab = 7) && uiReady && PanelShown())   ; «Монитор» - счётчики, «Главная» - запущен ли Roblox
     if shown
         Invalidate()
 }
@@ -3366,7 +3366,7 @@ DrawDecor(y) {
     Txt("справа от хотбара", x + 150, ry + 8, w - 166, 18, ARGB(TEXT3), 10.5, 0, 2)
     Seg("mascot", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
         , [6, 1, 2, 3, 5, 4][MASCOT + 1], (j) => SetMascot([1, 2, 3, 5, 4, 0][j])
-        , "Белый котик с клавой и мышкой в Roblox внизу справа — рядом с «Summon Sea Beast» в Blox Fruits; жмёшь клавишу — стучит лапкой, кликаешь — кликает мышкой; при комбо подпрыгивает", 0, 10.5)
+        , "Белый котик с клавой и мышкой в Roblox внизу справа — рядом с «Summon Sea Beast» в Blox Fruits; жмёшь клавишу — хлопает лапой по клаве, кликаешь — по мышке; при комбо подпрыгивает", 0, 10.5)
     ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
@@ -3519,8 +3519,6 @@ DrawOverlay() {
         }
         DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
     }
-    if (curTab = 2 && SPOT.play && IsObject(SPOT_EQ))
-        MusicEq(t)
     if (hlT && hlTab = curTab && IsObject(hlRect) && (el := A_TickCount - hlT) < HL_MS) {   ; найденное поиском мигает
         a := (1 - el / HL_MS) ** 0.7 * (0.6 + 0.4 * Cos(el / 650 * 6.2832))
         st := 0
@@ -3713,7 +3711,7 @@ SearchIdx() {
     static idx := 0
     if idx
         return idx
-    B1 := "Бинды", MN := "Монитор", ST := "Настройки › "
+    B1 := "Бинды", MN := "Монитор", ST := "Настройки › ", HM := "Главная"
     idx := [
         SItem("Профили биндов", "профиль 1 2 3 набор фрукт переименовать", 1, "", "prof", B1),
         SItem("Комбо 1", "боковушка скилл кнопка запуска z x", 1, "card:m1", "", B1),
@@ -3728,9 +3726,6 @@ SearchIdx() {
         SItem("Кликов в секунду", "автокликер скорость cps", 1, "card:c", "cps", B1 " › Автокликер"),
         SItem("Режим автоклика", "автокликер держать вкл выкл", 1, "card:c", "cm", B1 " › Автокликер"),
         SItem("Чем кликать", "автокликер левая правая кнопка мыши лкм пкм", 1, "card:c", "cb", B1 " › Автокликер"),
-        SItem("Музыка · Spotify", "спотифай spotify музыка песня плеер трек пауза следующая плейлист альбом", 2, "music", "", MN),
-        SItem("Вставить плейлист Spotify", "ссылка плейлист альбом спотифай музыка", 2, "music", "mlink", MN " › Музыка"),
-        SItem("Войти в Spotify", "аккаунт вход логин спотифай", 2, "music", "macc", MN " › Музыка"),
         SItem("Скорость сейчас", "спам клики комбо в секунду", 2, "mon", "", MN),
         SItem("График за минуту", "активность", 2, "graph", "", MN),
         SItem("Счётчики и время работы", "статистика всего нажатий roblox запущен анти-афк", 2, "stats", "", MN),
@@ -3775,8 +3770,8 @@ SearchIdx() {
         SItem("Знакомство", "обучение как пользоваться помощь", 3, "О POMITRAP", "tour", ST "О PomiTrap"),
         SItem("Проверить обновления", "обновить новая версия", 3, "О POMITRAP", "upd", ST "О PomiTrap"),
         SItem("Ключ и лицензия", "ключ доступ проба купить версия", 3, "О POMITRAP", "", ST "О PomiTrap"),
-        SItem("Играть (запустить Roblox)", "запуск старт роблокс blox fruits флаги", 4, "ЗАПУСК ROBLOX", "ffplay", "Флаги"),
-        SItem("Запуск через Fishstrap / Bloxstrap", "лаунчер фиштрап блокстрап corestrap корстрап roblox", 4, "ЗАПУСК ROBLOX", "ffvia", "Флаги"),
+        SItem("Играть (запустить Roblox)", "запуск старт роблокс blox fruits флаги", 7, "ЗАПУСК ROBLOX", "ffplay", "Главная"),
+        SItem("Запуск через Fishstrap / Bloxstrap", "лаунчер фиштрап блокстрап corestrap корстрап roblox", 7, "ЗАПУСК ROBLOX", "ffvia", "Главная"),
         SItem("Рендер", "vulkan directx opengl d3d11 вулкан графика", 4, "ГРАФИКА", "ffg_rend", "Флаги › Графика"),
         SItem("Сглаживание", "msaa края лесенка fps графика", 4, "ГРАФИКА", "ffg_msaa", "Флаги › Графика"),
         SItem("Текстуры", "качество текстур лаги память графика", 4, "ГРАФИКА", "ffg_tex", "Флаги › Графика"),
@@ -3912,7 +3907,7 @@ DrawSearch() {
         ry := y + 4 + (i - 1) * rh, id := "sr" i, hv := HoverT(id), sel := (i = searchSel)
         if (sel || hv > 0.01)
             Box(x + 4, ry, w - 8, rh, 9, ARGB(ACCENT, sel ? 70 : 30 * hv), sel ? ARGB(ACC_L, 120) : 0, 1)
-        Icon([0xE765, 0xE9D9, 0xE713, 0xE7C1, 0xE8D2, 0xE790][it.tab], x + 10, ry, 26, rh, ARGB(sel ? ACC_L : TEXT2), 11)
+        Icon([0xE765, 0xE9D9, 0xE713, 0xE7C1, 0xE8D2, 0xE790, 0xE80F][it.tab], x + 10, ry, 26, rh, ARGB(sel ? ACC_L : TEXT2), 11)
         Txt(it.label, x + 42, ry + 3, w - 54, 19, ARGB(TEXT1), 12.5, 1)
         Txt(it.where, x + 42, ry + 21, w - 54, 15, ARGB(TEXT3), 10.5)
         AddHit(x + 4, ry, w - 8, rh, id, SearchGo.Bind(it), "Перейти · Enter")
@@ -5135,6 +5130,12 @@ FFToggleEditor() {
 }
 
 ; вкладка "Шрифт": свой шрифт на весь текст Roblox (как мод шрифта у Fishstrap; код - у FnApply)
+; ---------- вкладка "Главная" (15 дек): запуск Roblox (из «Флагов»); музыку (MusicCard) 15 дек убрали по просьбе ----------
+DrawHome(y) {
+    x := 14, w := CNT_W
+    return LaunchCard(x, y, w)
+}
+
 DrawFonts(y) {
     x := 14, w := CNT_W
     y := Section("ТЕКСТ В ИГРЕ", y)
@@ -5186,17 +5187,16 @@ DrawFonts(y) {
     return y + 36
 }
 
-DrawFlags(y) {
+; --- играть: «Через», «Куда зайти», «Играть» (до 15 дек - вверху «Флагов», теперь на «Главной») ---
+LaunchCard(x, y, w) {
     if !FF_LOADED
         FFLoad()
-    x := 14, w := CNT_W, L := FFCur()
-
-    ; --- играть ---
+    L := FFCur()
     pc := (FF_PLACE = 3) ? 40 : 0
-    ch := 44 + 44 + pc + 56
+    ch := 44 + 44 + pc + 4
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 29)
-    Anchor("ЗАПУСК ROBLOX", y, ch)
+    Anchor("ЗАПУСК ROBLOX", y, ch + 10 + 66)
     ry := y + 2
     av := FFAvail(), names := [], cur := 0
     for i, a in av
@@ -5217,10 +5217,34 @@ DrawFlags(y) {
             , "roblox.com/games/ЭТО_ЧИСЛО/… · клик — вписать")
         ry += 40
     }
+    return PlayBig(x, y + ch + 10, w, L)
+}
+
+; большая кнопка «Играть» - копия кнопки «Трап включён» (DrawMaster): карточка, светящийся шар, две строки (15 дек)
+PlayBig(x, y, w, L) {
+    h := 66, hv := HoverT("ffplay")
     restart := ffRestartT && (A_TickCount - ffRestartT < 4000)
-    Btn("ffplay", x + 14, ry + 4, w - 28, 42, restart ? "Перезапустить Roblox" : "Играть"
-        , () => FFPlay(), "Запустить Roblox с этими настройками" ((L.exe != "") ? " (через " FFNm(L.name) ")" : ""), "primary")
-    y += ch + 18
+    GlassCard(x, y, w, h, 16, ARGB(ACCENT, 150 + 70 * hv), 1.2)
+    TyanUnder(x + 80, y, w - 80, h, 41)                ; не на шаре-кнопке
+    ox := x + 12, oy := y + 11, d := 44
+    Ellipse(ox - 5, oy - 5, d + 10, d + 10, ARGB(ACCENT, 55 + 30 * hv))
+    Ellipse(ox, oy, d, d, [ARGB(ACC_HI), ARGB(ACCENT), 2])
+    EllipseLine(ox, oy, d, d, ARGB(ACC_L, 220), 1.2)
+    Ellipse(ox + 9, oy + 4, d - 18, d / 2 - 6, ARGB("FFFFFF", 40))   ; блик
+    Icon(0xE768, ox + 1, oy + 1, d, d, ARGB(ON_ACC), 17)
+    place := (FF_PLACE = 2) ? "Blox Fruits" : (FF_PLACE = 3) ? "игра " (FF_PID != "" ? FF_PID : "по id") : "меню Roblox"
+    Txt(restart ? "Перезапустить Roblox" : "Играть", x + 68, y + 8, w - 80, 24, ARGB(TEXT1), 15.5, 1)
+    Txt(rbRunning ? "Roblox уже запущен" : "через " FFNm(L.name) " · " place, x + 68, y + 32, w - 80, 18, ARGB(ACC_L), 11.5)
+    AddHit(x, y, w, h, "ffplay", () => FFPlay()
+        , "Запустить Roblox с этими настройками" ((L.exe != "") ? " (через " FFNm(L.name) ")" : ""))
+    Decor(x, y, w, 41)
+    return y + h
+}
+
+DrawFlags(y) {
+    if !FF_LOADED
+        FFLoad()
+    x := 14, w := CNT_W
 
     ; --- графика: как страница Fast Flags в Fishstrap ---
     y := Section("ГРАФИКА", y)
@@ -5687,38 +5711,39 @@ OvMascot(t, w, h) {
     S := mh / 100
     ; хотбар Blox Fruits - по центру снизу, «Summon Sea Beast» - 7-й слот (кончается ~w/2+225);
     ; справа - панель скиллов (~210 пикс.): встаём между ними (+43 пикс. на 1440p - как попросили в v58)
-    cx := Min(w / 2 + 225 + 75 + 43 * h / 1440, w - 210 - 50 * S)
-    cx := Max(cx, w / 2 + 225 + 48 * S)              ; клава слева и мышка справа - на хотбар и скиллы не заходят
+    cx := Min(w / 2 + 225 + 75 + 43 * h / 1440, w - 210 - 55 * S)
+    cx := Max(cx, w / 2 + 225 + 55 * S)              ; стол с клавой и мышкой - на хотбар и скиллы не заходят
     CatPoll(t)                                       ; твои клики ЛКМ/ПКМ
     MascotFig(t, cx, h, S)
 }
 
-; котик целиком: тело и голова, потом клава с мышкой (стоят на полу - при прыжке не подлетают), потом лапки поверх клавы
+; котик (v84 - плоский, как наклейка): лежит за столом, на столе клава и мышка. Жмёшь клавишу - левая лапа хлопает
+; по клаве, кликаешь - правая хлопает по мышке; в покое лапы подняты. Сначала стол с клавой и мышкой стоят на месте,
+; котик (тело и голова) и лапы при комбо подпрыгивают. (v82-v83 - объёмный котик, в macros.ahk.bak-before-flatcat)
 MascotFig(t, cx, base, S) {
     hop := 0
     if (OV.hop && (el := t - OV.hop) >= 0 && el < 450)
-        hop := Sin(3.14159 * el / 450) * 14
+        hop := Sin(3.14159 * el / 450) * 12
     cs := CatState(t)
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
-    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", base - 4, "Int", 0)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", base - 2, "Int", 0)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", S, "Float", S, "Int", 0)
-    Ellipse(-36, -4, 84, 8, ARGB("000000", 70))                       ; тень под клавой и мышкой
     switch MASCOT {                                  ; что вокруг - по вайбу (за котиком, не по мордочке)
         case 1:                                      ; сердечки над ушком
             Loop 3 {
                 ph := Mod(t / 2600 + A_Index / 3, 1), a := Sin(ph * 3.14159)
-                Heart(26 + A_Index * 4 + Sin(t / 500 + A_Index) * 4, -100 - ph * 44, 3.2 + A_Index * 0.4
+                Heart(28 + A_Index * 4 + Sin(t / 500 + A_Index) * 4, -96 - ph * 44, 3.2 + A_Index * 0.4
                     , ARGB(["F472B6", "F9A8D4", "E879F9"][A_Index], 220 * a))
             }
         case 2:                                      ; снежок
             Loop 7 {
                 ph := Mod(t / (2600 + A_Index * 350) + A_Index * 0.37, 1), a := Sin(ph * 3.14159)
-                Ellipse(Sin(A_Index * 12.3) * 40 + Sin(t / 800 + A_Index) * 4 - 1.3, -125 + ph * 120, 2.6, 2.6, ARGB("FFFFFF", 230 * a))
+                Ellipse(Sin(A_Index * 12.3) * 46 + Sin(t / 800 + A_Index) * 4 - 1.3, -125 + ph * 95, 2.6, 2.6, ARGB("FFFFFF", 230 * a))
             }
         case 3:                                      ; лепестки сакуры
             Loop 6 {
                 ph := Mod(t / (3000 + A_Index * 420) + A_Index * 0.29, 1), a := Sin(ph * 3.14159)
-                px := Sin(A_Index * 7.1) * 30 + ph * 22 + Sin(t / 600 + A_Index) * 5, py := -115 + ph * 110
+                px := Sin(A_Index * 7.1) * 36 + ph * 22 + Sin(t / 600 + A_Index) * 5, py := -115 + ph * 85
                 rs := RotBegin(px, py, t / 6 + A_Index * 60, 0.5 + 0.5 * Abs(Cos(t / 400 + A_Index)))
                 Ellipse(-2.6, -1.5, 5.2, 3, ARGB(["FBCFE8", "F9A8D4", "F472B6"][Mod(A_Index, 3) + 1], 230 * a))
                 RotEnd(rs)
@@ -5726,21 +5751,21 @@ MascotFig(t, cx, base, S) {
         case 4:                                      ; осенние листья
             Loop 5 {
                 ph := Mod(t / (3400 + A_Index * 460) + A_Index * 0.23, 1), a := Sin(ph * 3.14159)
-                Leaf(Sin(A_Index * 5.9) * 34 + Sin(t / 700 + A_Index) * 7, -120 + ph * 115, 3.4
+                Leaf(Sin(A_Index * 5.9) * 40 + Sin(t / 700 + A_Index) * 7, -120 + ph * 90, 3.4
                     , t / 9 + A_Index * 70, ["F97316", "EA580C", "FBBF24", "DC2626", "D97706"][A_Index], 0.5 + 0.5 * Abs(Cos(t / 500 + A_Index)), a)
             }
         case 5:                                      ; солнечные блёстки
             Loop 5 {
                 ph := Mod(t / (2200 + A_Index * 500) + A_Index * 0.31, 1), a := Sin(ph * 3.14159)
-                Star4(Sin(A_Index * 5.3) * 34 + Sin(t / 700 + A_Index) * 5, -60 - ph * 60, 2.2 + Mod(A_Index, 2) * 0.8
+                Star4(Sin(A_Index * 5.3) * 42 + Sin(t / 700 + A_Index) * 5, -60 - ph * 55, 2.2 + Mod(A_Index, 2) * 0.8
                     , ARGB(["FDE047", "FFFFFF", "FBBF24"][Mod(A_Index, 3) + 1], 230 * a))
             }
     }
-    br := 1 + 0.02 * Sin(t / 520)                                      ; «дышит»
-    gs := CatXf(t, hop, br)
+    br := 1 + 0.015 * Sin(t / 520)                                    ; «дышит»
+    gs := CatXf(t, hop - Max(cs.dl, cs.dr) * 1.5, br)                 ; хлопнул - чуть подался вперёд
     MascotCat(t, 1, cs)
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", gs)
-    MascotDesk(t, cs, hop)
+    MascotDesk(t, cs)
     gs := CatXf(t, hop, br)
     MascotCat(t, 2, cs)
     DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", gs)
@@ -5761,12 +5786,36 @@ MascotBlink(t, period, dur) => Mod(t, period) < dur
 ; цвет подсветки клавы и мышки по вайбу
 CatGlow() => ["C084FC", "7DD3FC", "F9A8D4", "FB923C", "FBBF24"][Max(1, Min(5, MASCOT))]
 
-; v83: котик сам ничего не делает - только отвечает на твои нажатия (так попросили):
-; нажал клавишу - стукнул лапкой по клаве (лапки по очереди, клавиша загорается), автоповтор не считается;
-; кликнул ЛКМ/ПКМ - правая лапка на мышке и жмёт ту же кнопку, через 1,6 с после последнего клика возвращается.
-; Нажатия, которые шлёт сам PomiTrap (спам, комбо), не считаются - InputHook с I (только SendLevel 0 игнорируется).
-global CATIN := {kn: 0, kt: -99999, lt: -99999, lx0: -9, lx: -9, rt: -99999, rx0: 9, rx: 9
-    , mt: -99999, mb: 1, ml: false, mr: false, mk: 0, last: 0, held: Map()}
+; плоский стиль: заливка и тёмная обводка
+global CAT_OL := 0xFF2B2238
+FlatEll(x, y, w, h, fill, lw := 2.2) {
+    Ellipse(x, y, w, h, fill)
+    EllipseLine(x, y, w, h, CAT_OL, lw)
+}
+FlatBox(x, y, w, h, r, fill, lw := 2.2) => Box(x, y, w, h, r, fill, CAT_OL, lw)
+FlatPoly(pts, fill, lw := 2.2, smooth := false) {
+    if fill {
+        if smooth
+            FillCurve(pts, fill)
+        else
+            FillPoly(pts, fill)
+    }
+    buf := Buffer(8 * pts.Length), pen := 0
+    for i, pt in pts
+        NumPut("Float", pt[1], "Float", pt[2], buf, (i - 1) * 8)
+    DllCall("gdiplus\GdipCreatePen1", "UInt", CAT_OL, "Float", lw, "Int", 0, "Ptr*", &pen)
+    DllCall("gdiplus\GdipSetPenLineJoin", "Ptr", pen, "Int", 2)
+    if smooth
+        DllCall("gdiplus\GdipDrawClosedCurve2", "Ptr", DG, "Ptr", pen, "Ptr", buf, "Int", pts.Length, "Float", 0.35)
+    else
+        DllCall("gdiplus\GdipDrawPolygon", "Ptr", DG, "Ptr", pen, "Ptr", buf, "Int", pts.Length)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+
+; v83+: котик сам ничего не делает - только отвечает на твои нажатия (так попросили):
+; нажал клавишу (или держишь) - левая лапа на клаве; кликнул/держишь ЛКМ или ПКМ - правая лапа на мышке.
+; Нажатия, которые шлёт сам PomiTrap (спам, комбо), не считаются - InputHook с I (SendLevel 0 игнорируется).
+global CATIN := {kn: 0, kt: -99999, mt: -99999, mb: 1, ml: false, mr: false, dl: 0, dr: 0, last: 0, held: Map()}
 CatHookStart() {
     static ih := 0
     if ih
@@ -5779,206 +5828,170 @@ CatHookStart() {
 }
 CatKeyDown(ih, vk, sc) {
     tk := A_TickCount, c := CATIN
-    held := c.held.Has(sc) && tk - c.held[sc] < 600     ; автоповтор (держит клавишу) - не стучит
+    rep := c.held.Has(sc) && tk - c.held[sc] < 600      ; автоповтор (держит клавишу) - лапа просто остаётся на клаве
     c.held[sc] := tk
-    if held
-        return
-    c.kn += 1, c.kt := tk, j := Sin(c.kn * 12.9898) * 4.5   ; по какой клавише попадёт
-    if (Mod(c.kn, 2) && c.mk < 0.5)                    ; правая на мышке - стучит только левая
-        c.rx0 := c.rx, c.rx := 9 + j, c.rt := tk
-    else
-        c.lx0 := c.lx, c.lx := -9 + j, c.lt := tk
+    if !rep
+        c.kn += 1, c.kt := tk                           ; новый хлопок - по другой клавише
 }
 CatKeyUp(ih, vk, sc) {
     if CATIN.held.Has(sc)
         CATIN.held.Delete(sc)
 }
-; мышку смотрим каждый кадр (хоткеи на ЛКМ/ПКМ мешали бы биндам и паузе в чате)
+; мышку смотрим каждый кадр (хоткеи на ЛКМ/ПКМ мешали бы биндам и паузе в чате); тут же - лапы вниз/вверх
 CatPoll(t) {
     c := CATIN, dt := c.last ? Max(0, Min(100, t - c.last)) : 0, c.last := t
     l := GetKeyState("LButton", "P"), r := GetKeyState("RButton", "P")
     if ((l && !c.ml) || (r && !c.mr))
         c.mt := t, c.mb := (r && !c.mr) ? 2 : 1
     c.ml := l, c.mr := r
-    c.mk := (l || r || t - c.mt < 1600) ? Min(1, c.mk + dt / 140) : Max(0, c.mk - dt / 260)
+    kh := false
+    for sc, tm in c.held
+        if (t - tm < 700) {                             ; держит клавишу (давно без автоповтора - отпустили, мы не заметили)
+            kh := true
+            break
+        }
+    c.dl := (kh || t - c.kt < 120) ? Min(1, c.dl + dt / 25) : Max(0, c.dl - dt / 80)
+    c.dr := (l || r || t - c.mt < 120) ? Min(1, c.dr + dt / 25) : Max(0, c.dr - dt / 80)
 }
 
 ; что котик делает сейчас - только от нажатий (CATIN)
 CatState(t) {
     c := CATIN
-    o := {lx: -9, ly: -12, ll: 0, litL: 0, rx: 9, ry: -12, rl: 0, litR: 0, mx: 35, my: -7, clk: 0, look: 0, down: 0, bob: 0, act: 0}
-    for side in [-1, 1] {                                           ; удар лапкой: поднялась, перешла на клавишу, опустилась
-        tp := (side < 0) ? c.lt : c.rt, x0 := (side < 0) ? c.lx0 : c.rx0, x1 := (side < 0) ? c.lx : c.rx
-        el := t - tp, f := Max(0, Min(1, el / 140)), e := Min(1, f * 2), e := e * e * (3 - 2 * e)
-        px := x0 + (x1 - x0) * e, up := (el < 140) ? Sin(3.14159 * f) * 3.2 : 0
-        lit := (el >= 110 && el < 450) ? 1 - (el - 110) / 340 : 0
-        if (side < 0)
-            o.lx := px, o.ll := up, o.litL := lit
-        else
-            o.rx := px, o.rl := up, o.litR := lit
-    }
-    mk := c.mk, mk := mk * mk * (3 - 2 * mk)                       ; правая лапка на мышке
-    o.clk := (c.ml || c.mr || t - c.mt < 90) ? c.mb : 0
-    o.rx := o.rx + (o.mx - o.rx) * mk, o.ry := -12 + (o.my - 1.5 + 12) * mk
-    o.rl := o.rl * (1 - mk) - (o.clk ? 0.6 : 0) * mk
-    if (mk > 0.5)
-        o.litR := 0
-    o.look := mk
-    o.down := Max(0, 1 - (t - c.kt) / 900)                          ; только что печатал - смотрит на клаву
-    o.bob := Max(o.ll, o.rl) / 3.2 * 0.6
-    o.act := Max(o.down, mk)
-    return o
+    return {dl: c.dl, dr: c.dr, kn: c.kn, ks: t - c.kt, ms: t - c.mt, mb: c.mb
+        , act: Max(c.dl, c.dr, 1 - Min(1, Min(t - c.kt, t - c.mt) / 1500))}
 }
+CatPawL(cs) => -22 + Sin(cs.kn * 12.9898) * 7          ; по какой клавише хлопнула левая
 
-; part 1 - хвост, тело, голова и наряд; part 2 - лапки (поверх клавы)
+; part 1 - хвост, тело, голова и наряд; part 2 - лапы (поверх стола)
 MascotCat(t, part, cs) {
-    fur := [ARGB("FFFFFF"), ARGB("DCE0EB"), 2], ol := ARGB("9AA0B8", 215), furL := ARGB("F6F7FB")
+    wh := ARGB("FFFFFF"), pinkC := ARGB("FFB3C6"), ol := CAT_OL
     if (part = 2) {
-        for AP in [[-11, cs.lx, cs.ly - cs.ll], [11, cs.rx, cs.ry - cs.rl]] {
-            sx := AP[1], px := AP[2], py := AP[3]
-            arm := [[sx, -41], [sx + (px - sx) * 0.35 + (sx < 0 ? -3 : 3), -27 + (py + 12) * 0.3], [px, py]]
-            ThickCurve(arm, ol, 8.6), ThickCurve(arm, furL, 7)
-            Ellipse(px - 4.7, py - 3.4, 9.4, 6.8, ol)
-            Ellipse(px - 4, py - 2.7, 8, 5.4, fur)
-            Line(px - 1.4, py + 0.6, px - 1.4, py + 2.4, ol, 0.6), Line(px + 1.4, py + 0.6, px + 1.4, py + 2.4, ol, 0.6)
+        for side in [-1, 1] {
+            k := (side < 0) ? cs.dl : cs.dr, k := k * k * (3 - 2 * k)
+            dx := (side < 0) ? CatPawL(cs) : 22.5, dy := (side < 0) ? -25 : -24.5
+            px := side * 35 + (dx - side * 35) * k, py := -46 + (dy + 46) * k
+            sx := side * 22
+            arm := [[sx, -44], [(sx + px) / 2 + side * 4, (-44 + py) / 2 - 2], [px, py]]
+            ThickCurve(arm, ol, 12), ThickCurve(arm, wh, 7.6)
+            if (k > 0.5) {                                             ; лапа на клаве/мышке - сверху, пальчики
+                FlatEll(px - 7.5, py - 4.5, 15, 9, wh)
+                Line(px - 2.2, py + 1.5, px - 2.2, py + 4, ol, 1.3), Line(px + 2.2, py + 1.5, px + 2.2, py + 4, ol, 1.3)
+                el := (side < 0) ? cs.ks : cs.ms
+                if (el < 160) {                                        ; хлопок - чёрточки вокруг
+                    a := 255 * (1 - el / 160)
+                    Line(px - 10, py - 5, px - 13.5, py - 8.5, ARGB("2B2238", a), 1.6)
+                    Line(px, py - 7.5, px, py - 12, ARGB("2B2238", a), 1.6)
+                    Line(px + 10, py - 5, px + 13.5, py - 8.5, ARGB("2B2238", a), 1.6)
+                }
+            } else {                                                   ; поднята - видно подушечки
+                FlatEll(px - 6.5, py - 6, 13, 12, wh)
+                Ellipse(px - 3.2, py - 0.8, 6.4, 4.8, pinkC)
+                for tx in [-3.6, 0, 3.6]
+                    Ellipse(px + tx - 1.5, py - 4.6 - (tx = 0 ? 0.9 : 0), 3, 2.8, pinkC)
+            }
         }
         return
     }
-    ; хвост за спиной - машет
-    tw := (Sin(t / 700) * 6 + Sin(t / 260) * 1.2) * cs.act          ; хвост виляет только пока ты жмёшь
-    tail := [[10, -8], [22, -10], [30 + tw * 0.3, -22], [28 + tw, -36], [24 + tw * 1.2, -42]]
-    ThickCurve(tail, ol, 7.4), ThickCurve(tail, furL, 6)
-    ; тело (низ прячется за клавой)
-    Ellipse(-20.6, -55.6, 41.2, 55.2, ol)
-    Ellipse(-19.5, -54.5, 39, 53, fur)
-    FillCurve([[-8, -50], [0, -46], [8, -50], [6, -38], [0, -33], [-6, -38]], ARGB("FFFFFF", 235))   ; светлая грудка
-    if (MASCOT = 2) {                                              ; зима: шарф в полоску
-        sw := Sin(t / 450) * 1.5
-        Box(-15.5, -58, 31, 7, 3.5, [ARGB("EF4444"), ARGB("B91C1C"), 1])
-        for xx in [-9, -2, 5]
-            Box(xx, -58, 2.2, 7, 0, ARGB("FFFFFF", 200))
-        FillPoly([[-7, -53], [-1, -53], [0 + sw, -38], [-6 + sw, -38]], [ARGB("DC2626"), ARGB("991B1B"), 1])
-        Box(-6 + sw * 0.7, -46, 6, 1.8, 0, ARGB("FFFFFF", 200))
-        Loop 4
-            Line(-5.8 + sw + A_Index * 1.2, -38, -5.8 + sw + A_Index * 1.2, -35.5, ARGB("DC2626"), 0.7)
-    }
-    ; голова: на мышку - наклоняет голову к ней
-    rs := RotBegin(0, -54 + cs.bob, cs.look * 7)
-    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", 54, "Int", 0)
-    ; ушки (за головой)
+    ; хвост торчит из-за спины, виляет только пока ты жмёшь
+    tw := Sin(t / 260) * 4 * cs.act
+    tail := [[24, -30], [36, -38], [42 + tw, -52], [38 + tw * 1.4, -63]]
+    ThickCurve(tail, ol, 9.4), ThickCurve(tail, wh, 5)
+    ; ушки
     for side in [-1, 1] {
-        er := RotBegin(side * 13, -84, 0)
-        FillPoly([[side * 9.2, 9.2], [side * -9.2, -4.6], [side * 5.8, -18.4]], ol)
-        FillPoly([[side * 8, 8], [side * -8, -4], [side * 5, -16]], fur)
-        FillPoly([[side * 5.5, 5], [side * -4.5, -3], [side * 4, -11.5]], ARGB("FFB3C6"))
-        RotEnd(er)
+        FlatPoly([[side * 26, -70], [side * 20, -98], [side * 6, -84]], wh)
+        FillPoly([[side * 21.5, -76], [side * 19, -92], [side * 10.5, -84]], pinkC)
     }
-    ; голова и пушистые щёчки
-    Ellipse(-23.6, -91.6, 47.2, 41.2, ol)
-    for side in [-1, 1] {
-        FillPoly([[side * 21.5, -76], [side * 28, -65.5], [side * 19, -62.5]], ol)
-        FillPoly([[side * 21, -74.5], [side * 26.6, -66], [side * 19.5, -63.5]], furL)
-    }
-    Ellipse(-22.5, -90.5, 45, 39, fur)
-    Arc(-16, -89, 18, 10, 200, 70, ARGB("FFFFFF"), 1.5)           ; блик на макушке
-    ; глаза: голубые, смотрят на клаву или на мышку, моргают; летом - в очках
-    gx := cs.look * 1.8, gy := cs.down * 1.1, dark := ARGB("1E1B2E")
+    ; тело и голова - одним силуэтом (обводка снаружи, внутри стыка нет)
+    EllipseLine(-34, -58, 68, 54, ol, 4.4), EllipseLine(-27, -86, 54, 46, ol, 4.4)
+    Ellipse(-34, -58, 68, 54, wh), Ellipse(-27, -86, 54, 46, wh)
+    ; мордочка: смотрит на ту лапу, что хлопает
+    gx := (cs.dr - cs.dl) * 1.6
     if (MASCOT != 5) {
-        if MascotBlink(t, 4100, 140) {
-            for ex in [-8.5, 8.5]
-                Arc(ex - 4, -74.5, 8, 5, 20, 140, dark, 1.3)
-        } else {
-            for ex in [-8.5, 8.5] {
-                Ellipse(ex - 4.6, -77, 9.2, 10.4, ol)
-                Ellipse(ex - 4.2, -76.6, 8.4, 9.6, [ARGB("BAE6FD"), ARGB("2563EB"), 1])
-                Ellipse(ex - 1.4 + gx, -75.3 + gy, 2.8, 7, dark)
-                Ellipse(ex - 2.9 + gx, -75.2 + gy, 2.6, 2.6, ARGB("FFFFFF"))
-                Ellipse(ex + 0.9 + gx, -70.8 + gy, 1.2, 1.2, ARGB("FFFFFF", 220))
+        for ex in [-10, 10] {
+            if MascotBlink(t, 4300, 150)
+                Arc(ex - 4, -67, 8, 5, 20, 140, ol, 2)
+            else {
+                Ellipse(ex - 3.2 + gx, -68, 6.4, 8, ol)
+                Ellipse(ex - 2.2 + gx, -67, 2.8, 2.8, wh)
+                Ellipse(ex - 0.2 + gx, -63.4, 2, 1.6, ARGB("60A5FA"))
             }
         }
     }
-    Ellipse(-17, -66, 7, 3.6, ARGB("FB7185", 80)), Ellipse(10, -66, 7, 3.6, ARGB("FB7185", 80))   ; румянец
-    FillPoly([[-2.1, -66.2], [2.1, -66.2], [0, -64]], ARGB("F9A8D4"))                          ; носик
-    Arc(-3, -64.6, 3, 2.6, 0, 180, ARGB("6B5B73"), 0.8), Arc(0, -64.6, 3, 2.6, 0, 180, ARGB("6B5B73"), 0.8)   ; ротик «ω»
-    for side in [-1, 1]                                            ; усы
-        Line(side * 10, -64, side * 25, -67, ARGB("8A90A8", 200), 0.6), Line(side * 10, -62.5, side * 25, -61.2, ARGB("8A90A8", 200), 0.6)
-    ; наряд по вайбу (на голове - качается вместе с ней)
+    Ellipse(-22, -60, 8, 4, ARGB("FB7185", 110)), Ellipse(14, -60, 8, 4, ARGB("FB7185", 110))   ; румянец
+    FillPoly([[-2.4, -60.5], [2.4, -60.5], [0, -58]], pinkC)                                      ; носик
+    Arc(-3.4, -59, 3.4, 3, 0, 180, ol, 1.5), Arc(0, -59, 3.4, 3, 0, 180, ol, 1.5)                ; ротик «ω»
+    for side in [-1, 1]                                                                           ; усы
+        Line(side * 19, -59, side * 33, -62, ol, 1.1), Line(side * 19, -56.5, side * 33, -55, ol, 1.1)
+    ; наряд по вайбу
     switch MASCOT {
-        case 2:                                                    ; зима: вязаная шапка с помпоном
-            FillCurve([[-16, -84], [-15, -95], [-8, -102], [0, -103.5], [8, -102], [15, -95], [16, -84]], [ARGB("F87171"), ARGB("B91C1C"), 1])
-            for xx in [-9, -3, 3, 9]
-                Line(xx * 0.8, -100.5, xx * 1.1, -88, ARGB("7F1D1D", 90), 0.7)
-            Box(-17.5, -89, 35, 6.5, 3.2, [ARGB("FFFFFF"), ARGB("D9E2EE"), 1])
-            Ellipse(-5, -110, 10, 10, [ARGB("FFFFFF"), ARGB("CBD5E1"), 2])
+        case 2:                                                    ; зима: шапка с помпоном и шарф
+            FlatEll(-6.5, -108, 13, 13, wh)
+            FlatPoly([[-22, -75], [-20, -87], [-11, -95], [0, -97.5], [11, -95], [20, -87], [22, -75]], ARGB("EF4444"), 2.2, true)
+            for xx in [-12, -4, 4, 12]
+                Line(xx * 0.8, -93, xx * 1.05, -80, ARGB("B91C1C"), 1.2)
+            FlatBox(-24.5, -81, 49, 8.5, 4.2, wh)
+            FlatPoly([[-19, -39], [-10, -39], [-9, -29], [-20, -29]], ARGB("EF4444"))
+            FlatBox(-28, -44, 56, 8, 4, ARGB("EF4444"))
+            for xx in [-18, -6, 6, 18]
+                Box(xx - 1.6, -43, 3.2, 6, 0, ARGB("FFFFFF", 220))
         case 3:                                                    ; весна: венок из сакуры
             Loop 7 {
-                an := (200 + (A_Index - 1) * 23.3) * 0.0174533
-                cfx := Cos(an) * 19, cfy := -71 + Sin(an) * 16.5
+                an := (205 + (A_Index - 1) * 21.7) * 0.0174533
+                cfx := Cos(an) * 24, cfy := -63 + Sin(an) * 21
                 if (A_Index < 7)
-                    Leaf(Cos(an + 0.2) * 19.5, -71 + Sin(an + 0.2) * 17, 3, (200 + A_Index * 23.3) + 90, "65A30D")
-                Flower(cfx, cfy, 2.8, ["FFFFFF", "FBCFE8", "F9A8D4"][Mod(A_Index, 3) + 1])
+                    Leaf(Cos(an + 0.19) * 24.5, -63 + Sin(an + 0.19) * 21.5, 3.4, 205 + A_Index * 21.7 + 90, "65A30D")
+                Ellipse(cfx - 5.3, cfy - 5.3, 10.6, 10.6, ol)
+                Flower(cfx, cfy, 3.7, ["FFFFFF", "FBCFE8", "F9A8D4"][Mod(A_Index, 3) + 1])
             }
         case 4:                                                    ; осень: шляпа ведьмы
             bend := Sin(t / 900) * 1.5
-            Ellipse(-26, -95, 52, 9, [ARGB("5B21B6"), ARGB("2E1065"), 1])
-            FillCurve([[-13, -91], [-10, -104], [-3, -116], [7 + bend, -125], [4, -114], [9, -103], [13, -91]], [ARGB("6D28D9"), ARGB("3B0764"), 0])
-            Box(-13.5, -96, 27, 4.5, 1, ARGB("F97316"))
-            Box(-2.6, -96.6, 5.2, 5.7, 0.8, 0, ARGB("FCD34D"), 1)
+            FlatEll(-34, -89, 68, 11, ARGB("6D28D9"))
+            FlatPoly([[-16, -84], [-12, -99], [-4, -112], [8 + bend, -124], [4, -111], [11, -98], [16, -84]], ARGB("7C3AED"), 2.2, true)
+            FlatBox(-16, -90, 32, 5.5, 1.5, ARGB("F97316"), 1.6)
+            Box(-3, -90.6, 6, 6.6, 1, 0, ARGB("FCD34D"), 1.4)
         case 5:                                                    ; лето: очки и соломенная шляпа
-            for ex in [-8.5, 8.5] {
-                Box(ex - 6, -77.5, 12, 8.5, 3.5, [ARGB("374151"), ARGB("0B0F19"), 1], ARGB("111827"), 0.8)
-                Line(ex - 4, -76, ex - 1.5, -73, ARGB("FFFFFF", 130), 0.8)
+            for ex in [-10.5, 10.5] {
+                FlatBox(ex - 7, -70, 14, 9.5, 4, ARGB("1F2937"))
+                Line(ex - 4.5, -68, ex - 1.5, -64.5, ARGB("FFFFFF", 160), 1.4)
             }
-            Line(-2.5, -74.5, 2.5, -74.5, ARGB("111827"), 1.2)
-            Ellipse(-28, -94, 56, 10, [ARGB("FDE68A"), ARGB("CA8A04"), 1])
-            FillCurve([[-14, -90], [-13, -100], [-6, -104], [6, -104], [13, -100], [14, -90]], [ARGB("FDE68A"), ARGB("D4A017"), 1])
-            Box(-14, -94.5, 28, 4, 1, ARGB("F472B6"))
-            Flower(10, -92.5, 2.2, "FFFFFF")
+            Line(-3.5, -66, 3.5, -66, ol, 2)
+            FlatEll(-36, -88, 72, 12, ARGB("FCD34D"))
+            FlatPoly([[-17, -83], [-16, -95], [-8, -100], [8, -100], [16, -95], [17, -83]], ARGB("FDE68A"), 2.2, true)
+            Box(-16.6, -88, 33.2, 5, 1.5, ARGB("F472B6"))
+            Flower(11, -85.5, 2.6, "FFFFFF")
     }
-    RotEnd(rs)
 }
 
-; клава и мышка: стоят на полу перед котиком, клавиши под лапками загораются цветом вайба
-MascotDesk(t, cs, hop) {
-    g := CatGlow(), key := [ARGB("57506F"), ARGB("3A3350"), 1]
-    Ellipse(-36, -9, 72, 12, ARGB(g, 55))                          ; подсветка под клавой
-    if (MASCOT = 4) {                                              ; осень: тыковка рядом с клавой
-        Ellipse(-49, -3, 16, 4, ARGB("000000", 60))
-        for L in [[-47, -10, 7, 9.5], [-40.5, -10, 7, 9.5], [-44.5, -10.6, 7.6, 10.2]]
-            Ellipse(L[1], L[2], L[3], L[4], [ARGB("FDBA74"), ARGB("C2410C"), 2])
-        Box(-41.6, -13.4, 2, 3.6, 0.8, ARGB("65A30D"))
-        fl := 0.7 + 0.3 * Sin(t / 90) * Sin(t / 37 + 1)
-        FillPoly([[-44, -7], [-42, -7], [-43, -8.8]], MixARGB(ARGB("F59E0B"), ARGB("FFF7D1"), fl))
-        FillPoly([[-39.5, -7], [-37.5, -7], [-38.5, -8.8]], MixARGB(ARGB("F59E0B"), ARGB("FFF7D1"), fl))
-        Box(-43.5, -5, 6.5, 1.4, 0.7, MixARGB(ARGB("F59E0B"), ARGB("FFF7D1"), fl))
+; стол, клава и мышка: стоят на месте; клавиша под лапой и мышка вспыхивают цветом вайба
+MascotDesk(t, cs) {
+    g := CatGlow()
+    FlatBox(-50, -30, 100, 16, 3, ARGB("EBCB9F"))                  ; столешница
+    FlatBox(-50, -15, 100, 15, 3, ARGB("C9996A"))                  ; передняя стенка
+    if (MASCOT = 4) {                                              ; осень: тыковка на краю стола
+        FlatEll(39, -37, 12, 10, ARGB("FB923C"))
+        Line(45, -36.5, 45, -27.5, ARGB("C2410C"), 1)
+        FlatBox(44, -40.5, 2.4, 4, 1, ARGB("65A30D"), 1.4)
     }
-    Box(27, -13, 19, 12, 3, [ARGB("2B2540"), ARGB("191526"), 1])  ; коврик под мышкой
-    ThickCurve([[cs.mx, cs.my - 5.5], [cs.mx - 1, -16], [27, -18.5], [22, -16.5]], ARGB("2A2438"), 0.9)   ; провод
-    ; клава в перспективе: дальний край уже
-    Box(-29.5, -2.6, 59, 2.6, 1.2, [ARGB(g), ARGB(MixColor(g, "000000", 0.45)), 0])   ; светящийся передний край
-    FillPoly([[-25, -17.5], [25, -17.5], [29.5, -1.5], [-29.5, -1.5]], [ARGB("3A3350"), ARGB("1C1829"), 1])
-    for r, yy in [-15.6, -11.6, -7.6] {
-        hw := 25 + (yy + 17.5) / 16 * 4.5 - 1.6, kw := 2 * hw / 10
-        Loop 10 {
-            kx := -hw + (A_Index - 1) * kw, lit := 0
-            if (r = 2 && hop < 2) {
-                if (cs.lx >= kx && cs.lx < kx + kw)
-                    lit := Max(lit, cs.litL)
-                if (cs.rx >= kx && cs.rx < kx + kw && !cs.look)
-                    lit := Max(lit, cs.litR)
-            }
-            Box(kx + 0.3, yy, kw - 0.6, 3.2, 0.8, (lit > 0.03) ? MixARGB(ARGB("57506F"), ARGB(g), lit) : key)
+    ; клава
+    FlatBox(-42, -27, 40, 10, 2.5, ARGB("3A3350"))
+    lx := CatPawL(cs), lit := (cs.dl > 0.3 && cs.ks < 400) ? 1 - cs.ks / 400 : 0
+    for ky in [-25, -21.4] {
+        Loop 9 {
+            kx := -40.6 + (A_Index - 1) * 4.2
+            on := lit > 0.03 && Abs(kx + 1.7 - lx) < 4.5
+            Box(kx, ky, 3.4, 2.8, 0.8, on ? MixARGB(ARGB("6B6485"), ARGB(g), lit) : ARGB("6B6485"))
         }
     }
-    Box(-10, -3.9, 20, 2.2, 0.8, key)                                ; пробел
-    ; мышка: тёмная, колёсико светится, при клике кнопка вспыхивает
-    mx := cs.mx, my := cs.my
-    Ellipse(mx - 4.8, my - 6.2, 9.6, 12.4, [ARGB("4A4262"), ARGB("1E1A2B"), 2])
-    if cs.clk                                                        ; ЛКМ - левая половинка, ПКМ - правая
-        Box(mx - 4 + (cs.clk = 2 ? 4.2 : 0), my - 5.6, 3.8, 4.8, 1.6, ARGB(g, 170))
-    Line(mx, my - 6, mx, my - 1.2, ARGB("15121F"), 0.6)
-    Box(mx - 0.8, my - 5, 1.6, 2.8, 0.8, ARGB(g))
-    Arc(mx - 4.2, my - 5.6, 8.4, 11.4, 30, 120, ARGB(g, 150), 0.8)  ; подсветка снизу
+    Box(-41, -18.4, 38, 1.2, 0.6, ARGB(g, 230))                    ; подсветка
+    ; коврик и мышка
+    FlatBox(6, -27, 32, 10.5, 3, ARGB("2B2540"), 1.8)
+    if (cs.dr > 0.3 && cs.ms < 400)                                ; клик - мышка светится
+        Ellipse(13, -30, 19, 15.5, ARGB(g, 150 * (1 - cs.ms / 400)))
+    FlatEll(16, -27, 13, 9.5, ARGB("4A4262"))
+    Line(22.5, -27, 22.5, -22.5, CAT_OL, 1.2)
+    Box(21.6, -26, 1.8, 3, 0.9, ARGB(g))
+    if (cs.dr > 0.3)
+        Box((cs.mb = 2) ? 23.2 : 17.4, -26.2, 4.6, 4, 1.8, ARGB(g, 200))
 }
 
 ; тянка: одна из выбранных (на каждый запуск своя), картинка заранее уменьшена под рост
@@ -6513,10 +6526,8 @@ UiMoved(wParam, lParam, msg, hwnd) {
 SetTab(i, *) {
     global curTab := i, FF_LOADED
     FFBlur()
-    if (i = 4)                                    ; флаги могли поменять в Fishstrap - перечитать
+    if (i = 4 || i = 7)                           ; флаги / лаунчер могли поменять в Fishstrap - перечитать
         FF_LOADED := false
-    if (i = 2 && SP.pid)                          ; плеер Spotify - сразу, не ждать секунду
-        SpPoll()
     try IniWrite i, INI, "Main", "Tab"
     Invalidate()
 }
@@ -7794,6 +7805,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [84, "Новая вкладка «Главная» — она первая: большая кнопка «Играть» (как «Трап включён»), через что и куда заходить. Встроенную музыку Spotify убрали. Новый котик в игре — плоский, как наклейка: лежит за столом с клавой и мышкой. Жмёшь клавишу — хлопает левой лапой по клаве (пока держишь — лапа лежит), кликаешь — правой по мышке, в покое лапы подняты и видно розовые подушечки. Наряды по вайбам остались"],
     [83, "Котик в игре больше не живёт своей жизнью: стучит лапкой по клаве, только когда ты жмёшь клавишу, а кликает мышкой (левой или правой кнопкой), когда кликаешь ты. Сам только дышит и моргает"],
     [82, "Вместо фигурок в игре теперь котик: белый кот сидит за клавиатурой, стучит лапками (клавиши загораются), иногда берёт мышку и кликает. Наряжается под вайб: зимой — шапка с помпоном и шарф, весной — венок из сакуры, летом — соломенная шляпа и очки, осенью — шляпа ведьмы и тыковка; с «Тянками» — просто белый кот. При комбо подпрыгивает. Исправления:поиск находит «Анти-АФК», «вкл/выкл» и слова с «ё» в английской раскладке; звёздочки и лепестки на плашках больше не залезают на текст; длинное имя шрифта не наезжает на «без русских букв»; свой шрифт из папки fonts теперь ставится; куски фигурки больше не мелькают на панели; «Проверяю…» не висит без интернета; анти-АФК не прыгает, пока PomiTrap заблокирован"],
     [81, "В «Оформлении» можно сделать панель прозрачной: «Прозрачность» — нет, 10, 20, 30 или 40%, видно, что под ней"],
