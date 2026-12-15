@@ -33,3 +33,4 @@ file=tyans/tyan6.png 3E6AB7A25F4F0AC3A3CDC28F2F9BA19CFFAA2C6CA40515710F87621B5C7
 file=tyans/tyan7.png 3AA838B64557844454FE2CCA719C23072A64A3BE13C34BA9119BC094433A64EC https://raw.githubusercontent.com/iavianfm/pomimakro/2842577a8ecb0c20f42f8ffaab0babc761535cff/tyans/tyan7.png
 file=uninstall.ahk EC7EDA9BA87B78EEA5436FCEE3AC8D3258D6FD2FE1FDBBAFFCF7BEFE3384A67B https://raw.githubusercontent.com/iavianfm/pomimakro/2842577a8ecb0c20f42f8ffaab0babc761535cff/uninstall.ahk
 revoked=3415E56F,FBD319AA
+off=E0F03266
