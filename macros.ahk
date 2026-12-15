@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 84 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 85 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -477,6 +477,12 @@ Loop 3
 global ALL0 := Map()
 for k in ["Spam", "Click", "Combo", "Sec"]
     ALL0[k] := IniInt("Stats", k, 0)
+; «Сегодня» на «Главной» (15 дек): база - итоги на начало дня, TD_RB - секунд с запущенным Roblox за день ([Today] в ini)
+global TD_DATE := IniRead(INI, "Today", "Date", ""), TD_B := Map(), TD_RB := IniInt("Today", "Rb", 0)
+for k in ["Spam", "Click", "Combo"]
+    TD_B[k] := IniInt("Today", "B" k, ALL0[k])
+if (TD_DATE != A_YYYY A_MM A_DD)
+    TodayReset(ALL0)
 global SCALES := [100, 125, 150, 175, 200]
 ; число из macros.ini; если там мусор (правили руками) - значение по умолчанию, а не ошибка при запуске
 IniInt(sec, key, def) {
@@ -3009,7 +3015,7 @@ Tile(x, y, w, h, cap, val, unit, col) {
     GlassCard(x, y, w, h, 14, ARGB(col, 90))
     Ellipse(x + 13, y + 15, 7, 7, ARGB(col))
     Txt(cap, x + 25, y + 8, w - 30, 20, ARGB(TEXT2), 11.5)
-    vs := FmtNum(val)
+    vs := IsNumber(val) ? FmtNum(val) : val        ; строка - уже готовая (например, время «1:24»)
     Txt(vs, x + 12, y + 30, w - 20, 36, ARGB(TEXT1), 25, 1)
     vw := TxtW(vs, 25, 1)
     Txt(unit, x + 12 + vw + 3, y + 40, 40, 22, ARGB(TEXT3), 11)
@@ -3098,7 +3104,11 @@ StatTick() {
         while (arr.Length > 60)
             arr.RemoveAt(1)
     lastSpam := statSpam, lastClick := statClick, lastCombo := tc
-    global rbRunning := ProcessExist(RB_EXE)
+    global rbRunning := ProcessExist(RB_EXE), TD_RB
+    if (TD_DATE != A_YYYY A_MM A_DD)              ; полночь - «Сегодня» с нуля
+        TodayReset()
+    if rbRunning
+        TD_RB++
     if (uiReady && LiveFx() && PanelShown())      ; вышел из игры - снег/пульс снова идут
         EnsureFrame()
     static n := 0
@@ -3109,10 +3119,23 @@ StatTick() {
         Invalidate()
 }
 
+; новый день: итоги на сейчас - база, время в игре с нуля
+TodayReset(tot := 0) {
+    global TD_DATE := A_YYYY A_MM A_DD, TD_RB := 0
+    for k in ["Spam", "Click", "Combo"] {
+        TD_B[k] := tot ? tot[k] : AllStat(k)
+        try IniWrite TD_B[k], INI, "Today", "B" k
+    }
+    try IniWrite TD_DATE, INI, "Today", "Date"
+    try IniWrite 0, INI, "Today", "Rb"
+}
+Today(k) => Max(0, AllStat(k) - TD_B[k])
+
 AllStat(k) => ALL0[k] + Map("Spam", statSpam, "Click", statClick, "Combo", SumCombo(), "Sec", (A_TickCount - startTick) // 1000)[k]
 SaveStats() {
     for k in ["Spam", "Click", "Combo", "Sec"]
         try IniWrite AllStat(k), INI, "Stats", k
+    try IniWrite TD_RB, INI, "Today", "Rb"
 }
 FmtHours(sec) => (sec >= 3600) ? (sec // 3600) " ч " Mod(sec // 60, 60) " мин" : (sec // 60) " мин"
 
@@ -3772,6 +3795,8 @@ SearchIdx() {
         SItem("Ключ и лицензия", "ключ доступ проба купить версия", 3, "О POMITRAP", "", ST "О PomiTrap"),
         SItem("Играть (запустить Roblox)", "запуск старт роблокс blox fruits флаги", 7, "ЗАПУСК ROBLOX", "ffplay", "Главная"),
         SItem("Запуск через Fishstrap / Bloxstrap", "лаунчер фиштрап блокстрап corestrap корстрап roblox", 7, "ЗАПУСК ROBLOX", "ffvia", "Главная"),
+        SItem("Зайти обратно", "перезайти тот же сервер реджоин rejoin вылетел кикнуло сервер", 7, "rejoin", "rejoin", "Главная"),
+        SItem("Сегодня", "за день время в игре нажатия комбо статистика", 7, "СЕГОДНЯ", "", "Главная"),
         SItem("Рендер", "vulkan directx opengl d3d11 вулкан графика", 4, "ГРАФИКА", "ffg_rend", "Флаги › Графика"),
         SItem("Сглаживание", "msaa края лесенка fps графика", 4, "ГРАФИКА", "ffg_msaa", "Флаги › Графика"),
         SItem("Текстуры", "качество текстур лаги память графика", 4, "ГРАФИКА", "ffg_tex", "Флаги › Графика"),
@@ -3994,7 +4019,7 @@ global FF_PLACE := IniInt("FF", "Place", 1), FF_PID := IniRead(INI, "FF", "Place
 if (FF_PLACE < 1 || FF_PLACE > 3)
     FF_PLACE := 1
 global ffEditorOpen := false                       ; "Редактор флагов" (весь список) - свёрнут, пока не откроют
-global ffEdit := "", ffBuf := "", ffQ := "", ffNewN := "", ffNewV := "", ffRestartT := 0, ffClearT := 0
+global ffEdit := "", ffBuf := "", ffQ := "", ffNewN := "", ffNewV := "", ffRestartT := 0, ffClearT := 0, ffRejoinT := 0, ffRejoinJob := "", rjOpen := false
 global FF_BLOX := "2753915549"                     ; Blox Fruits
 global FF_VIA := IniRead(INI, "FF", "Via", "")      ; Fishstrap / Bloxstrap / pomimakro ("" - первый, что есть)
 if (FF_VIA = "Roblox")                             ; до v42 так звался режим без лаунчера
@@ -4885,19 +4910,33 @@ FFSetPlace(j) {
 }
 
 ; ---- запуск ----
-FFPlay() {
-    global ffRestartT
+FFPlay(rejoin := false, srv := 0) {                ; rejoin - на сервер srv или тот, где был в прошлый раз («Зайти обратно»)
+    global ffRestartT, ffRejoinT, ffRejoinJob
     FFBlur()
-    pid := ["", FF_BLOX, FF_PID][FF_PLACE]
-    if (FF_PLACE = 3 && !RegExMatch(pid, "^\d+$"))
-        return (FFStartEdit("pid", FF_PID), FFMsg("Впиши id игры — число из её ссылки"))
+    job := ""
+    if rejoin {
+        r := srv ? srv : RbServers(true).last
+        if !r
+            return FFMsg("Не нашёл прошлый сервер в логах Roblox — сначала зайди в игру")
+        pid := r.place, job := r.job
+    } else {
+        pid := ["", FF_BLOX, FF_PID][FF_PLACE]
+        if (FF_PLACE = 3 && !RegExMatch(pid, "^\d+$"))
+            return (FFStartEdit("pid", FF_PID), FFMsg("Впиши id игры — число из её ссылки"))
+    }
     L := FFCur()
     if !L.ok {                                     ; выбран лаунчер, которого нет - открыть, где скачать
         try Run(L.url)
         return FFMsg(FFNm(L.name) " не установлен — открыл страницу скачивания. Поставь и нажми «Играть» ещё раз")
     }
     if ProcessExist("RobloxPlayerBeta.exe") {
-        if (A_TickCount - ffRestartT > 4000) {     ; первый клик - предупредить
+        if rejoin {
+            if (A_TickCount - ffRejoinT > 4000 || ffRejoinJob != job) {   ; первый клик по этому серверу - предупредить (игра закроется)
+                ffRejoinT := A_TickCount, ffRejoinJob := job
+                SetTimer () => Invalidate(), -4100
+                return FFMsg("Roblox открыт — нажми ещё раз: закрою его и зайду на этот сервер")
+            }
+        } else if (A_TickCount - ffRestartT > 4000) {     ; первый клик - предупредить
             ffRestartT := A_TickCount
             SetTimer () => Invalidate(), -4100
             return FFMsg("Roblox открыт — флаги возьмёт только после перезапуска. Нажми ещё раз")
@@ -4910,10 +4949,10 @@ FFPlay() {
         }
         Sleep 700
     }
-    ffRestartT := 0
+    ffRestartT := 0, ffRejoinT := 0, ffRejoinJob := ""
     if !FFSave()
         return
-    uri := pid ? "roblox://experiences/start?placeId=" pid : ""
+    uri := pid ? "roblox://experiences/start?placeId=" pid (job != "" ? "&gameInstanceId=" job : "") : ""
     L := FFCur()
     try {
         if (L.exe != "")
@@ -5133,7 +5172,130 @@ FFToggleEditor() {
 ; ---------- вкладка "Главная" (15 дек): запуск Roblox (из «Флагов»); музыку (MusicCard) 15 дек убрали по просьбе ----------
 DrawHome(y) {
     x := 14, w := CNT_W
-    return LaunchCard(x, y, w)
+    y := LaunchCard(x, y, w) + 18
+    y := TodayCard(x, y, w) + 14                  ; по просьбе: сначала «Сегодня», «Зайти обратно» - в самом низу
+    return RejoinBtn(x, y, w)
+}
+
+; «Зайти обратно» (15 дек): на тот же сервер, где был в последний раз - номер сервера из логов Roblox.
+; Справа стрелочка: раскрывает все сервера за сегодня, клик по строке - зайти на этот сервер.
+RejoinBtn(x, y, w) {
+    sv := RbServers(), r := sv.last, list := sv.today, n := list.Length
+    hv := HoverT("rejoin"), hm := HoverT("rjmore")
+    again := ffRejoinT && (A_TickCount - ffRejoinT < 4000)
+    lh := 32, h := 52 + (rjOpen ? 8 + Max(n, 1) * lh + 6 : 0)
+    Anchor("rejoin", y, h)
+    GlassCard(x, y, w, h, 14, ARGB(ACCENT, 70 + 90 * Max(hv, hm)), 1)
+    ox := x + 12, oy := y + 10, d := 32
+    Ellipse(ox, oy, d, d, ARGB(ACCENT, 80 + 70 * hv))
+    EllipseLine(ox, oy, d, d, ARGB(ACC_L, 160), 1)
+    Icon(0xE72C, ox, oy, d, d, ARGB(TEXT1), 12)
+    tw := w - 56 - 52
+    Txt((again && r && ffRejoinJob = r.job) ? "Нажми ещё раз — перезайду" : "Зайти обратно", x + 56, y + 7, tw, 22, ARGB(TEXT1), 13, 1)
+    sub := !r ? "на тот же сервер · сначала зайди в игру" : PlaceNm(r.place) " · сервер с " r.t
+    Txt(sub, x + 56, y + 28, tw, 18, ARGB(r ? ACC_L : TEXT3), 10.5)
+    AddHit(x, y, w, 52, "rejoin", () => FFPlay(true)
+        , "Зайти на тот же сервер, где был в последний раз" (rbRunning ? " · Roblox перезапустится" : ""))
+    ; стрелочка справа (+ сколько серверов сегодня)
+    cx := x + w - 12 - 30, cy := y + 11
+    if n
+        Txt(String(n), cx - 30, cy, 26, 30, ARGB(TEXT3), 10.5, 0, 2)
+    Ellipse(cx, cy, 30, 30, ARGB("FFFFFF", (rjOpen ? 26 : 12) + 26 * hm))
+    EllipseLine(cx, cy, 30, 30, ARGB("FFFFFF", 30 + 40 * hm), 1)
+    Icon(rjOpen ? 0xE70E : 0xE70D, cx, cy + 1, 30, 30, ARGB(TEXT1), 10)
+    AddHit(cx - 6, y + 4, 44, 44, "rjmore", RjToggle, rjOpen ? "Свернуть" : "Все сервера за сегодня")
+    if !rjOpen
+        return y + h
+    ry := y + 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    ry += 8
+    if !n {
+        Txt("Сегодня ещё не заходил ни на один сервер", x + 16, ry, w - 32, lh, ARGB(TEXT3), 11)
+        return y + h
+    }
+    for i, s in list {
+        id := "rjs" i, hv := HoverT(id)
+        cur := again && ffRejoinJob = s.job
+        Box(x + 8, ry + 1, w - 16, lh - 2, 9, ARGB(cur ? ACCENT : "FFFFFF", cur ? 70 : 6 + 24 * hv))
+        Txt(s.t, x + 18, ry, 50, lh, ARGB(TEXT1), 12, 1)
+        Txt(cur ? "нажми ещё раз" : PlaceNm(s.place) (i = 1 ? " · последний" : ""), x + 70, ry, w - 170, lh
+            , ARGB(cur ? ACC_L : (i = 1) ? ACC_L : TEXT2), 11)
+        Txt("#" SubStr(s.job, 1, 8), x + w - 112, ry, 94, lh, ARGB(TEXT3), 10, 0, 2)
+        AddHit(x + 8, ry, w - 16, lh, id, FFPlay.Bind(true, s)
+            , "Зайти на этот сервер (" PlaceNm(s.place) ", " s.t ")" (rbRunning ? " · Roblox перезапустится" : ""))
+        ry += lh
+    }
+    return y + h
+}
+
+RjToggle(*) {
+    global rjOpen := !rjOpen
+    Invalidate()
+}
+
+PlaceNm(p) => (p = FF_BLOX || p = "4442272183" || p = "7449423635") ? "Blox Fruits"
+    : (p = FF_PID && p != "") ? "твоя игра" : "игра " p
+
+; сервера из логов Roblox (%LOCALAPPDATA%\Roblox\logs, их пишет любой лаунчер): {last: сервер или 0, today: [сервера за сегодня,
+; новые сверху, без повторов]}; сервер - {place, job, t}. Строка: «2026-12-15T16:03:06.639Z,... ! Joining game '<сервер>'
+; place <игра> at ...» - время в UTC. Не чаще раза в 10 с; файл перечитывается, только если вырос (кэш по пути и размеру).
+RbServers(fresh := false) {
+    static res := {last: 0, today: []}, chkT := 0, fc := Map()
+    if (!fresh && chkT && A_TickCount - chkT < 10000)
+        return res
+    chkT := A_TickCount
+    lst := ""
+    Loop Files EnvGet("LOCALAPPDATA") "\Roblox\logs\*_Player_*.log"
+        if !InStr(A_LoopFileName, "CrashHandler")
+            lst .= A_LoopFileTimeCreated "`t" A_LoopFileSize "`t" A_LoopFileFullPath "`n"
+    lst := Sort(RTrim(lst, "`n"), "R")
+    today := A_YYYY A_MM A_DD, off := DateDiff(A_Now, A_NowUTC, "Minutes")
+    last := 0, out := [], seen := Map(), used := Map()
+    for ln in StrSplit(lst, "`n") {
+        if (A_Index > 40 || ln = "")
+            break
+        f := StrSplit(ln, "`t"), p := f[3]
+        used[p] := 1
+        if !(fc.Has(p) && fc[p].size = f[2]) {      ; новый или выросший лог - перечитать
+            txt := "", js := []
+            try txt := FileRead(p)
+            pos := 1
+            while (pos := RegExMatch(txt, "m)^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)[^\r\n]*! Joining game '([0-9a-fA-F-]{36})' place (\d+)", &m, pos)) {
+                loc := DateAdd(m[1] m[2] m[3] m[4] m[5] m[6], off, "Minutes")
+                js.InsertAt(1, {place: m[8], job: m[7], loc: loc})   ; новые - вперёд
+                pos += m.Len
+            }
+            fc[p] := {size: f[2], js: js}
+        }
+        for j in fc[p].js {
+            if !last
+                last := j
+            if (SubStr(j.loc, 1, 8) = today && !seen.Has(j.job))
+                seen[j.job] := 1, out.Push(j)
+        }
+        if (last && SubStr(f[1], 1, 8) < today)     ; дошли до вчерашних логов - дальше не нужно
+            break
+    }
+    for p in [fc*]                                  ; удалённые логи - из кэша
+        if !used.Has(p)
+            fc.Delete(p)
+    for j in out
+        j.t := FormatTime(j.loc, "HH:mm")
+    if last
+        last.t := ((SubStr(last.loc, 1, 8) = today) ? "" : FormatTime(last.loc, "d MMM") " ") FormatTime(last.loc, "HH:mm")
+    res := {last: last, today: out}
+    return res
+}
+
+; «Сегодня» (15 дек): время в Roblox, нажатия, комбо за день - с полуночи с нуля (TD_*, StatTick)
+TodayCard(x, y, w) {
+    y := Section("СЕГОДНЯ", y)
+    tw := (w - 16) / 3, s := TD_RB
+    tm := (s >= 3600) ? [(s // 3600) ":" Format("{:02}", Mod(s // 60, 60)), "ч"] : [s // 60, "мин"]
+    Tile(x, y, tw, 78, "В игре", tm[1], tm[2], ACCENT)
+    Tile(x + tw + 8, y, tw, 78, "Нажатий", Today("Spam") + Today("Click"), "", PINK)
+    Tile(x + 2 * (tw + 8), y, tw, 78, "Комбо", Today("Combo"), "раз", CYAN)
+    return y + 78
 }
 
 DrawFonts(y) {
@@ -7805,6 +7967,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [85, "На «Главной» — «Зайти обратно»: одной кнопкой на тот же сервер, где был в последний раз (после вылета или кика). Стрелочка справа раскрывает все сервера за сегодня — жми любой, и зайдёшь туда. Ниже «Сегодня»: сколько ты сегодня в игре, нажатий и комбо — с полуночи считается заново"],
     [84, "Новая вкладка «Главная» — она первая: большая кнопка «Играть» (как «Трап включён»), через что и куда заходить. Встроенную музыку Spotify убрали. Новый котик в игре — плоский, как наклейка: лежит за столом с клавой и мышкой. Жмёшь клавишу — хлопает левой лапой по клаве (пока держишь — лапа лежит), кликаешь — правой по мышке, в покое лапы подняты и видно розовые подушечки. Наряды по вайбам остались"],
     [83, "Котик в игре больше не живёт своей жизнью: стучит лапкой по клаве, только когда ты жмёшь клавишу, а кликает мышкой (левой или правой кнопкой), когда кликаешь ты. Сам только дышит и моргает"],
     [82, "Вместо фигурок в игре теперь котик: белый кот сидит за клавиатурой, стучит лапками (клавиши загораются), иногда берёт мышку и кликает. Наряжается под вайб: зимой — шапка с помпоном и шарф, весной — венок из сакуры, летом — соломенная шляпа и очки, осенью — шляпа ведьмы и тыковка; с «Тянками» — просто белый кот. При комбо подпрыгивает. Исправления:поиск находит «Анти-АФК», «вкл/выкл» и слова с «ё» в английской раскладке; звёздочки и лепестки на плашках больше не залезают на текст; длинное имя шрифта не наезжает на «без русских букв»; свой шрифт из папки fonts теперь ставится; куски фигурки больше не мелькают на панели; «Проверяю…» не висит без интернета; анти-АФК не прыгает, пока PomiTrap заблокирован"],
