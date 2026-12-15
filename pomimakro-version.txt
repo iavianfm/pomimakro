@@ -1,7 +1,5 @@
 version=85
 notes=«Зайти обратно» на тот же сервер + все сервера за сегодня, плитки «Сегодня» на Главной
-revoked=3415E56F,FBD319AA
-off=E0F03266
 file=macros.ahk 808A90594458268675C0974160F3673C45D4FB8A993D151933568EDDB16BE861 https://raw.githubusercontent.com/iavianfm/pomimakro/54b6384a94145570be7be70eddab90be8e39b4da/macros.ahk
 file=pomimakro.ico 714DA7CD11AEA136B722CDACB03E28B8768743016CFCACEE34F953927AD6EDDA https://raw.githubusercontent.com/iavianfm/pomimakro/54b6384a94145570be7be70eddab90be8e39b4da/pomimakro.ico
 file=macros-bg.png 775B015FD44A523A4415BEAE9ED45D7F47295E78F3D43B6BC5DB306481DDB3FC https://raw.githubusercontent.com/iavianfm/pomimakro/54b6384a94145570be7be70eddab90be8e39b4da/macros-bg.png
@@ -34,3 +32,5 @@ file=tyans/tyan5.png 45EBFDF0DAD8D1412D940ABF11BC289DDA775A70B873762653588AF1C15
 file=tyans/tyan6.png 3E6AB7A25F4F0AC3A3CDC28F2F9BA19CFFAA2C6CA40515710F87621B5C7118CB https://raw.githubusercontent.com/iavianfm/pomimakro/54b6384a94145570be7be70eddab90be8e39b4da/tyans/tyan6.png
 file=tyans/tyan7.png 3AA838B64557844454FE2CCA719C23072A64A3BE13C34BA9119BC094433A64EC https://raw.githubusercontent.com/iavianfm/pomimakro/54b6384a94145570be7be70eddab90be8e39b4da/tyans/tyan7.png
 file=uninstall.ahk EC7EDA9BA87B78EEA5436FCEE3AC8D3258D6FD2FE1FDBBAFFCF7BEFE3384A67B https://raw.githubusercontent.com/iavianfm/pomimakro/54b6384a94145570be7be70eddab90be8e39b4da/uninstall.ahk
+revoked=3415E56F,FBD319AA
+off=E0F03266,E6816427
