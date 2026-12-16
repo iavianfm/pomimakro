@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 85 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 86 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -539,6 +539,7 @@ Cleanup(*) {
     DllCall("winmm\timeEndPeriod", "UInt", 1)
     try SaveStats()
     try SpStop()                           ; невидимый плеер Spotify закрывается вместе с PomiTrap
+    try FpsStop()                          ; PresentMon для FPS на «Главной»
     for tm in [hiresTimer, comboTimer]
         if tm
             DllCall("CloseHandle", "Ptr", tm)
@@ -3115,13 +3116,19 @@ StatTick() {
     if (Mod(++n, 60) = 0)                         ; раз в минуту - в ini (и при выходе), чтобы не потерять
         SaveStats()
     shown := ((curTab = 2 || curTab = 7) && uiReady && PanelShown())   ; «Монитор» - счётчики, «Главная» - запущен ли Roblox
+    FpsTick(shown && curTab = 7 && rbRunning)     ; FPS внизу «Главной» - только пока её видно
+    if (shown && curTab = 7)                      ; 16 дек: нагрузка ПК и статус серверов Roblox - тоже только для «Главной»
+        PcLoadTick(), RbStatusTick()
     if shown
         Invalidate()
 }
 
 ; новый день: итоги на сейчас - база, время в игре с нуля
 TodayReset(tot := 0) {
-    global TD_DATE := A_YYYY A_MM A_DD, TD_RB := 0
+    global TD_DATE, TD_RB
+    if (!tot && TD_DATE != "")                    ; полночь при открытом PomiTrap - итоги ушедшего дня в [Days] («Неделя»)
+        SaveStats()
+    TD_DATE := A_YYYY A_MM A_DD, TD_RB := 0
     for k in ["Spam", "Click", "Combo"] {
         TD_B[k] := tot ? tot[k] : AllStat(k)
         try IniWrite TD_B[k], INI, "Today", "B" k
@@ -3136,8 +3143,100 @@ SaveStats() {
     for k in ["Spam", "Click", "Combo", "Sec"]
         try IniWrite AllStat(k), INI, "Stats", k
     try IniWrite TD_RB, INI, "Today", "Rb"
+    try IniWrite TD_RB "|" (Today("Spam") + Today("Click")) "|" Today("Combo"), INI, "Days", TD_DATE   ; для «Недели»
 }
 FmtHours(sec) => (sec >= 3600) ? (sec // 3600) " ч " Mod(sec // 60, 60) " мин" : (sec // 60) " мин"
+
+; ---------- «Неделя» (16 дек): 7 дней - время в Roblox, нажатия, комбо ----------
+; [Days] в ini: ГГГГММДД=сек|нажатий|комбо (пишет SaveStats). Дни до появления [Days] - время по логам Roblox (только время).
+WeekData() {
+    static cache := 0, cT := 0
+    if (!cache || A_TickCount - cT > 30000) {
+        cT := A_TickCount, cache := [], logs := LogDaySec()
+        Loop 7 {
+            d := FormatTime(DateAdd(A_Now, A_Index - 7, "Days"), "yyyyMMdd")
+            v := IniRead(INI, "Days", d, ""), p := StrSplit(v, "|")
+            if (p.Length >= 3 && IsInteger(p[1]))
+                cache.Push({d: d, sec: Integer(p[1]), press: Integer(p[2]), combo: Integer(p[3]), est: false})
+            else
+                cache.Push({d: d, sec: logs.Has(d) ? logs[d] : 0, press: -1, combo: -1, est: logs.Has(d)})
+        }
+    }
+    last := cache[7]                               ; сегодня - живые цифры
+    if (last.d = TD_DATE)
+        last.sec := TD_RB, last.press := Today("Spam") + Today("Click"), last.combo := Today("Combo"), last.est := false
+    return cache
+}
+; сколько секунд Roblox был открыт по дням - по логам (создан → последняя запись); считается раз за запуск
+LogDaySec() {
+    static m := 0
+    if m
+        return m
+    m := Map()
+    Loop Files EnvGet("LOCALAPPDATA") "\Roblox\logs\*_Player_*.log" {
+        if InStr(A_LoopFileName, "CrashHandler")
+            continue
+        d := SubStr(A_LoopFileTimeCreated, 1, 8), s := DateDiff(A_LoopFileTimeModified, A_LoopFileTimeCreated, "Seconds")
+        if (s > 0 && s < 86400)
+            m[d] := (m.Has(d) ? m[d] : 0) + s
+    }
+    return m
+}
+
+; ---------- нагрузка ПК (16 дек): процессор по GetSystemTimes раз в секунду, память - GlobalMemoryStatusEx ----------
+global PCL := {cpu: -1, ram: -1, i: 0, k: 0, u: 0}
+PcLoadTick() {
+    i := 0, k := 0, u := 0
+    if DllCall("GetSystemTimes", "Int64*", &i, "Int64*", &k, "Int64*", &u) {
+        if (PCL.k && (tot := (k - PCL.k) + (u - PCL.u)) > 0)       ; kernel уже включает idle
+            PCL.cpu := Round(100 * (tot - (i - PCL.i)) / tot)
+        PCL.i := i, PCL.k := k, PCL.u := u
+    }
+    ms := Buffer(64, 0), NumPut("UInt", 64, ms, 0)
+    if DllCall("GlobalMemoryStatusEx", "Ptr", ms)
+        PCL.ram := NumGet(ms, 4, "UInt")
+}
+
+; ---------- статус серверов Roblox (16 дек): status.roblox.com (status.io), раз в 2 минуты, в фоне ----------
+; code: 100 работает, 200 тех. работы, 300 тормозит, 400 частичный сбой, 500 сбой, 600 проблема безопасности; 0 - ещё не знаем
+global RBS := {code: 0, player: "", t: 0, req: 0, rt: 0}
+RbStatusTick() {
+    S := RBS
+    if S.req {
+        done := false
+        try done := S.req.WaitForResponse(0)
+        if done {
+            body := ""
+            try body := (S.req.Status = 200) ? S.req.ResponseText : ""
+            if RegExMatch(body, 's)"status_overall"\s*:\s*\{[^}]*?"status_code"\s*:\s*(\d+)', &m)
+                S.code := Integer(m[1])
+            if RegExMatch(body, '"name"\s*:\s*"Player"\s*,\s*"status"\s*:\s*"([^"]+)"', &m)
+                S.player := m[1]
+            S.req := 0, S.t := A_TickCount
+        } else if (A_TickCount - S.rt > 15000)       ; не ответили - попробуем позже, старое значение оставим
+            S.req := 0, S.t := A_TickCount - 60000
+        return
+    }
+    if (S.t && A_TickCount - S.t < 120000)
+        return
+    try {
+        S.req := ComObject("WinHttp.WinHttpRequest.5.1")
+        S.req.Open("GET", "https://api.status.io/1.0/status/59db90dbcdeb2f04dadcf16d", true)
+        S.req.Send(), S.rt := A_TickCount
+    } catch
+        S.req := 0, S.t := A_TickCount - 60000
+}
+RbStName(s) => (s = "Operational") ? "работает" : (s = "Degraded Performance") ? "тормозит"
+    : (s = "Planned Maintenance") ? "тех. работы" : InStr(s, "Disruption") ? "сбой" : s
+RbStatusInfo() {
+    c := RBS.code
+    return (c = 0) ? {txt: "статус Roblox…", col: TEXT3}
+        : (c = 100) ? {txt: "Roblox работает", col: OK_CLR}
+        : (c = 200) ? {txt: "у Roblox тех. работы", col: WARN_CLR}
+        : (c = 300) ? {txt: "Roblox тормозит", col: WARN_CLR}
+        : (c = 400) ? {txt: "у Roblox частичный сбой", col: WARN_CLR}
+        : {txt: "у Roblox сбой", col: RED}
+}
 
 ; ---------- вкладка "Настройки" ----------
 Section(title, y) {
@@ -3797,6 +3896,10 @@ SearchIdx() {
         SItem("Запуск через Fishstrap / Bloxstrap", "лаунчер фиштрап блокстрап corestrap корстрап roblox", 7, "ЗАПУСК ROBLOX", "ffvia", "Главная"),
         SItem("Зайти обратно", "перезайти тот же сервер реджоин rejoin вылетел кикнуло сервер", 7, "rejoin", "rejoin", "Главная"),
         SItem("Сегодня", "за день время в игре нажатия комбо статистика", 7, "СЕГОДНЯ", "", "Главная"),
+        SItem("FPS в игре", "фпс кадры кадров в секунду лаги тормозит fps", 7, "fps", "fps", "Главная"),
+        SItem("Нагрузка ПК", "процессор цп cpu память озу ram нагрузка загрузка", 7, "fps", "pccpu", "Главная"),
+        SItem("Неделя", "график за неделю 7 дней время в игре рекорд", 7, "week", "", "Главная"),
+        SItem("Статус Roblox", "серверы сервера лежит сбой упал не работает status", 7, "ЗАПУСК ROBLOX", "rbstat", "Главная"),
         SItem("Рендер", "vulkan directx opengl d3d11 вулкан графика", 4, "ГРАФИКА", "ffg_rend", "Флаги › Графика"),
         SItem("Сглаживание", "msaa края лесенка fps графика", 4, "ГРАФИКА", "ffg_msaa", "Флаги › Графика"),
         SItem("Текстуры", "качество текстур лаги память графика", 4, "ГРАФИКА", "ffg_tex", "Флаги › Графика"),
@@ -4917,7 +5020,7 @@ FFPlay(rejoin := false, srv := 0) {                ; rejoin - на сервер 
     if rejoin {
         r := srv ? srv : RbServers(true).last
         if !r
-            return FFMsg("Не нашёл прошлый сервер в логах Roblox — сначала зайди в игру")
+            return FFMsg("За последние 24 часа серверов нет — сначала зайди в игру")
         pid := r.place, job := r.job
     } else {
         pid := ["", FF_BLOX, FF_PID][FF_PLACE]
@@ -5174,11 +5277,52 @@ DrawHome(y) {
     x := 14, w := CNT_W
     y := LaunchCard(x, y, w) + 18
     y := TodayCard(x, y, w) + 14                  ; по просьбе: сначала «Сегодня», «Зайти обратно» - в самом низу
-    return RejoinBtn(x, y, w)
+    y := FpsCard(x, y, w) + 10                    ; 15 дек: FPS в игре (пинг снаружи не узнать, решили без него)
+    return RejoinBtn(x, y, w)                     ; по просьбе «Зайти обратно» снова в самом низу, FPS над ним
+}
+
+; FPS в игре: считает PresentMon (FpsTick), цифра обновляется раз в секунду. Зелёная от 60, жёлтая от 30, ниже - красная
+FpsCard(x, y, w) {
+    F := FPSM, v := (rbRunning && F.pid) ? F.val : -1, h := 52 + 34
+    Anchor("fps", y, h)
+    col := (v < 0) ? TEXT3 : (v >= 60) ? OK_CLR : (v >= 30) ? WARN_CLR : RED
+    GlassCard(x, y, w, h, 14, ARGB(v < 0 ? "FFFFFF" : col, v < 0 ? 30 : 80), 1)
+    ox := x + 12, oy := y + 10, d := 32
+    Ellipse(ox, oy, d, d, ARGB(v < 0 ? "FFFFFF" : col, v < 0 ? 14 : 45))
+    EllipseLine(ox, oy, d, d, ARGB(v < 0 ? "FFFFFF" : col, v < 0 ? 40 : 150), 1)
+    Icon(0xEC4A, ox, oy, d, d, ARGB(TEXT1), 12)    ; спидометр
+    sub := !rbRunning ? "зайди в игру — покажу"
+        : (F.err = "noexe") ? "нужен PresentMon — ставится с драйвером AMD"
+        : (F.err = "fail") ? "PresentMon не запустился"
+        : (v < 0) ? "считаю… (Roblox не свёрнут?)" : "кадров в секунду · сейчас"
+    Txt("FPS в игре", x + 56, y + 7, w - 56 - 100, 22, ARGB(TEXT1), 13, 1)
+    Txt(sub, x + 56, y + 28, w - 56 - 90, 18, ARGB(v < 0 ? TEXT3 : TEXT2), 10.5)
+    uw := TxtW("fps", 11)
+    Txt(v < 0 ? "—" : String(v), x + w - 16 - uw - 4 - 80, y, 80, 52, ARGB(v < 0 ? TEXT3 : col), 22, 1, 2)
+    Txt("fps", x + w - 16 - uw, y + 20, uw + 4, 20, ARGB(TEXT3), 11)
+    AddHit(x, y, w, 52, "fps", 0, "Кадров в секунду в Roblox прямо сейчас · считает PresentMon, пока открыта «Главная»")
+    ; 16 дек: нагрузка ПК - процессор и память, чтобы видно было, отчего проседает
+    ry := y + 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    hw := (w - 32 - 16) / 2
+    for i, it in [["Процессор", PCL.cpu, "pccpu", "Загрузка процессора всего ПК (не только Roblox)"]
+        , ["Память", PCL.ram, "pcram", "Сколько оперативной памяти занято на ПК"]] {
+        bx := x + 16 + (i - 1) * (hw + 16), pv := it[2]
+        pc := (pv < 0) ? TEXT3 : (pv >= 90) ? RED : (pv >= 75) ? WARN_CLR : OK_CLR
+        lw := TxtW(it[1], 10.5)
+        Txt(it[1], bx, ry, lw + 4, 34, ARGB(TEXT2), 10.5, 0, 0)
+        tx := bx + lw + 8, tw := hw - lw - 8 - 38
+        Box(tx, ry + 14, tw, 6, 3, ARGB("FFFFFF", 16))
+        if (pv > 0)
+            Box(tx, ry + 14, Max(6, tw * Min(pv, 100) / 100), 6, 3, ARGB(pc))
+        Txt(pv < 0 ? "—" : pv "%", bx + hw - 36, ry, 36, 34, ARGB(pv < 0 ? TEXT3 : TEXT1), 11, 1, 2)
+        AddHit(bx, ry, hw, 34, it[3], 0, it[4])
+    }
+    return y + h
 }
 
 ; «Зайти обратно» (15 дек): на тот же сервер, где был в последний раз - номер сервера из логов Roblox.
-; Справа стрелочка: раскрывает все сервера за сегодня, клик по строке - зайти на этот сервер.
+; Справа стрелочка: раскрывает все сервера за последние 24 часа (16 дек; было - с полуночи), клик по строке - зайти на этот сервер.
 RejoinBtn(x, y, w) {
     sv := RbServers(), r := sv.last, list := sv.today, n := list.Length
     hv := HoverT("rejoin"), hm := HoverT("rjmore")
@@ -5203,14 +5347,14 @@ RejoinBtn(x, y, w) {
     Ellipse(cx, cy, 30, 30, ARGB("FFFFFF", (rjOpen ? 26 : 12) + 26 * hm))
     EllipseLine(cx, cy, 30, 30, ARGB("FFFFFF", 30 + 40 * hm), 1)
     Icon(rjOpen ? 0xE70E : 0xE70D, cx, cy + 1, 30, 30, ARGB(TEXT1), 10)
-    AddHit(cx - 6, y + 4, 44, 44, "rjmore", RjToggle, rjOpen ? "Свернуть" : "Все сервера за сегодня")
+    AddHit(cx - 6, y + 4, 44, 44, "rjmore", RjToggle, rjOpen ? "Свернуть" : "Все сервера за 24 часа (старше — убираются сами)")
     if !rjOpen
         return y + h
     ry := y + 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     ry += 8
     if !n {
-        Txt("Сегодня ещё не заходил ни на один сервер", x + 16, ry, w - 32, lh, ARGB(TEXT3), 11)
+        Txt("За последние 24 часа серверов нет", x + 16, ry, w - 32, lh, ARGB(TEXT3), 11)
         return y + h
     }
     for i, s in list {
@@ -5218,7 +5362,7 @@ RejoinBtn(x, y, w) {
         cur := again && ffRejoinJob = s.job
         Box(x + 8, ry + 1, w - 16, lh - 2, 9, ARGB(cur ? ACCENT : "FFFFFF", cur ? 70 : 6 + 24 * hv))
         Txt(s.t, x + 18, ry, 50, lh, ARGB(TEXT1), 12, 1)
-        Txt(cur ? "нажми ещё раз" : PlaceNm(s.place) (i = 1 ? " · последний" : ""), x + 70, ry, w - 170, lh
+        Txt(cur ? "нажми ещё раз" : PlaceNm(s.place) (s.day != "" ? " · " s.day : "") (i = 1 ? " · последний" : ""), x + 70, ry, w - 170, lh
             , ARGB(cur ? ACC_L : (i = 1) ? ACC_L : TEXT2), 11)
         Txt("#" SubStr(s.job, 1, 8), x + w - 112, ry, 94, lh, ARGB(TEXT3), 10, 0, 2)
         AddHit(x + 8, ry, w - 16, lh, id, FFPlay.Bind(true, s)
@@ -5250,6 +5394,7 @@ RbServers(fresh := false) {
             lst .= A_LoopFileTimeCreated "`t" A_LoopFileSize "`t" A_LoopFileFullPath "`n"
     lst := Sort(RTrim(lst, "`n"), "R")
     today := A_YYYY A_MM A_DD, off := DateDiff(A_Now, A_NowUTC, "Minutes")
+    cut := DateAdd(A_Now, -24, "Hours")             ; 16 дек: сервера старше 24 часов убираются (и из списка, и с кнопки)
     last := 0, out := [], seen := Map(), used := Map()
     for ln in StrSplit(lst, "`n") {
         if (A_Index > 40 || ln = "")
@@ -5268,19 +5413,21 @@ RbServers(fresh := false) {
             fc[p] := {size: f[2], js: js}
         }
         for j in fc[p].js {
+            if (j.loc < cut)                        ; старше суток - не показываем
+                continue
             if !last
                 last := j
-            if (SubStr(j.loc, 1, 8) = today && !seen.Has(j.job))
+            if !seen.Has(j.job)
                 seen[j.job] := 1, out.Push(j)
         }
-        if (last && SubStr(f[1], 1, 8) < today)     ; дошли до вчерашних логов - дальше не нужно
+        if (f[1] < cut)                             ; лог начат раньше, чем сутки назад - дальше только старее
             break
     }
     for p in [fc*]                                  ; удалённые логи - из кэша
         if !used.Has(p)
             fc.Delete(p)
     for j in out
-        j.t := FormatTime(j.loc, "HH:mm")
+        j.t := FormatTime(j.loc, "HH:mm"), j.day := (SubStr(j.loc, 1, 8) = today) ? "" : "вчера"
     if last
         last.t := ((SubStr(last.loc, 1, 8) = today) ? "" : FormatTime(last.loc, "d MMM") " ") FormatTime(last.loc, "HH:mm")
     res := {last: last, today: out}
@@ -5295,7 +5442,172 @@ TodayCard(x, y, w) {
     Tile(x, y, tw, 78, "В игре", tm[1], tm[2], ACCENT)
     Tile(x + tw + 8, y, tw, 78, "Нажатий", Today("Spam") + Today("Click"), "", PINK)
     Tile(x + 2 * (tw + 8), y, tw, 78, "Комбо", Today("Combo"), "раз", CYAN)
-    return y + 78
+    return WeekCard(x, y + 78 + 8, w)
+}
+
+; «Неделя» (16 дек): столбики - время в Roblox за последние 7 дней, сегодня ярче; наведи на столбик - всё за тот день
+WeekCard(x, y, w) {
+    wk := WeekData(), h := 118, mx := 0, best := 0
+    for dd in wk
+        if (dd.sec > mx)
+            mx := dd.sec, best := dd
+    Anchor("week", y, h)
+    GlassCard(x, y, w, h, 14, ARGB(ACCENT, 60))
+    Txt("Неделя · время в игре", x + 16, y + 8, w - 150, 20, ARGB(TEXT1), 12, 1)
+    if best
+        Txt("рекорд " WkTime(best.sec) " · " WkDay(best.d, true), x + w - 16 - 170, y + 9, 170, 18, ARGB(TEXT3), 10.5, 0, 2)
+    gx := x + 14, gw := w - 28, cw := gw / 7, by := y + 96, bh := 50       ; by - низ столбиков
+    for i, dd in wk {
+        cx := gx + (i - 1) * cw, isT := (i = 7), hv := HoverT("wk" i)
+        bw := Min(26, cw - 12), bx := cx + (cw - bw) / 2
+        Box(bx, by - bh, bw, bh, 6, ARGB("FFFFFF", 6 + 10 * hv))          ; подложка столбика
+        if (dd.sec > 0) {
+            hh := Max(6, Round(bh * dd.sec / Max(mx, 1)))
+            Box(bx, by - hh, bw, hh, 6, isT ? [ARGB(ACC_HI), ARGB(ACCENT), 1] : ARGB(ACCENT, (dd.est ? 70 : 120) + 80 * hv))
+            Txt(WkTime(dd.sec), cx, by - hh - 16, cw, 14, ARGB(isT ? TEXT1 : TEXT3), 9, isT, 1)
+        }
+        Txt(isT ? "сегодня" : WkDay(dd.d), cx, by + 2, cw, 16, ARGB(isT ? ACC_L : TEXT3), 9.5, isT, 1)
+        tip := WkDay(dd.d, true) ": " (dd.sec ? FmtHours(dd.sec) " в игре" : "в игру не заходил")
+        if (dd.press >= 0)
+            tip .= " · нажатий " FmtNum(dd.press) " · комбо " FmtNum(dd.combo)
+        else if dd.est
+            tip .= " (по логам Roblox — нажатия тогда ещё не считались)"
+        AddHit(cx, y + 30, cw, h - 30, "wk" i, 0, tip)
+    }
+    return y + h
+}
+WkTime(s) => (s >= 3600) ? (s // 3600) ":" Format("{:02}", Mod(s // 60, 60)) : (s // 60) "м"
+WkDay(d, full := false) {
+    static dn := ["вс", "пн", "вт", "ср", "чт", "пт", "сб"]
+    wd := dn[FormatTime(d, "WDay")]
+    return full ? wd " " FormatTime(d, "d MMM") : wd
+}
+
+; FPS в игре (15 дек): PresentMon пишет каждый кадр Roblox строкой CSV в трубу; FpsRead раз в 250 мс забирает строки,
+; FpsTick (из StatTick, раз в секунду) считает кадры за секунду. Запущен, только пока видна «Главная» и открыт Roblox.
+; PresentMon - свой PresentMon.exe рядом с PomiTrap или тот, что ставит драйвер AMD; прав админа не надо (свои процессы).
+; Сессия ETW - своя (PomiTrapFps), чтобы не мешать оверлею Radeon; при остановке гасится через -terminate_existing.
+global FPSM := {pid: 0, hp: 0, rd: 0, buf: "", col: 0, sc: Map(), val: -1, quiet: 0, retry: 0, err: ""}
+
+FpsExe() {
+    for p in [A_ScriptDir "\PresentMon.exe", EnvGet("ProgramFiles") "\AMD\CNext\CNext\PresentMon-x64.exe"]
+        if FileExist(p)
+            return p
+    return ""
+}
+
+FpsStart() {
+    F := FPSM, F.retry := A_TickCount + 15000
+    exe := FpsExe()
+    if (exe = "") {
+        F.err := "noexe"
+        return
+    }
+    sa := Buffer(3 * A_PtrSize, 0)                   ; SECURITY_ATTRIBUTES: ручка записи наследуется PresentMon
+    NumPut("UInt", sa.Size, sa, 0), NumPut("Int", 1, sa, 2 * A_PtrSize)
+    rd := 0, wr := 0
+    if !DllCall("CreatePipe", "Ptr*", &rd, "Ptr*", &wr, "Ptr", sa, "UInt", 0x40000)   ; 256 КБ - чтобы PresentMon не ждал
+        return
+    DllCall("SetHandleInformation", "Ptr", rd, "UInt", 1, "UInt", 0)
+    si := Buffer((A_PtrSize = 8) ? 104 : 68, 0)      ; STARTUPINFOW
+    NumPut("UInt", si.Size, si, 0)
+    fo := (A_PtrSize = 8) ? 60 : 44
+    NumPut("UInt", 0x101, si, fo)                    ; STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW, окно скрыто
+    NumPut("Ptr", 0, "Ptr", wr, "Ptr", wr, si, (A_PtrSize = 8) ? 80 : 56)
+    pi := Buffer(2 * A_PtrSize + 8, 0)
+    cmd := '"' exe '" -process_name "' RB_EXE '" -output_stdout -no_top -no_track_display'
+        . ' -session_name PomiTrapFps -stop_existing_session -terminate_on_proc_exit'
+    cb := Buffer(StrPut(cmd) * 2), StrPut(cmd, cb)
+    ok := DllCall("CreateProcessW", "Ptr", 0, "Ptr", cb, "Ptr", 0, "Ptr", 0, "Int", 1, "UInt", 0x08000000
+        , "Ptr", 0, "Ptr", 0, "Ptr", si, "Ptr", pi)
+    DllCall("CloseHandle", "Ptr", wr)
+    if !ok {
+        DllCall("CloseHandle", "Ptr", rd)
+        F.err := "fail"
+        return
+    }
+    DllCall("CloseHandle", "Ptr", NumGet(pi, A_PtrSize, "Ptr"))
+    F.hp := NumGet(pi, 0, "Ptr"), F.pid := NumGet(pi, 2 * A_PtrSize, "UInt"), F.rd := rd
+    F.buf := "", F.col := 0, F.sc := Map(), F.quiet := 0, F.err := ""
+    SetTimer FpsRead, 250
+}
+
+FpsStop() {
+    F := FPSM
+    SetTimer FpsRead, 0
+    if F.pid {
+        if (DllCall("WaitForSingleObject", "Ptr", F.hp, "UInt", 0) != 0)
+            try ProcessClose F.pid
+        if ((exe := FpsExe()) != "")                 ; убитый PresentMon оставляет сессию ETW - погасить
+            try Run '"' exe '" -terminate_existing -session_name PomiTrapFps', , "Hide"
+    }
+    for h in [F.hp, F.rd]
+        if h
+            DllCall("CloseHandle", "Ptr", h)
+    F.pid := 0, F.hp := 0, F.rd := 0, F.buf := "", F.val := -1, F.sc := Map()
+}
+
+; забрать из трубы всё, что PresentMon успел написать: строки кадров - в счётчики по цепочкам кадров (SwapChain)
+FpsRead() {
+    F := FPSM
+    if !F.rd
+        return
+    Loop 8 {
+        av := 0
+        if (!DllCall("PeekNamedPipe", "Ptr", F.rd, "Ptr", 0, "UInt", 0, "Ptr", 0, "UInt*", &av, "Ptr", 0) || !av)
+            break
+        b := Buffer(Min(av, 0x40000)), got := 0
+        if (!DllCall("ReadFile", "Ptr", F.rd, "Ptr", b, "UInt", b.Size, "UInt*", &got, "Ptr", 0) || !got)
+            break
+        F.buf .= StrGet(b, got, "CP0")
+    }
+    if !(p := InStr(F.buf, "`n", , -1))
+        return
+    txt := SubStr(F.buf, 1, p - 1), F.buf := SubStr(F.buf, p + 1)
+    for ln in StrSplit(txt, "`n", "`r") {
+        cs := StrSplit(ln, ",")                      ; не f: в AHK f и F - одна переменная
+        if !F.col {                                  ; до заголовка CSV - предупреждения, пропустить
+            for i, c in cs
+                if (c = "msBetweenPresents")
+                    F.col := i
+            continue
+        }
+        if (cs.Length < F.col || !IsNumber(cs[F.col]))
+            continue
+        a := F.sc.Has(cs[3]) ? F.sc[cs[3]] : (F.sc[cs[3]] := [0, 0.0])
+        a[1]++, a[2] += cs[F.col]
+    }
+}
+
+; раз в секунду: want - нужен ли FPS сейчас; FPSM.val - кадров в секунду или -1 (нет кадров / нет PresentMon)
+FpsTick(want) {
+    F := FPSM
+    if !want {
+        if F.pid
+            FpsStop()
+        return
+    }
+    if (F.pid && DllCall("WaitForSingleObject", "Ptr", F.hp, "UInt", 0) = 0) {   ; PresentMon закрылся сам
+        FpsRead()
+        if !F.col
+            F.err := "fail"
+        FpsStop(), F.retry := A_TickCount + 15000
+    }
+    if !F.pid {
+        if (A_TickCount >= F.retry)
+            FpsStart()
+        return
+    }
+    FpsRead()
+    best := 0
+    for sc, a in F.sc                                ; у Roblox одна цепочка кадров, но если вдруг две - главная
+        if (!best || a[1] > best[1])
+            best := a
+    F.sc := Map()
+    if (best && best[2] > 0)
+        F.val := Round(best[1] * 1000 / best[2]), F.quiet := 0
+    else if (++F.quiet >= 3)                         ; Roblox свёрнут - кадров нет
+        F.val := -1
 }
 
 DrawFonts(y) {
@@ -5399,6 +5711,17 @@ PlayBig(x, y, w, L) {
     Txt(rbRunning ? "Roblox уже запущен" : "через " FFNm(L.name) " · " place, x + 68, y + 32, w - 80, 18, ARGB(ACC_L), 11.5)
     AddHit(x, y, w, h, "ffplay", () => FFPlay()
         , "Запустить Roblox с этими настройками" ((L.exe != "") ? " (через " FFNm(L.name) ")" : ""))
+    ; 16 дек: статус серверов Roblox - точка справа вверху (клик - страница статуса)
+    si := RbStatusInfo(), hs := HoverT("rbstat")
+    sw := TxtW(si.txt, 10.5), px := x + w - 14 - sw - 24, py := y + 9
+    Box(px, py, sw + 24, 22, 11, ARGB("000000", 40 + 30 * hs))
+    if (RBS.code > 100)
+        Ellipse(px + 5, py + 4, 14, 14, ARGB(si.col, 60))                  ; ореол, когда что-то не так
+    Ellipse(px + 8, py + 7, 8, 8, ARGB(si.col))
+    Txt(si.txt, px + 20, py, sw + 4, 22, ARGB(si.col = TEXT3 ? TEXT3 : TEXT1), 10.5)
+    AddHit(px, py, sw + 24, 22, "rbstat", () => Run("https://status.roblox.com")
+        , "Серверы Roblox по status.roblox.com" (RBS.player != "" ? " · игра: " RbStName(RBS.player) : "")
+        . " · проверяется раз в 2 минуты, пока открыта «Главная» · клик — открыть страницу")
     Decor(x, y, w, 41)
     return y + h
 }
@@ -7967,7 +8290,8 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
-    [85, "На «Главной» — «Зайти обратно»: одной кнопкой на тот же сервер, где был в последний раз (после вылета или кика). Стрелочка справа раскрывает все сервера за сегодня — жми любой, и зайдёшь туда. Ниже «Сегодня»: сколько ты сегодня в игре, нажатий и комбо — с полуночи считается заново"],
+    [86, "На «Главной» над «Зайти обратно» — FPS в игре: сколько кадров в секунду у Roblox прямо сейчас, цифра обновляется каждую секунду (зелёная от 60, жёлтая от 30, ниже — красная). Считает PresentMon, который ставится с драйвером AMD. В «Зайти обратно» теперь сервера за последние 24 часа (вчерашние с пометкой «вчера»), а те, что старше, убираются сами. Ещё на «Главной»: под «Сегодня» — неделя столбиками (время в игре за 7 дней, наведи на день — нажатия и комбо), в карточке FPS — нагрузка процессора и памяти, а на кнопке «Играть» — работают ли сейчас серверы Roblox"],
+    [85,"На «Главной» — «Зайти обратно»: одной кнопкой на тот же сервер, где был в последний раз (после вылета или кика). Стрелочка справа раскрывает все сервера за сегодня — жми любой, и зайдёшь туда. Ниже «Сегодня»: сколько ты сегодня в игре, нажатий и комбо — с полуночи считается заново"],
     [84, "Новая вкладка «Главная» — она первая: большая кнопка «Играть» (как «Трап включён»), через что и куда заходить. Встроенную музыку Spotify убрали. Новый котик в игре — плоский, как наклейка: лежит за столом с клавой и мышкой. Жмёшь клавишу — хлопает левой лапой по клаве (пока держишь — лапа лежит), кликаешь — правой по мышке, в покое лапы подняты и видно розовые подушечки. Наряды по вайбам остались"],
     [83, "Котик в игре больше не живёт своей жизнью: стучит лапкой по клаве, только когда ты жмёшь клавишу, а кликает мышкой (левой или правой кнопкой), когда кликаешь ты. Сам только дышит и моргает"],
     [82, "Вместо фигурок в игре теперь котик: белый кот сидит за клавиатурой, стучит лапками (клавиши загораются), иногда берёт мышку и кликает. Наряжается под вайб: зимой — шапка с помпоном и шарф, весной — венок из сакуры, летом — соломенная шляпа и очки, осенью — шляпа ведьмы и тыковка; с «Тянками» — просто белый кот. При комбо подпрыгивает. Исправления:поиск находит «Анти-АФК», «вкл/выкл» и слова с «ё» в английской раскладке; звёздочки и лепестки на плашках больше не залезают на текст; длинное имя шрифта не наезжает на «без русских букв»; свой шрифт из папки fonts теперь ставится; куски фигурки больше не мелькают на панели; «Проверяю…» не висит без интернета; анти-АФК не прыгает, пока PomiTrap заблокирован"],
