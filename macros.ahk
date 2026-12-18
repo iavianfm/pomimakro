@@ -1,4 +1,4 @@
-#Requires AutoHotkey v2.0
+﻿#Requires AutoHotkey v2.0
 #SingleInstance Force
 #MaxThreadsPerHotkey 2      ; чтобы вторым нажатием можно было выключить спам/автоклик
 
@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 86 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 87 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1255,6 +1255,9 @@ global ACCENT := IniRead(INI, "Main", "Accent", DEF_ACCENT)
 if !RegExMatch(ACCENT, "^[0-9A-Fa-f]{6}$")
     ACCENT := DEF_ACCENT
 global ACC_L := "", ACC_HI := "", TXT_ACCENT := "", ON_ACC := "FFFFFF"
+; визуалы в игре в цвет макро (Оформление → В игре → «В цвет макро», Main/GameAccent); OVTINT - включается
+; только на время рисования частиц/огоньков/вспышек поверх Roblox, тогда ARGB() перекрашивает через GameTint
+global GACC := (IniRead(INI, "Main", "GameAccent", 1) != "0"), OVTINT := false
 AccentDerive()
 AccentDerive() {                              ; светлый оттенок (текст) и чуть светлее (верх градиента)
     lk := Lum(ACCENT)                         ; очень тёмный цвет - текст акцентом светлее, иначе не читается
@@ -1554,7 +1557,34 @@ Img(path) {                                    ; логотипы и т.п. - г
 }
 
 ; ---------- рисование (всё в единицах макета; масштаб - через преобразование) ----------
-ARGB(rgb, a := 255) => ((Min(255, Max(0, Round(a))) << 24) | Integer("0x" rgb))
+ARGB(rgb, a := 255) => ((Min(255, Max(0, Round(a))) << 24) | Integer("0x" (OVTINT ? GameTint(rgb) : rgb)))
+
+; цвет частицы в игре -> оттенок акцента той же светлоты: белое остаётся белым, светлое - пастелью,
+; тёмное - тёмным оттенком. У блёклого акцента (белый, серый) светлота тянется к его собственной.
+GameTint(c) {
+    static memo := Map(), acc := "", Ha := 0, Sa := 0, La := 0
+    if (acc != ACCENT) {
+        memo := Map(), acc := ACCENT
+        r := Integer("0x" SubStr(acc, 1, 2)) / 255, g := Integer("0x" SubStr(acc, 3, 2)) / 255, b := Integer("0x" SubStr(acc, 5, 2)) / 255
+        mx := Max(r, g, b), mn := Min(r, g, b), d := mx - mn
+        La := (mx + mn) / 2
+        Sa := d ? d / (1 - Abs(mx + mn - 1)) : 0
+        Ha := !d ? 0 : (mx = r) ? (g - b) / d : (mx = g) ? (b - r) / d + 2 : (r - g) / d + 4
+        if (Ha < 0)
+            Ha += 6
+    }
+    if memo.Has(c)
+        return memo[c]
+    if (StrLen(c) != 6)
+        return c
+    r := Integer("0x" SubStr(c, 1, 2)) / 255, g := Integer("0x" SubStr(c, 3, 2)) / 255, b := Integer("0x" SubStr(c, 5, 2)) / 255
+    L := (Max(r, g, b) + Min(r, g, b)) / 2
+    L := Min(L, 1 - 0.14 * Sa)                      ; чистый белый (снег, блики) - светлая пастель акцента, иначе снег не меняется
+    L += (La - L) * (1 - Sa) * 0.6
+    ch := (1 - Abs(2 * L - 1)) * Sa, xx := ch * (1 - Abs(Mod(Ha, 2) - 1)), m := L - ch / 2   ; (не C: в AHK c и C - одна переменная)
+    rgb := [[ch, xx, 0], [xx, ch, 0], [0, ch, xx], [0, xx, ch], [xx, 0, ch], [ch, 0, xx]][Min(5, Floor(Ha)) + 1]
+    return memo[c] := Format("{:02X}{:02X}{:02X}", Round((rgb[1] + m) * 255), Round((rgb[2] + m) * 255), Round((rgb[3] + m) * 255))
+}
 
 MixARGB(c1, c2, t) {
     t := Min(1, Max(0, t)), res := 0
@@ -3260,6 +3290,8 @@ DrawSettings(y) {
         , "Размер панели · Ctrl + колесо мыши — плавно, за уголок справа внизу — высота")
     y += 30 + 18
 
+    ; (16 дек тут был раздел «Клава и мышь в игре» - перенесён на «Главную» под стрелочку, как сервера у «Зайти обратно»)
+
     y := Section("ГОРЯЧИЕ КЛАВИШИ", y)
     rows := [["Вкл / выкл макрос", "mt"], ["Сменить профиль", "pt"], ["Спрятать / показать панель", "ht"], ["Закрыть PomiTrap", "xt"]]
     ch := rows.Length * 44 + 4
@@ -3471,7 +3503,7 @@ DrawDecor(y) {
 
     ; В ИГРЕ - поверх Roblox; своя тема, не зависит от панели
     y := Section("В ИГРЕ", y)
-    ch := 64 + 64 + 44 + 44 + 44 + 4
+    ch := 64 + 64 + 44 + 44 + 44 + 44 + 4
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 29)
     ry := y + 2
@@ -3481,14 +3513,14 @@ DrawDecor(y) {
         , !OVL ? 6 : (OVL_SEA = 5) ? 1 : OVL_SEA + 1, (j) => (j = 6) ? (OVL ? ToggleGameFx() : 0) : SetGameFxSea([5, 1, 2, 3, 4][j])
         , "Что падает на экране Roblox — своя тема, не зависит от панели; «Нет» — выключить визуалы в игре")
     ry += 64
-    ; фигурка - сразу под темой «В игре» (так попросили); v83 - котик с клавой и мышкой, наряд по вайбу:
-    ; тянки (просто белый), зима, весна, лето (MASCOT 5), осень (MASCOT 4), нет
+    ; фигурка - сразу под темой «В игре» (так попросили): тянка, снеговик, сакура, пломбир (MASCOT 5), тыква (MASCOT 4), нет
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Котик в игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Txt("Фигурка в игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
     Txt("справа от хотбара", x + 150, ry + 8, w - 166, 18, ARGB(TEXT3), 10.5, 0, 2)
-    Seg("mascot", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
+    ; 16 дек: котика (v82-v86) убрали по просьбе - снова старые фигурки под каждое время года (номера MASCOT прежние)
+    Seg("mascot", x + 14, ry + 30, w - 28, 28, ["Тянка", "Снеговик", "Сакура", "Пломбир", "Тыква", "Нет"]
         , [6, 1, 2, 3, 5, 4][MASCOT + 1], (j) => SetMascot([1, 2, 3, 5, 4, 0][j])
-        , "Белый котик с клавой и мышкой в Roblox внизу справа — рядом с «Summon Sea Beast» в Blox Fruits; жмёшь клавишу — хлопает лапой по клаве, кликаешь — по мышке; при комбо подпрыгивает", 0, 10.5)
+        , "Фигурка в Roblox внизу справа — рядом с «Summon Sea Beast» в Blox Fruits: тянка гуляет, у снеговика падает морковка, сакура качается, пломбир тает, тыква улыбается; при комбо подпрыгивает", 0, 10.5)
     ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
@@ -3505,6 +3537,12 @@ DrawDecor(y) {
     Txt("огоньки и звёзды", x + 16 + TxtW("Живой экран", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
     Toggle("glively", x + w - 14 - 40, ry + 11, GLIVELY, () => ToggleGLively()
         , "В Roblox: огоньки бегут по краю экрана (при спаме и автоклике — быстрее), иногда падает звезда")
+    ry += 44
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("В цвет макро", x + 16, ry, 230, 44, ARGB(vcl), 12.5)
+    Txt("как «Цвет» выше", x + 16 + TxtW("В цвет макро", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
+    Toggle("gacc", x + w - 14 - 40, ry + 11, GACC, () => ToggleGAcc()
+        , "Всё, что падает в Roblox, огоньки, звёзды и вспышки — оттенками цвета, выбранного в «Цвет»; выключено — цвета темы (снег белый, листья оранжевые…)")
     return y + ch
 }
 
@@ -3883,8 +3921,9 @@ SearchIdx() {
         SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 6, "В ИГРЕ", "gamefxsea", "Оформление › В игре"),
         SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 6, "В ИГРЕ", "gamefxsea", "Оформление › В игре"),
         SItem("Сколько визуалов", "мало средне много снег", 6, "В ИГРЕ", "gamefxamt", "Оформление › В игре"),
+        SItem("В цвет макро", "цвет визуалов в игре акцент roblox роблокс снег листья огоньки перекрасить оттенок", 6, "В ИГРЕ", "gacc", "Оформление › В игре"),
         SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 6, "В ИГРЕ", "gburst", "Оформление › В игре"),
-        SItem("Котик в игре", "фигурка кот котик клава клавиатура мышка тянка зима весна лето осень шапка шляпа хотбар summon sea beast blox fruits бф справа стоит", 6, "В ИГРЕ", "mascot", "Оформление › В игре"),
+        SItem("Фигурка в игре", "фигурка персонаж тянка снеговик сакура пломбир мороженое тыква зима весна лето осень хотбар summon sea beast blox fruits бф справа стоит", 6, "В ИГРЕ", "mascot", "Оформление › В игре"),
         SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 6, "В ИГРЕ", "glively", "Оформление › В игре"),
         SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 6, "ОКНО И ПЛАШКИ", "lively", "Оформление › Окно и плашки"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
@@ -3900,6 +3939,9 @@ SearchIdx() {
         SItem("Нагрузка ПК", "процессор цп cpu память озу ram нагрузка загрузка", 7, "fps", "pccpu", "Главная"),
         SItem("Неделя", "график за неделю 7 дней время в игре рекорд", 7, "week", "", "Главная"),
         SItem("Статус Roblox", "серверы сервера лежит сбой упал не работает status", 7, "ЗАПУСК ROBLOX", "rbstat", "Главная"),
+        SItem("Клава и мышь на экране", "клавиатура клава мышь мышка нажатия кнопки показывать видно экран оверлей keystrokes key viewer тикток", 7, "kv", "kvon", "Главная"),
+        SItem("Двигать клаву и мышь", "переместить сдвинуть место положение где экран клавиатура мышь мышка оверлей стрелочка", 7, "kv", "kvmore", "Главная › Клава и мышь"),
+        SItem("Размер клавы на экране", "мелкая обычная крупная клавиатура мышь больше меньше", 7, "kv", "kvmore", "Главная › Клава и мышь"),
         SItem("Рендер", "vulkan directx opengl d3d11 вулкан графика", 4, "ГРАФИКА", "ffg_rend", "Флаги › Графика"),
         SItem("Сглаживание", "msaa края лесенка fps графика", 4, "ГРАФИКА", "ffg_msaa", "Флаги › Графика"),
         SItem("Текстуры", "качество текстур лаги память графика", 4, "ГРАФИКА", "ffg_tex", "Флаги › Графика"),
@@ -5278,6 +5320,7 @@ DrawHome(y) {
     y := LaunchCard(x, y, w) + 18
     y := TodayCard(x, y, w) + 14                  ; по просьбе: сначала «Сегодня», «Зайти обратно» - в самом низу
     y := FpsCard(x, y, w) + 10                    ; 15 дек: FPS в игре (пинг снаружи не узнать, решили без него)
+    y := KvCard(x, y, w) + 10                     ; 16 дек: клава и мышь поверх Roblox (двигать - под стрелочкой)
     return RejoinBtn(x, y, w)                     ; по просьбе «Зайти обратно» снова в самом низу, FPS над ним
 }
 
@@ -5972,6 +6015,12 @@ ToggleLively() {
     Tip(LIVELY ? "Живая панель: свет по рамке и блики" : "Живая панель выключена")
     Invalidate()
 }
+ToggleGAcc() {
+    global GACC := !GACC
+    try IniWrite GACC ? 1 : 0, INI, "Main", "GameAccent"
+    Tip(GACC ? "Визуалы в игре — в цвет макро" : "Визуалы в игре — цвета темы")
+    Invalidate()
+}
 ToggleGBurst() {
     global GBURST := !GBURST
     try IniWrite GBURST ? 1 : 0, INI, "Main", "GameBurst"
@@ -6029,7 +6078,7 @@ OvPart(top, W, H, s) {
 }
 
 OvTick() {
-    global DG, ovG
+    global DG, ovG, OVTINT := false                 ; (если прошлый кадр упал посреди рисования - панель не останется перекрашенной)
     Critical                                        ; кадр панели посреди рисования подменил бы DG - куски фигурки летели на панель
     hw := 0, s := OVL_SEA
     if (!OVL && !MASCOT) {                          ; фигурка у хотбара работает и без падающих визуалов
@@ -6090,6 +6139,7 @@ OvTick() {
     if (OVL && GLIVELY)
         OvLivelyStep(t, dt, x, y, w, h, k, uw, uh, s)
     sv := DG
+    OVTINT := GACC                                  ; частицы, огоньки, вспышки - в цвет макро (фигурка - своими цветами)
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", OV.g, "UInt", 0)
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", OV.g, "Float", k, "Float", k, "Int", 0)
@@ -6098,8 +6148,9 @@ OvTick() {
         DrawPart(p, s, true)
     }
     if MASCOT {                                     ; фигурка справа от хотбара (у «Summon Sea Beast» в Blox Fruits)
-        DG := OV.g
+        DG := OV.g, OVTINT := false
         OvMascot(t, w, h)
+        OVTINT := GACC
         DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
         DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", OV.g, "Float", k, "Float", k, "Int", 0)
     }
@@ -6115,7 +6166,7 @@ OvTick() {
         DG := OV.g
         DrawBursts(OV.bursts)
     }
-    DG := sv
+    DG := sv, OVTINT := false
     pt := Buffer(8), sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4)
     NumPut("Int", x, "Int", y, pt), NumPut("Int", w, "Int", h, sz)
     NumPut("UChar", 0, "UChar", 0, "UChar", 255, "UChar", 1, bl)
@@ -6175,14 +6226,11 @@ OvLivelyDraw(t, uw, uh, s) {
     }
 }
 
-; ---------- фигурка в игре (Оформление → В игре → «Фигурка»): справа от хотбара, у «Summon Sea Beast» в Blox Fruits ----------
-; v83: вместо тянки/снеговика/сакуры/пломбира/тыквы - белый котик за клавиатурой с мышкой, наряжен под вайб:
-; 0 нет, 1 тянки (просто белый кот), 2 зима (шапка с помпоном, шарф), 3 весна (венок из сакуры),
-; 4 осень (шляпа ведьмы, тыковка), 5 лето (соломенная шляпа, очки) (Main/GameMascot - номера прежние).
-; Сидит на нижнем краю окна игры, стучит по клаве, иногда берёт мышку; при комбо подпрыгивает.
-; Рисуется в своих единицах: низ в (0, 0), вверх - минус, рост ~100. (старые фигурки - в macros.ahk.bak-before-cat)
+; ---------- фигурка в игре (Украшения → В игре → «Фигурка»): справа от хотбара, у «Summon Sea Beast» в Blox Fruits ----------
+; 0 нет, 1 тянка, 2 снеговик, 3 сакура, 4 тыква (Main/GameMascot). Стоит на нижнем краю окна игры,
+; чуть покачивается и "дышит", при комбо подпрыгивает. Рисуется в своих единицах: ноги в (0, 0), рост ~100.
 global MASCOT := IniInt("Main", "GameMascot", 0)
-if (MASCOT < 0 || MASCOT > 5)
+if (MASCOT < 0 || MASCOT > 5)                       ; 5 - пломбир (с v57)
     MASCOT := 0
 SetMascot(v) {
     global MASCOT := v
@@ -6195,110 +6243,119 @@ OvMascot(t, w, h) {
     mh := Min(170, Max(90, h * 0.1))                 ; рост в пикселях (не H: в AHK H и h - одна переменная!)
     S := mh / 100
     ; хотбар Blox Fruits - по центру снизу, «Summon Sea Beast» - 7-й слот (кончается ~w/2+225);
-    ; справа - панель скиллов (~210 пикс.): встаём между ними (+43 пикс. на 1440p - как попросили в v58)
-    cx := Min(w / 2 + 225 + 75 + 43 * h / 1440, w - 210 - 55 * S)
-    cx := Max(cx, w / 2 + 225 + 55 * S)              ; стол с клавой и мышкой - на хотбар и скиллы не заходят
-    CatPoll(t)                                       ; твои клики ЛКМ/ПКМ
-    MascotFig(t, cx, h, S)
+    ; справа - панель скиллов (~210 пикс.): встаём между ними
+    ; +43 пикс. на 1440p (~10 мм на мониторе 60 см) - с v58 отодвинута от хотбара, как попросили
+    cx := Min(w / 2 + 225 + 75 + 43 * h / 1440, w - 210 - 50 * S)
+    cx := Max(cx, w / 2 + 60)
+    ; v73: гуляет на ±20 мм от своего места (43 пикс. на 1440p ~ 10 мм): постоит 2,5-6 с, идёт к новой точке
+    static pos := 0, tgt := 0, wait := 0, lastT := 0, stepPh := 0
+    R := 86 * h / 1440
+    dt := (lastT && t > lastT) ? Min(100, t - lastT) : 0, lastT := t
+    if (Abs(tgt) > R)                                 ; сменилось разрешение - не уходим дальше 20 мм
+        tgt := Max(-R, Min(R, tgt)), pos := Max(-R, Min(R, pos))
+    if (MASCOT != 1)                                  ; ходит только тянка: v75 сакура качается, v76 пломбир тает, v77 у снеговика падает морковка, тыква улыбается
+        pos := 0, tgt := 0
+    d := tgt - pos, walk := 0
+    if (Abs(d) > 0.5) {
+        mv := Min(Abs(d), R / 1300 * dt)              ; 20 мм примерно за 1,3 с
+        pos += (d > 0 ? 1 : -1) * mv, walk := d > 0 ? 1 : -1
+        stepPh += dt / 1000 * 2 * 3.14159 * 1.8       ; ~3,6 шага в секунду (за цикл - левой и правой)
+        wait := t + Random(2500, 6000)
+    } else if (t >= wait) {
+        Loop 5                                        ; новая точка - не слишком близко к текущей
+            if (Abs((tgt := Random(-1.0, 1.0) * R) - pos) > R * 0.35)
+                break
+    }
+    if !walk
+        stepPh := 0
+    x := Max(w / 2 + 225 + 20, Min(cx + pos, w - 210 - 30 * S))   ; на хотбар и панель скиллов не заходит
+    ; (v66-v69 рядом стояла мелкая копия в других цветах - MascotFig(t + 2300, t, x, h, S * 0.56, 90) с MINI := true;
+    ;  с v70 убрана, попросили; цвета MINI в фигурках оставлены, но не используются)
+    MascotFig(t, t, x, h, S, 0, walk, stepPh)
 }
 
-; котик (v84 - плоский, как наклейка): лежит за столом, на столе клава и мышка. Жмёшь клавишу - левая лапа хлопает
-; по клаве, кликаешь - правая хлопает по мышке; в покое лапы подняты. Сначала стол с клавой и мышкой стоят на месте,
-; котик (тело и голова) и лапы при комбо подпрыгивают. (v82-v83 - объёмный котик, в macros.ahk.bak-before-flatcat)
-MascotFig(t, cx, base, S) {
+; одна фигурка: t - время анимации (у мелкой сдвинуто), rt - настоящее (прыжок при комбо), ноги в (cx, base)
+MascotFig(t, rt, cx, base, S, hopDelay, walk := 0, stepPh := 0) {
+    global MW := walk, MSP := stepPh                  ; походка - для ног/рук в самих фигурках (v74)
     hop := 0
-    if (OV.hop && (el := t - OV.hop) >= 0 && el < 450)
-        hop := Sin(3.14159 * el / 450) * 12
-    cs := CatState(t)
+    if (OV.hop && (el := rt - OV.hop - hopDelay) >= 0 && el < 450)
+        hop := Sin(3.14159 * el / 450) * 14
+    ; v72 «чуть анимировать»: раз в ~6,5 с сама подпрыгивает - присела, прыжок, пружинка при приземлении
+    q := 0, ip := Mod(t + 2600, 6500), lean := 0
+    if walk                                                        ; идёт: подскакивает на каждом шаге, наклон вперёд
+        hop := Max(hop, Abs(Sin(stepPh)) * (MASCOT = 1 ? 3 : 4.5)), q := -0.03 * Cos(2 * stepPh)
+            , lean := walk * (MASCOT = 1 ? 4 : 3) + Sin(stepPh) * (MASCOT = 1 ? 3 : 9)   ; без ног - вразвалочку
+    else if (MASCOT = 3)                                           ; сакура сама не прыгает - качается на ветру
+        lean := Sin(t / 1100) * 2.5 + Sin(t / 430) * 0.8
+    else if (MASCOT = 2)                                           ; снеговик сам не прыгает - у него морковка падает
+        lean := 0
+    else if (MASCOT = 5)                                           ; пломбир не прыгает и не качается - просто тает
+        lean := -Sin(t / 1700) * 3.2 - Sin(t / 730) * 0.8
+    else if (ip < 140)
+        q := Sin(3.14159 * ip / 140) * 0.07                       ; присела перед прыжком
+    else if (ip < 600)
+        hop := Max(hop, Sin(3.14159 * (ip - 140) / 460) * 9), q := -0.04 * Sin(3.14159 * (ip - 140) / 460)   ; в воздухе вытянулась
+    else if (ip < 820)
+        q := Sin(3.14159 * (ip - 600) / 220) * 0.06 * (1 - (ip - 600) / 440)   ; пружинит при приземлении
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
-    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", base - 2, "Int", 0)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", base - 4, "Int", 0)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", S, "Float", S, "Int", 0)
-    switch MASCOT {                                  ; что вокруг - по вайбу (за котиком, не по мордочке)
-        case 1:                                      ; сердечки над ушком
+    Ellipse(-26 + hop * 0.4, -4, 52 - hop * 0.8, 8, ARGB("000000", 70 - hop * 2))   ; тень
+    breathe := (MASCOT = 5) ? 1 - q : 1 + 0.025 * Sin(t / 520) - q      ; пломбир не «дышит»
+    st := 0
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -hop, "Int", 0)
+    DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", DG, "Float", Sin(t / 1700) * 3.2 + Sin(t / 730) * 0.8 + lean, "Int", 0)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", 2 - breathe, "Float", breathe, "Int", 0)
+    switch MASCOT {
+        case 1: MascotGirl(t)                       ; (до v57 тут была круглая наклейка из tyans - попросили стоячую)
+        case 2: MascotSnowman(t)
+        case 3: MascotSakura(t)
+        case 4: MascotPumpkin(t)
+        case 5: MascotIceCream(t)
+    }
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    switch MASCOT {                                  ; что вокруг (не качается вместе с фигуркой)
+        case 1:                                      ; сердечки поднимаются над ушком (раньше - от щеки, налезали на бантик)
             Loop 3 {
                 ph := Mod(t / 2600 + A_Index / 3, 1), a := Sin(ph * 3.14159)
-                Heart(28 + A_Index * 4 + Sin(t / 500 + A_Index) * 4, -96 - ph * 44, 3.2 + A_Index * 0.4
+                Heart(24 + A_Index * 4 + Sin(t / 500 + A_Index) * 4, -106 - ph * 44, 3.2 + A_Index * 0.4
                     , ARGB(["F472B6", "F9A8D4", "E879F9"][A_Index], 220 * a))
             }
-        case 2:                                      ; снежок
+        case 5:                                      ; холодные искорки
+            Loop 4 {
+                ph := Mod(t / (2400 + A_Index * 450) + A_Index * 0.27, 1), a := Sin(ph * 3.14159)
+                Star4(Sin(A_Index * 4.7) * 26 + Sin(t / 650 + A_Index) * 4, -50 - ph * 45, 2.2 + Mod(A_Index, 2)
+                    , ARGB(["FFFFFF", "DDF0FF"][Mod(A_Index, 2) + 1], 230 * a))
+            }
+        case 2:                                      ; снежок вокруг
             Loop 7 {
                 ph := Mod(t / (2600 + A_Index * 350) + A_Index * 0.37, 1), a := Sin(ph * 3.14159)
-                Ellipse(Sin(A_Index * 12.3) * 46 + Sin(t / 800 + A_Index) * 4 - 1.3, -125 + ph * 95, 2.6, 2.6, ARGB("FFFFFF", 230 * a))
+                Ellipse(Sin(A_Index * 12.3) * 38 + Sin(t / 800 + A_Index) * 4 - 1.3, -125 + ph * 125, 2.6, 2.6, ARGB("FFFFFF", 230 * a))
             }
-        case 3:                                      ; лепестки сакуры
+        case 3:                                      ; лепестки падают с кроны
             Loop 6 {
                 ph := Mod(t / (3000 + A_Index * 420) + A_Index * 0.29, 1), a := Sin(ph * 3.14159)
-                px := Sin(A_Index * 7.1) * 36 + ph * 22 + Sin(t / 600 + A_Index) * 5, py := -115 + ph * 85
+                px := Sin(A_Index * 7.1) * 28 + ph * 22 + Sin(t / 600 + A_Index) * 5, py := -80 + ph * 80
                 rs := RotBegin(px, py, t / 6 + A_Index * 60, 0.5 + 0.5 * Abs(Cos(t / 400 + A_Index)))
                 Ellipse(-2.6, -1.5, 5.2, 3, ARGB(["FBCFE8", "F9A8D4", "F472B6"][Mod(A_Index, 3) + 1], 230 * a))
                 RotEnd(rs)
             }
-        case 4:                                      ; осенние листья
-            Loop 5 {
-                ph := Mod(t / (3400 + A_Index * 460) + A_Index * 0.23, 1), a := Sin(ph * 3.14159)
-                Leaf(Sin(A_Index * 5.9) * 40 + Sin(t / 700 + A_Index) * 7, -120 + ph * 90, 3.4
-                    , t / 9 + A_Index * 70, ["F97316", "EA580C", "FBBF24", "DC2626", "D97706"][A_Index], 0.5 + 0.5 * Abs(Cos(t / 500 + A_Index)), a)
-            }
-        case 5:                                      ; солнечные блёстки
-            Loop 5 {
+        case 4:                                      ; светлячки-искорки над тыквой
+            Loop 4 {
                 ph := Mod(t / (2200 + A_Index * 500) + A_Index * 0.31, 1), a := Sin(ph * 3.14159)
-                Star4(Sin(A_Index * 5.3) * 42 + Sin(t / 700 + A_Index) * 5, -60 - ph * 55, 2.2 + Mod(A_Index, 2) * 0.8
-                    , ARGB(["FDE047", "FFFFFF", "FBBF24"][Mod(A_Index, 3) + 1], 230 * a))
+                Star4(Sin(A_Index * 5.3) * 26 + Sin(t / 700 + A_Index) * 6, -40 - ph * 50, 2.4, ARGB("FFD166", 220 * a))
             }
     }
-    br := 1 + 0.015 * Sin(t / 520)                                    ; «дышит»
-    gs := CatXf(t, hop - Max(cs.dl, cs.dr) * 1.5, br)                 ; хлопнул - чуть подался вперёд
-    MascotCat(t, 1, cs)
-    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", gs)
-    MascotDesk(t, cs)
-    gs := CatXf(t, hop, br)
-    MascotCat(t, 2, cs)
-    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", gs)
 }
 
-; сдвиг котика: прыжок при комбо, дышит (вокруг низа); сам не качается
-CatXf(t, hop, br) {
-    gs := 0
-    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &gs)
-    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -hop, "Int", 0)
-    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", 2 - br, "Float", br, "Int", 0)
-    return gs
-}
-
-; глаза закрыты: сами раз в period мс на dur мс (котик кроме моргания и дыхания двигается только от нажатий - CatState)
+; глаза закрыты: сами раз в period мс на dur мс (v64-v68 ещё моргали на клики мыши/клавиатуру - с v69 убрано, попросили)
 MascotBlink(t, period, dur) => Mod(t, period) < dur
+global MINI := false                                ; сейчас рисуется мелкая копия фигурки (свои цвета)
+global MW := 0, MSP := 0                            ; фигурка идёт: направление (-1/1, 0 - стоит) и фаза шага
 
-; цвет подсветки клавы и мышки по вайбу
-CatGlow() => ["C084FC", "7DD3FC", "F9A8D4", "FB923C", "FBBF24"][Max(1, Min(5, MASCOT))]
-
-; плоский стиль: заливка и тёмная обводка
-global CAT_OL := 0xFF2B2238
-FlatEll(x, y, w, h, fill, lw := 2.2) {
-    Ellipse(x, y, w, h, fill)
-    EllipseLine(x, y, w, h, CAT_OL, lw)
-}
-FlatBox(x, y, w, h, r, fill, lw := 2.2) => Box(x, y, w, h, r, fill, CAT_OL, lw)
-FlatPoly(pts, fill, lw := 2.2, smooth := false) {
-    if fill {
-        if smooth
-            FillCurve(pts, fill)
-        else
-            FillPoly(pts, fill)
-    }
-    buf := Buffer(8 * pts.Length), pen := 0
-    for i, pt in pts
-        NumPut("Float", pt[1], "Float", pt[2], buf, (i - 1) * 8)
-    DllCall("gdiplus\GdipCreatePen1", "UInt", CAT_OL, "Float", lw, "Int", 0, "Ptr*", &pen)
-    DllCall("gdiplus\GdipSetPenLineJoin", "Ptr", pen, "Int", 2)
-    if smooth
-        DllCall("gdiplus\GdipDrawClosedCurve2", "Ptr", DG, "Ptr", pen, "Ptr", buf, "Int", pts.Length, "Float", 0.35)
-    else
-        DllCall("gdiplus\GdipDrawPolygon", "Ptr", DG, "Ptr", pen, "Ptr", buf, "Int", pts.Length)
-    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
-}
-
-; v83+: котик сам ничего не делает - только отвечает на твои нажатия (так попросили):
-; нажал клавишу (или держишь) - левая лапа на клаве; кликнул/держишь ЛКМ или ПКМ - правая лапа на мышке.
+; хук клавиатуры (был у котика v83-v86, с 16 дек котика нет - фигурки снова старые и на ввод не реагируют):
+; нужен «Клаве и мыши на экране» - короткий тап между кадрами тоже мигает.
 ; Нажатия, которые шлёт сам PomiTrap (спам, комбо), не считаются - InputHook с I (SendLevel 0 игнорируется).
 global CATIN := {kn: 0, kt: -99999, mt: -99999, mb: 1, ml: false, mr: false, dl: 0, dr: 0, last: 0, held: Map()}
 CatHookStart() {
@@ -6317,166 +6374,294 @@ CatKeyDown(ih, vk, sc) {
     c.held[sc] := tk
     if !rep
         c.kn += 1, c.kt := tk                           ; новый хлопок - по другой клавише
+    KV.kt[sc] := tk                                     ; «Клава и мышь на экране»: короткий тап между кадрами тоже мигнёт
 }
 CatKeyUp(ih, vk, sc) {
     if CATIN.held.Has(sc)
         CATIN.held.Delete(sc)
 }
-; мышку смотрим каждый кадр (хоткеи на ЛКМ/ПКМ мешали бы биндам и паузе в чате); тут же - лапы вниз/вверх
-CatPoll(t) {
-    c := CATIN, dt := c.last ? Max(0, Min(100, t - c.last)) : 0, c.last := t
-    l := GetKeyState("LButton", "P"), r := GetKeyState("RButton", "P")
-    if ((l && !c.ml) || (r && !c.mr))
-        c.mt := t, c.mb := (r && !c.mr) ? 2 : 1
-    c.ml := l, c.mr := r
-    kh := false
-    for sc, tm in c.held
-        if (t - tm < 700) {                             ; держит клавишу (давно без автоповтора - отпустили, мы не заметили)
-            kh := true
-            break
-        }
-    c.dl := (kh || t - c.kt < 120) ? Min(1, c.dl + dt / 25) : Max(0, c.dl - dt / 80)
-    c.dr := (l || r || t - c.mt < 120) ? Min(1, c.dr + dt / 25) : Max(0, c.dr - dt / 80)
+
+; ---------- «Клава и мышь на экране» (16 дек, как в TikTok-роликах): поверх Roblox видно, что жмёшь ----------
+; Левая половина клавы (~ 1-6, Tab Q-T, Caps A-G, Shift Z-B, Ctrl Alt Space) и мышка: ЛКМ, ПКМ, колёсико, боковушки.
+; Нажатое светится цветом панели и плавно гаснет. Нажатия - твои (GetKeyState "P" + хук котика ловит короткие тапы),
+; то, что шлёт сам PomiTrap (спам, комбо), не показывается. Клавиши - по скан-кодам: работает и в русской раскладке.
+; Свой маленький слой (а не общий OvTick на весь экран): перерисовывается, только когда что-то нажали или отпустили.
+; Всё - на «Главной»: вкл/выкл, а под стрелочкой мини-экран (тянуть мышкой), «Как было» и размер.
+global KV_ON := (IniRead(INI, "Main", "KeyView", "0") = "1")
+global KV_SIZE := IniInt("Main", "KeyViewSize", 2)
+KV_SIZE := (KV_SIZE >= 1 && KV_SIZE <= 3) ? KV_SIZE : 2
+global KV_X := KvNum("KeyViewX", 0.01), KV_Y := KvNum("KeyViewY", 0.66)   ; 0..1 - доля свободного места слева / сверху
+global KV_UNITS := [19, 25, 33]                   ; шаг клавиши (пикс.) на экране высотой 1080: мелкая, обычная, крупная
+global KV := {dc: 0, bm: 0, old: 0, bmp: 0, g: 0, pw: 0, ph: 0, sig: "", shown: false, px: -1, py: -1
+    , kt: Map(), on: Map(), lv: [], drag: false, offx: 0, offy: 0}
+global kvG := 0, KVP := 0
+KV_KW := 10.3, KV_KH := 4.88                       ; размер в шагах клавиши: клава 7.25 + зазор + мышка 2.6; 5 рядов
+
+KvNum(key, def) {
+    v := IniRead(INI, "Main", key, "")
+    return IsNumber(v) ? Min(1, Max(0, v + 0)) : def
 }
 
-; что котик делает сейчас - только от нажатий (CATIN)
-CatState(t) {
-    c := CATIN
-    return {dl: c.dl, dr: c.dr, kn: c.kn, ks: t - c.kt, ms: t - c.mt, mb: c.mb
-        , act: Max(c.dl, c.dr, 1 - Min(1, Min(t - c.kt, t - c.mt) / 1500))}
-}
-CatPawL(cs) => -22 + Sin(cs.kn * 12.9898) * 7          ; по какой клавише хлопнула левая
-
-; part 1 - хвост, тело, голова и наряд; part 2 - лапы (поверх стола)
-MascotCat(t, part, cs) {
-    wh := ARGB("FFFFFF"), pinkC := ARGB("FFB3C6"), ol := CAT_OL
-    if (part = 2) {
-        for side in [-1, 1] {
-            k := (side < 0) ? cs.dl : cs.dr, k := k * k * (3 - 2 * k)
-            dx := (side < 0) ? CatPawL(cs) : 22.5, dy := (side < 0) ? -25 : -24.5
-            px := side * 35 + (dx - side * 35) * k, py := -46 + (dy + 46) * k
-            sx := side * 22
-            arm := [[sx, -44], [(sx + px) / 2 + side * 4, (-44 + py) / 2 - 2], [px, py]]
-            ThickCurve(arm, ol, 12), ThickCurve(arm, wh, 7.6)
-            if (k > 0.5) {                                             ; лапа на клаве/мышке - сверху, пальчики
-                FlatEll(px - 7.5, py - 4.5, 15, 9, wh)
-                Line(px - 2.2, py + 1.5, px - 2.2, py + 4, ol, 1.3), Line(px + 2.2, py + 1.5, px + 2.2, py + 4, ol, 1.3)
-                el := (side < 0) ? cs.ks : cs.ms
-                if (el < 160) {                                        ; хлопок - чёрточки вокруг
-                    a := 255 * (1 - el / 160)
-                    Line(px - 10, py - 5, px - 13.5, py - 8.5, ARGB("2B2238", a), 1.6)
-                    Line(px, py - 7.5, px, py - 12, ARGB("2B2238", a), 1.6)
-                    Line(px + 10, py - 5, px + 13.5, py - 8.5, ARGB("2B2238", a), 1.6)
-                }
-            } else {                                                   ; поднята - видно подушечки
-                FlatEll(px - 6.5, py - 6, 13, 12, wh)
-                Ellipse(px - 3.2, py - 0.8, 6.4, 4.8, pinkC)
-                for tx in [-3.6, 0, 3.6]
-                    Ellipse(px + tx - 1.5, py - 4.6 - (tx = 0 ? 0.9 : 0), 3, 2.8, pinkC)
-            }
+KvKeys() {
+    static keys := 0
+    if keys
+        return keys
+    keys := []
+    data := [
+        [[1, "~", 0x29], [1, "1", 0x02], [1, "2", 0x03], [1, "3", 0x04], [1, "4", 0x05], [1, "5", 0x06], [1, "6", 0x07]],
+        [[1.5, "Tab", 0x0F], [1, "Q", 0x10], [1, "W", 0x11], [1, "E", 0x12], [1, "R", 0x13], [1, "T", 0x14]],
+        [[1.75, "Caps", 0x3A], [1, "A", 0x1E], [1, "S", 0x1F], [1, "D", 0x20], [1, "F", 0x21], [1, "G", 0x22]],
+        [[2.25, "Shift", 0x2A], [1, "Z", 0x2C], [1, "X", 0x2D], [1, "C", 0x2E], [1, "V", 0x2F], [1, "B", 0x30]],
+        [[1.25, "Ctrl", 0x1D], [1.25, "Alt", 0x38], [4.75, "", 0x39]]
+    ]
+    for r, row in data {
+        x := 0
+        for k in row {
+            keys.Push({r: r - 1, x: x, w: k[1], l: k[2], n: Format("sc{:03X}", k[3]), sc: k[3]})
+            x += k[1]
         }
+    }
+    return keys
+}
+
+; насколько светится: 1 - держат, потом плавно гаснет за 180 мс
+KvFade(id, down, t) {
+    if down {
+        KV.on[id] := t
+        return 1
+    }
+    return Max(0, 1 - (t - KV.on.Get(id, -99999)) / 180)
+}
+
+KvLevels(t) {
+    lv := [], sig := ""
+    for i, k in KvKeys()
+        lv.Push(KvFade("k" i, GetKeyState(k.n, "P") || (t - KV.kt.Get(k.sc, -99999) < 90), t))
+    for i, b in ["LButton", "RButton", "MButton", "XButton1", "XButton2"]
+        lv.Push(KvFade("m" i, GetKeyState(b, "P"), t))
+    for v in lv
+        sig .= Round(v * 6)
+    KV.lv := lv
+    return sig
+}
+
+; рисует клаву и мышку в DG: левый верхний угол (ox, oy), шаг клавиши u; lv - насколько светится каждая (пусто - ничего)
+KvPaint(ox, oy, u, lv) {
+    g := Max(0.6, u * 0.12), r := u * 0.2, lw := Max(0.6, u * 0.055)
+    idle := ARGB("120E1A", 170), edge := ARGB("FFFFFF", 85), lit := ARGB(ACCENT, 240), litE := ARGB(ACC_L, 255)
+    txI := ARGB("FFFFFF", 220), txL := ARGB(ON_ACC)
+    fs1 := Round(u * 0.8) / 2, fs2 := Round(u * 0.54) / 2         ; буквы / Tab, Shift, Ctrl
+    ks := KvKeys(), n := ks.Length
+    for i, k in ks {
+        v := (i <= lv.Length) ? lv[i] : 0
+        x := ox + k.x * u, w := k.w * u - g, h := u - g, y := oy + k.r * u + v * u * 0.05   ; нажатая чуть «вдавливается»
+        if (v > 0.01)
+            Box(x - u * 0.09, y - u * 0.09, w + u * 0.18, h + u * 0.18, r + u * 0.09, ARGB(ACCENT, 80 * v))
+        Box(x, y, w, h, r, MixARGB(idle, lit, v), MixARGB(edge, litE, v), lw)
+        if (k.l != "" && u >= 9)
+            Txt(k.l, x, y, w, h, MixARGB(txI, txL, v), StrLen(k.l) > 1 ? fs2 : fs1, 1, 1)
+    }
+    ; мышка: корпус-капсула, сверху ЛКМ | ПКМ, колёсико, слева две боковушки (передняя выше)
+    m := []
+    Loop 5
+        m.Push((n + A_Index <= lv.Length) ? lv[n + A_Index] : 0)
+    mx := ox + 7.7 * u, my := oy, mw := 2.6 * u, mh := 5 * u - g, bh := 2.05 * u
+    if (Max(m*) > 0.01)
+        Box(mx - u * 0.09, my - u * 0.09, mw + u * 0.18, mh + u * 0.18, 1.15 * u + u * 0.09, ARGB(ACCENT, 50 * Max(m[1], m[2])))
+    Box(mx, my, mw, mh, 1.15 * u, idle)
+    path := RRPath(mx, my, mw, mh, 1.15 * u)
+    for j, bx in [mx, mx + mw / 2]                 ; кнопки - тот же корпус, обрезанный по верхней половинке
+        if (m[j] > 0.01) {
+            st := 0, br := 0
+            DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+            DllCall("gdiplus\GdipSetClipRect", "Ptr", DG, "Float", bx, "Float", my, "Float", mw / 2, "Float", bh, "Int", 1)
+            DllCall("gdiplus\GdipCreateSolidFill", "UInt", ARGB(ACCENT, 240 * m[j]), "Ptr*", &br)
+            DllCall("gdiplus\GdipFillPath", "Ptr", DG, "Ptr", br, "Ptr", path)
+            DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+            DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+        }
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    Box(mx, my, mw, mh, 1.15 * u, 0, MixARGB(edge, litE, Max(m[1], m[2])), lw)
+    Line(mx + mw / 2, my + lw, mx + mw / 2, my + bh, edge, lw)
+    Line(mx + lw, my + bh, mx + mw - lw, my + bh, edge, lw)
+    Box(mx + mw / 2 - 0.2 * u, my + 0.5 * u, 0.4 * u, 0.95 * u, 0.2 * u, MixARGB(ARGB("2A2336", 255), lit, m[3]), MixARGB(edge, litE, m[3]), lw)
+    for j, sy in [my + bh + 0.35 * u, my + bh + 1.25 * u]   ; m[5] - XButton2 (передняя, выше), m[4] - XButton1 (задняя)
+        Box(mx + 0.16 * u, sy, 0.3 * u, 0.75 * u, 0.14 * u, MixARGB(ARGB("FFFFFF", 30), lit, m[6 - j]), MixARGB(edge, litE, m[6 - j]), lw)
+}
+
+KvMake(W, H) {
+    KvFree()
+    bi := Buffer(40, 0), bits := 0, bmp := 0, gg := 0
+    NumPut("UInt", 40, "Int", W, "Int", -H, "UShort", 1, "UShort", 32, bi)
+    KV.dc := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
+    KV.bm := DllCall("CreateDIBSection", "Ptr", KV.dc, "Ptr", bi, "UInt", 0, "Ptr*", &bits, "Ptr", 0, "UInt", 0, "Ptr")
+    KV.old := DllCall("SelectObject", "Ptr", KV.dc, "Ptr", KV.bm, "Ptr")
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", W, "Int", H, "Int", W * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &bmp)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &gg)
+    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gg, "Int", 4)
+    DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gg, "Int", 4)
+    DllCall("gdiplus\GdipSetTextRenderingHint", "Ptr", gg, "Int", 4)   ; сглаженный текст на прозрачном
+    KV.bmp := bmp, KV.g := gg, KV.pw := W, KV.ph := H
+}
+
+KvFree() {
+    if !KV.dc
+        return
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", KV.g)
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", KV.bmp)
+    DllCall("SelectObject", "Ptr", KV.dc, "Ptr", KV.old)
+    DllCall("DeleteObject", "Ptr", KV.bm)
+    DllCall("DeleteDC", "Ptr", KV.dc)
+    KV.dc := 0, KV.pw := 0, KV.ph := 0
+}
+
+KvHide() {
+    if (kvG && KV.shown)
+        kvG.Hide()
+    KV.shown := false
+}
+
+KvTick() {
+    global DG, kvG
+    Critical                                        ; как в OvTick: кадр панели посреди рисования подменил бы DG
+    if !KV_ON {
+        KvHide(), KvFree()
+        return                                      ; таймер встаёт - включат с «Главной»
+    }
+    hw := 0, x := y := w := h := 0
+    try hw := WinActive("ahk_exe " RB_EXE)          ; только поверх Roblox
+    if (hw && !DllCall("user32\IsIconic", "Ptr", hw))
+        try WinGetClientPos(&x, &y, &w, &h, "ahk_id " hw)
+    if (w < 200 || h < 150) {
+        KvHide()
+        SetTimer KvTick, 250
         return
     }
-    ; хвост торчит из-за спины, виляет только пока ты жмёшь
-    tw := Sin(t / 260) * 4 * cs.act
-    tail := [[24, -30], [36, -38], [42 + tw, -52], [38 + tw * 1.4, -63]]
-    ThickCurve(tail, ol, 9.4), ThickCurve(tail, wh, 5)
-    ; ушки
-    for side in [-1, 1] {
-        FlatPoly([[side * 26, -70], [side * 20, -98], [side * 6, -84]], wh)
-        FillPoly([[side * 21.5, -76], [side * 19, -92], [side * 10.5, -84]], pinkC)
-    }
-    ; тело и голова - одним силуэтом (обводка снаружи, внутри стыка нет)
-    EllipseLine(-34, -58, 68, 54, ol, 4.4), EllipseLine(-27, -86, 54, 46, ol, 4.4)
-    Ellipse(-34, -58, 68, 54, wh), Ellipse(-27, -86, 54, 46, wh)
-    ; мордочка: смотрит на ту лапу, что хлопает
-    gx := (cs.dr - cs.dl) * 1.6
-    if (MASCOT != 5) {
-        for ex in [-10, 10] {
-            if MascotBlink(t, 4300, 150)
-                Arc(ex - 4, -67, 8, 5, 20, 140, ol, 2)
-            else {
-                Ellipse(ex - 3.2 + gx, -68, 6.4, 8, ol)
-                Ellipse(ex - 2.2 + gx, -67, 2.8, 2.8, wh)
-                Ellipse(ex - 0.2 + gx, -63.4, 2, 1.6, ARGB("60A5FA"))
-            }
+    u := Round(h / 1080 * KV_UNITS[KV_SIZE], 1), pad := Ceil(u * 0.3)
+    pw := Ceil(KV_KW * u) + 2 * pad, ph := Ceil(KV_KH * u) + 2 * pad
+    sig := KvLevels(A_TickCount) "|" ACCENT "|" ON_ACC
+    if !kvG
+        kvG := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08080020 -DPIScale")   ; layered, не активируется, мышь насквозь
+    if (KV.pw != pw || KV.ph != ph || !KV.dc)
+        KvMake(pw, ph), KV.sig := ""
+    px := Round(x + KV_X * (w - pw)), py := Round(y + KV_Y * (h - ph))
+    if (sig != KV.sig || px != KV.px || py != KV.py || !KV.shown) {
+        if (sig != KV.sig) {
+            sv := DG, DG := KV.g
+            DllCall("gdiplus\GdipGraphicsClear", "Ptr", KV.g, "UInt", 0)
+            KvPaint(pad, pad, u, KV.lv)
+            DG := sv
+        }
+        pt := Buffer(8), sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4)
+        NumPut("Int", px, "Int", py, pt), NumPut("Int", pw, "Int", ph, sz)
+        NumPut("UChar", 0, "UChar", 0, "UChar", 255, "UChar", 1, bl)
+        DllCall("UpdateLayeredWindow", "Ptr", kvG.Hwnd, "Ptr", 0, "Ptr", pt, "Ptr", sz, "Ptr", KV.dc, "Ptr", src, "UInt", 0, "Ptr", bl, "UInt", 2)
+        KV.sig := sig, KV.px := px, KV.py := py
+        if !KV.shown {
+            kvG.Show("NA")
+            KV.shown := true
         }
     }
-    Ellipse(-22, -60, 8, 4, ARGB("FB7185", 110)), Ellipse(14, -60, 8, 4, ARGB("FB7185", 110))   ; румянец
-    FillPoly([[-2.4, -60.5], [2.4, -60.5], [0, -58]], pinkC)                                      ; носик
-    Arc(-3.4, -59, 3.4, 3, 0, 180, ol, 1.5), Arc(0, -59, 3.4, 3, 0, 180, ol, 1.5)                ; ротик «ω»
-    for side in [-1, 1]                                                                           ; усы
-        Line(side * 19, -59, side * 33, -62, ol, 1.1), Line(side * 19, -56.5, side * 33, -55, ol, 1.1)
-    ; наряд по вайбу
-    switch MASCOT {
-        case 2:                                                    ; зима: шапка с помпоном и шарф
-            FlatEll(-6.5, -108, 13, 13, wh)
-            FlatPoly([[-22, -75], [-20, -87], [-11, -95], [0, -97.5], [11, -95], [20, -87], [22, -75]], ARGB("EF4444"), 2.2, true)
-            for xx in [-12, -4, 4, 12]
-                Line(xx * 0.8, -93, xx * 1.05, -80, ARGB("B91C1C"), 1.2)
-            FlatBox(-24.5, -81, 49, 8.5, 4.2, wh)
-            FlatPoly([[-19, -39], [-10, -39], [-9, -29], [-20, -29]], ARGB("EF4444"))
-            FlatBox(-28, -44, 56, 8, 4, ARGB("EF4444"))
-            for xx in [-18, -6, 6, 18]
-                Box(xx - 1.6, -43, 3.2, 6, 0, ARGB("FFFFFF", 220))
-        case 3:                                                    ; весна: венок из сакуры
-            Loop 7 {
-                an := (205 + (A_Index - 1) * 21.7) * 0.0174533
-                cfx := Cos(an) * 24, cfy := -63 + Sin(an) * 21
-                if (A_Index < 7)
-                    Leaf(Cos(an + 0.19) * 24.5, -63 + Sin(an + 0.19) * 21.5, 3.4, 205 + A_Index * 21.7 + 90, "65A30D")
-                Ellipse(cfx - 5.3, cfy - 5.3, 10.6, 10.6, ol)
-                Flower(cfx, cfy, 3.7, ["FFFFFF", "FBCFE8", "F9A8D4"][Mod(A_Index, 3) + 1])
-            }
-        case 4:                                                    ; осень: шляпа ведьмы
-            bend := Sin(t / 900) * 1.5
-            FlatEll(-34, -89, 68, 11, ARGB("6D28D9"))
-            FlatPoly([[-16, -84], [-12, -99], [-4, -112], [8 + bend, -124], [4, -111], [11, -98], [16, -84]], ARGB("7C3AED"), 2.2, true)
-            FlatBox(-16, -90, 32, 5.5, 1.5, ARGB("F97316"), 1.6)
-            Box(-3, -90.6, 6, 6.6, 1, 0, ARGB("FCD34D"), 1.4)
-        case 5:                                                    ; лето: очки и соломенная шляпа
-            for ex in [-10.5, 10.5] {
-                FlatBox(ex - 7, -70, 14, 9.5, 4, ARGB("1F2937"))
-                Line(ex - 4.5, -68, ex - 1.5, -64.5, ARGB("FFFFFF", 160), 1.4)
-            }
-            Line(-3.5, -66, 3.5, -66, ol, 2)
-            FlatEll(-36, -88, 72, 12, ARGB("FCD34D"))
-            FlatPoly([[-17, -83], [-16, -95], [-8, -100], [8, -100], [16, -95], [17, -83]], ARGB("FDE68A"), 2.2, true)
-            Box(-16.6, -88, 33.2, 5, 1.5, ARGB("F472B6"))
-            Flower(11, -85.5, 2.6, "FFFFFF")
-    }
+    SetTimer KvTick, 10                             ; ~64 раза в секунду (таймер шагает по 15,6 мс)
 }
 
-; стол, клава и мышка: стоят на месте; клавиша под лапой и мышка вспыхивают цветом вайба
-MascotDesk(t, cs) {
-    g := CatGlow()
-    FlatBox(-50, -30, 100, 16, 3, ARGB("EBCB9F"))                  ; столешница
-    FlatBox(-50, -15, 100, 15, 3, ARGB("C9996A"))                  ; передняя стенка
-    if (MASCOT = 4) {                                              ; осень: тыковка на краю стола
-        FlatEll(39, -37, 12, 10, ARGB("FB923C"))
-        Line(45, -36.5, 45, -27.5, ARGB("C2410C"), 1)
-        FlatBox(44, -40.5, 2.4, 4, 1, ARGB("65A30D"), 1.4)
-    }
-    ; клава
-    FlatBox(-42, -27, 40, 10, 2.5, ARGB("3A3350"))
-    lx := CatPawL(cs), lit := (cs.dl > 0.3 && cs.ks < 400) ? 1 - cs.ks / 400 : 0
-    for ky in [-25, -21.4] {
-        Loop 9 {
-            kx := -40.6 + (A_Index - 1) * 4.2
-            on := lit > 0.03 && Abs(kx + 1.7 - lx) < 4.5
-            Box(kx, ky, 3.4, 2.8, 0.8, on ? MixARGB(ARGB("6B6485"), ARGB(g), lit) : ARGB("6B6485"))
-        }
-    }
-    Box(-41, -18.4, 38, 1.2, 0.6, ARGB(g, 230))                    ; подсветка
-    ; коврик и мышка
-    FlatBox(6, -27, 32, 10.5, 3, ARGB("2B2540"), 1.8)
-    if (cs.dr > 0.3 && cs.ms < 400)                                ; клик - мышка светится
-        Ellipse(13, -30, 19, 15.5, ARGB(g, 150 * (1 - cs.ms / 400)))
-    FlatEll(16, -27, 13, 9.5, ARGB("4A4262"))
-    Line(22.5, -27, 22.5, -22.5, CAT_OL, 1.2)
-    Box(21.6, -26, 1.8, 3, 0.9, ARGB(g))
-    if (cs.dr > 0.3)
-        Box((cs.mb = 2) ? 23.2 : 17.4, -26.2, 4.6, 4, 1.8, ARGB(g, 200))
+ToggleKv(*) {
+    global KV_ON := !KV_ON
+    try IniWrite KV_ON ? 1 : 0, INI, "Main", "KeyView"
+    SetTimer KvTick, -1
+    Invalidate()
+}
+SetKvSize(j) {
+    global KV_SIZE := j
+    try IniWrite j, INI, "Main", "KeyViewSize"
+    Invalidate()
+}
+KvReset(*) {
+    global KV_X := 0.01, KV_Y := 0.66
+    KvSavePos()
+    Invalidate()
+}
+KvSavePos() {
+    try IniWrite Round(KV_X, 4), INI, "Main", "KeyViewX"
+    try IniWrite Round(KV_Y, 4), INI, "Main", "KeyViewY"
+}
+
+; тянут клаву на мини-экране на «Главной» (UiDown / UiMove / UiUp)
+KvDragAt(ux, uy) {
+    global KV_X, KV_Y
+    p := KVP
+    if !IsObject(p)
+        return
+    KV_X := Min(1, Max(0, (ux - KV.offx - p.x) / Max(1, p.w - p.kw)))
+    KV_Y := Min(1, Max(0, (uy - KV.offy - p.y) / Max(1, p.h - p.kh)))
+    Invalidate()
+}
+KvDragEnd() {
+    KV.drag := false
+    DllCall("ReleaseCapture")
+    KvSavePos()
+    Invalidate()
+}
+
+; мини-экран (пропорции твоего монитора): тёмный «экран», внизу по центру - хотбар для ориентира, клава с мышкой - где встанет
+KvPreview(x, y, w) {
+    global KVP
+    pw := w, ph := Round(w * A_ScreenHeight / A_ScreenWidth)
+    Box(x, y, pw, ph, 10, [ARGB("2A2140"), ARGB("120E1A"), 1], ARGB("FFFFFF", 40), 1)
+    hb := pw * 0.34
+    Box(x + (pw - hb) / 2, y + ph * 0.9, hb, ph * 0.05, 2, ARGB("FFFFFF", 22))
+    Txt("экран игры", x, y + 6, pw, 16, ARGB("FFFFFF", 50), 9.5, 0, 1)
+    u := ph / 1080 * KV_UNITS[KV_SIZE], pad := u * 0.3
+    kw := KV_KW * u + 2 * pad, kh := KV_KH * u + 2 * pad
+    kx := x + KV_X * (pw - kw), ky := y + KV_Y * (ph - kh)
+    act := KV.drag ? 1 : HoverT("kvpos")
+    Box(kx - 2, ky - 2, kw + 4, kh + 4, 5, ARGB(ACCENT, 30 + 60 * act), ARGB(ACC_L, 90 + 140 * act), 1)
+    KvPaint(kx + pad, ky + pad, u, [])
+    KVP := {x: x, y: y - scrollNow, w: pw, h: ph, kx: kx, ky: ky - scrollNow, kw: kw, kh: kh}
+    AddHit(x, y, pw, ph, "kvpos", 0, "Тяни клаву мышкой — так же она встанет в Roblox (можно кликнуть в любое место экрана)")
+    return y + ph
+}
+
+; карточка на «Главной»: вкл/выкл; стрелочка (как у «Зайти обратно») раскрывает мини-экран - двигать, «Как было», размер
+; (сначала это было в Настройках - 16 дек попросили перенести сюда)
+global kvOpen := false
+KvCard(x, y, w) {
+    pvW := w - 28, pvH := Round(pvW * A_ScreenHeight / A_ScreenWidth)
+    h := 52 + (kvOpen ? 12 + pvH + 34 + 44 + 4 : 0), hm := HoverT("kvmore")
+    Anchor("kv", y, h)
+    GlassCard(x, y, w, h, 14, KV_ON ? ARGB(ACCENT, 90) : 0, 1)
+    ox := x + 12, oy := y + 10, d := 32
+    Ellipse(ox, oy, d, d, ARGB(KV_ON ? ACCENT : "FFFFFF", KV_ON ? 80 : 14))
+    EllipseLine(ox, oy, d, d, ARGB(KV_ON ? ACC_L : "FFFFFF", KV_ON ? 160 : 40), 1)
+    Icon(0xE765, ox, oy, d, d, ARGB(TEXT1), 13)    ; клавиатура
+    tw := w - 56 - (14 + 40 + 12 + 30 + 8)
+    Txt("Клава и мышь", x + 56, y + 7, tw, 22, ARGB(TEXT1), 13, 1)
+    Txt(KV_ON ? "в Roblox видно, что жмёшь" : "выключено", x + 56, y + 28, tw, 18, ARGB(KV_ON ? TEXT2 : TEXT3), 10.5)
+    ; стрелочка - левее переключателя
+    cx := x + w - 14 - 40 - 12 - 30, cy := y + 11
+    Ellipse(cx, cy, 30, 30, ARGB("FFFFFF", (kvOpen ? 26 : 12) + 26 * hm))
+    EllipseLine(cx, cy, 30, 30, ARGB("FFFFFF", 30 + 40 * hm), 1)
+    Icon(kvOpen ? 0xE70E : 0xE70D, cx, cy + 1, 30, 30, ARGB(TEXT1), 10)
+    AddHit(cx - 6, y + 4, 42, 44, "kvmore", KvToggleOpen, kvOpen ? "Свернуть" : "Где на экране и какого размера")
+    Toggle("kvon", x + w - 14 - 40, y + 15, KV_ON, ToggleKv
+        , "Поверх Roblox — левая часть клавы и мышка, нажатое светится цветом панели (как в роликах из TikTok)")
+    if !kvOpen
+        return y + h
+    ry := y + 52
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    ry := KvPreview(x + 14, ry + 12, pvW)
+    Txt("тяни мышкой — так же встанет в игре", x + 16, ry + 4, w - 32 - 96, 26, ARGB(TEXT3), 10.5)
+    Btn("kvreset", x + w - 14 - 90, ry + 4, 90, 26, "Как было", KvReset, "Вернуть клаву на место по умолчанию — слева, чуть ниже середины")
+    ry += 34
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Размер", x + 16, ry, 100, 44, ARGB(TEXT1), 12.5)
+    Seg("kvsize", x + w - 14 - 226, ry + 8, 226, 28, ["Мелкая", "Обычная", "Крупная"], KV_SIZE
+        , (j) => SetKvSize(j), "Размер клавы с мышкой на экране игры")
+    return y + h
+}
+KvToggleOpen(*) {
+    global kvOpen := !kvOpen
+    Invalidate()
 }
 
 ; тянка: одна из выбранных (на каждый запуск своя), картинка заранее уменьшена под рост
@@ -6522,6 +6707,284 @@ Arc(x, y, w, h, a0, sw, col, lw) {
     DllCall("gdiplus\GdipSetPenLineCap197819", "Ptr", pen, "Int", 2, "Int", 2, "Int", 0)
     DllCall("gdiplus\GdipDrawArc", "Ptr", DG, "Ptr", pen, "Float", x, "Float", y, "Float", w, "Float", h, "Float", a0, "Float", sw)
     DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+
+; ---------- фигурки (v59 «реалистичнее»): объём градиентами, тени, блики, нормальные пропорции ----------
+; Ноги в (0, 0), вверх - минус. Рисуется в единицах; 100 единиц = рост фигурки на экране (OvMascot).
+
+; тянка в полный рост: кошачьи ушки, длинные сиреневые волосы, матроска, розовая юбка, гольфы;
+; волосы и хвост покачиваются, моргает, иногда машет рукой. Ноги в (0, 0), макушка с ушками ~-112
+MascotGirl(t) {
+    skin := ARGB("FFE6D8"), skinSh := ARGB("F3C9B8"), hair := ARGB("DCCBF0"), hairSh := ARGB("B9A2D6")
+    pink := ARGB(MINI ? "C084FC" : "F472B6"), pinkL := ARGB(MINI ? "DDD6FE" : "F9A8D4"), dark := ARGB("3B2A4A")   ; мелкая - в сиреневом
+    sw := Sin(t / 900) * 1.8                                       ; волосы качаются
+    ; хвост за спиной
+    tw := Sin(t / 650) * 5
+    ThickCurve([[3, -36], [14, -40], [20 + tw * 0.5, -52], [16 + tw, -62]], hairSh, 3.4)
+    ; длинные волосы сзади
+    FillCurve([[-20, -92], [-24, -70], [-22 + sw, -50], [-14 + sw, -44], [0, -48], [14 + sw, -44], [22 + sw, -50], [24, -70], [20, -92]], hairSh)
+    ; ножки: гольфы и туфельки. При ходьбе - по очереди приподнимаются и чуть клонятся по ходу.
+    ; (v74 махали от бедра на ±24° в стороны - она стоит к нам лицом, и ноги то разъезжались, то перекрещивались)
+    ws := MW ? Sin(MSP) : 0
+    for L in [[-4.5, -5, 1], [4.5, -4.5, -1]] {
+        k := ws * L[3]                                             ; > 0 - эта нога сейчас шагает
+        lift := MW ? Max(0, k) * 5 : 0                             ; шагающая поднята (верх уходит под юбку)
+        rs := RotBegin(L[1], -30 - lift, MW ? MW * (3 + 3 * k) : 0)
+        Box(-3, 0, 6, 26, 3, skin)
+        Box(-3.3, 9, 6.6, 18, 3, ARGB("FFFFFF"))
+        Line(-3.1, 11, 3.1, 11, pinkL, 1.2)
+        Ellipse(L[2] + (MW ? MW * 1.5 : 0), 24.5, 9.5, 6, dark)    ; носок туфельки - туда, куда идёт
+        RotEnd(rs)
+    }
+    ; юбка в складку
+    FillPoly([[-10, -47], [10, -47], [18, -28], [-18, -28]], pink)
+    for xx in [-9, -3, 3, 9]
+        Line(xx * 0.55, -46, xx * 1.15, -28.5, ARGB(MINI ? "7E22CE" : "DB2777", 160), 0.8)
+    Box(-18.5, -30, 37, 2.6, 1.3, ARGB("FFFFFF", 235))
+    ; кофточка-матроска
+    Box(-9.5, -61, 19, 16, 5, ARGB("FFFFFF"))
+    ; левая рука вдоль тела
+    rs := RotBegin(-9, -57, 18 - ws * 22)                           ; при ходьбе руки машут навстречу ногам
+    Box(-3, -1, 6, 9, 3, ARGB("FFFFFF")), Box(-2.2, 6, 4.4, 10, 2.2, skin), Ellipse(-2.6, 14, 5.2, 5, skin)
+    RotEnd(rs)
+    ; правая рука: раз в ~7 с машет (на ходу не машет, а качается в такт)
+    ph := Mod(t, 7000), up := (!MW && ph < 1800) ? Sin(3.14159 * Min(1, ph / 300)) * (ph < 1500 ? 1 : 1 - (ph - 1500) / 300) : 0
+    ang := -18 - up * 130 + (up > 0.5 ? Sin(t / 120) * 14 : 0) - ws * 22
+    rs := RotBegin(9, -57, ang)
+    Box(-3, -1, 6, 9, 3, ARGB("FFFFFF")), Box(-2.2, 6, 4.4, 10, 2.2, skin), Ellipse(-2.6, 14, 5.2, 5, skin)
+    RotEnd(rs)
+    ; воротник и бант
+    FillPoly([[-10, -61], [10, -61], [6, -53], [0, -50], [-6, -53]], pinkL)
+    FillPoly([[0, -54], [-5, -57], [-5, -51]], ARGB("E11D48")), FillPoly([[0, -54], [5, -57], [5, -51]], ARGB("E11D48"))
+    Ellipse(-1.4, -55.4, 2.8, 2.8, ARGB("BE123C"))
+    Box(-2.5, -65, 5, 5, 1, skinSh)                                 ; шея
+    ; кошачьи ушки
+    FillPoly([[-19, -92], [-17, -112], [-6, -102]], hair), FillPoly([[-16.5, -96], [-15.5, -107], [-9, -101]], pinkL)
+    FillPoly([[19, -92], [17, -112], [6, -102]], hair), FillPoly([[16.5, -96], [15.5, -107], [9, -101]], pinkL)
+    ; голова
+    Ellipse(-19, -102, 38, 37, skin)
+    ; глаза (моргает раз в ~3,7 с и на каждый клик)
+    if MascotBlink(t, 3700, 130) {
+        Arc(-11, -82, 8, 5, 0, 180, dark, 1.3), Arc(3, -82, 8, 5, 0, 180, dark, 1.3)
+    } else {
+        for ex in [-7, 7] {
+            Ellipse(ex - 4, -85, 8, 10, ARGB("FFFFFF"))
+            Ellipse(ex - 3.4, -84.4, 6.8, 9, MINI ? [ARGB("7DD3FC"), ARGB("1D4ED8"), 1] : [ARGB("C084FC"), ARGB("6D28D9"), 1])   ; у мелкой голубые
+            Ellipse(ex - 1.6, -81.8, 3.2, 4, ARGB(MINI ? "172554" : "2E1065"))
+            Ellipse(ex - 2.6, -83.6, 2.4, 2.4, ARGB("FFFFFF"))
+            Ellipse(ex + 0.6, -79.2, 1.2, 1.2, ARGB("FFFFFF", 220))
+            Arc(ex - 4.3, -85.6, 8.6, 7, 195, 150, dark, 1.4)          ; ресницы - дугой по верху глаза
+        }
+    }
+    Ellipse(-14.5, -76, 7, 3.6, ARGB("FB7185", 90)), Ellipse(7.5, -76, 7, 3.6, ARGB("FB7185", 90))   ; румянец
+    Arc(-2.2, -76.5, 2.2, 2.2, 0, 180, ARGB("9F1239"), 0.9), Arc(0, -76.5, 2.2, 2.2, 0, 180, ARGB("9F1239"), 0.9)   ; ротик "ω"
+    ; чёлка и пряди по бокам
+    FillCurve([[-20, -86], [-19.5, -99], [-8, -106], [8, -106], [19.5, -99], [20, -86], [15, -91], [10, -85], [5, -92], [0, -86], [-5, -92], [-10, -85], [-15, -91]], hair)
+    FillCurve([[-19.5, -94], [-23 + sw, -76], [-21 + sw, -60], [-17 + sw, -63], [-17, -80]], hair)
+    FillCurve([[19.5, -94], [23 + sw, -76], [21 + sw, -60], [17 + sw, -63], [17, -80]], hair)
+    Arc(-12, -104, 14, 8, 200, 60, ARGB("FFFFFF", 120), 1.2)       ; блик на волосах
+    ; заколка-бантик
+    FillPoly([[12, -98], [7, -102], [7, -94]], pink), FillPoly([[12, -98], [17, -102], [17, -94]], pink)
+    Ellipse(10.6, -99.4, 2.8, 2.8, ARGB("BE185D"))
+}
+
+; белый пломбир в вафельном стаканчике: объём, тени, клетка вафли, капля тает
+MascotIceCream(t) {
+    m := 0.5 - 0.5 * Cos(t / 16000 * 2 * 3.14159)                       ; насколько подтаял (v76)
+    if (m > 0.2)                                                         ; лужица у донышка
+        Ellipse(-11 - 9 * m, -2.6, 22 + 18 * m, 5.2, [ARGB("FFFFFF", 235 * (m - 0.2) / 0.8), ARGB("C9D6E6", 235 * (m - 0.2) / 0.8), 2])
+    cup :=[[-14.5, -36], [14.5, -36], [10.5, 0], [-10.5, 0]]
+    FillPoly(cup, [ARGB("E8AE62"), ARGB("B9772F"), 0])
+    st := 0, path := 0, buf := Buffer(32)
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)        ; клетка и тени - только внутри стаканчика
+    for i, pt in cup
+        NumPut("Float", pt[1], "Float", pt[2], buf, (i - 1) * 8)
+    DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path)
+    DllCall("gdiplus\GdipAddPathPolygon", "Ptr", path, "Ptr", buf, "Int", 4)
+    DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 1)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    Loop 10 {
+        o := (A_Index - 5.5) * 6
+        Line(o - 20, -36, o + 16, 0, ARGB("8F5A22", 150), 0.9), Line(o + 20, -36, o - 16, 0, ARGB("8F5A22", 150), 0.9)
+        Line(o - 19.4, -36, o + 16.6, 0, ARGB("F6C98A", 70), 0.5)
+    }
+    Box(-15, -36, 30, 6, 0, [ARGB("6B3F14", 90), ARGB("6B3F14", 0), 1])   ; тень под пломбиром
+    Box(-15, -36, 7, 36, 0, [ARGB("FFFFFF", 45), ARGB("FFFFFF", 0), 0])   ; блик слева
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    Box(-16.5, -40, 33, 5.5, 2.75, [ARGB("F4C27C"), ARGB("C4823A"), 1])     ; бортик
+    Line(-14.5, -39.2, 14.5, -39.2, ARGB("FFE2B0", 140), 0.6)
+    ; пломбир: три витка завитка, тени снизу-справа, блики сверху-слева.
+    ; v76: подтаивает - m от 0 до 1 и обратно за ~16 с: витки оседают и расплываются, хвостик опадает, капли тянутся
+    cream := MINI ? [ARGB("FFF1F5"), ARGB("F4B4C8"), 2] : [ARGB("FFFFFF"), ARGB("DCE5F0"), 2]   ; мелкий - клубничный
+    for i, L in [[-19, -55, 38, 18], [-15.5, -67, 31, 15.5], [-11, -77.5, 22, 13]] {
+        sag := m * [1.5, 4, 6.5][i], wid := m * [4, 3.5, 3][i], shr := m * [2, 2.5, 3.2][i]
+        L := [L[1] - wid / 2, L[2] + sag + shr, L[3] + wid, L[4] - shr]
+        Ellipse(L[1] + 1.2, L[2] + 1.4, L[3], L[4], ARGB(MINI ? "D99AAE" : "9FB2C8", 90))
+        Ellipse(L[1], L[2], L[3], L[4], cream)
+        Arc(L[1] + L[3] * 0.12, L[2] + L[4] * 0.12, L[3] * 0.55, L[4] * 0.5, 200, 80, ARGB("FFFFFF", 230 - 60 * m), 1.1)
+        Arc(L[1] + 1, L[2] + L[4] * 0.35, L[3] - 2, L[4] * 0.62, 20, 140, ARGB(MINI ? "E3A3B8" : "A9BBD0", 150), 0.8)
+    }
+    tail := []                                                         ; хвостик сверху: опадает и клонится набок
+    for pt in [[-3.5, -74.5], [-1.5, -83], [3.5, -86.5], [6, -81], [3, -75]]
+        tail.Push([pt[1] + (-74.5 - pt[2]) * m * 0.35, -74.5 + (pt[2] + 74.5) * (1 - 0.55 * m) + m * 6.5])
+    FillCurve(tail, cream)
+    Arc(-1 + m * 3, -85 + m * 11, 6, 5 * (1 - 0.4 * m), 200, 80, ARGB("FFFFFF", 255 - 90 * m), 0.8)
+    ; капли по стаканчику: длиннее, чем сильнее подтаял, у каждой свой ритм
+    for i, D in [[-11, 0.7, 900], [-2.5, 0.45, 1300], [8, 1, 700]] {
+        dl := m * 13 * D[2] * (0.82 + 0.18 * Sin(t / D[3] + i * 2))
+        if (dl < 0.6)
+            continue
+        Box(D[1], -40.5, 3.6, 4 + dl, 1.8, [cream[1], cream[2], 0])
+        Ellipse(D[1] - 0.7, -38.4 + dl, 5, 5.4, cream)
+        Ellipse(D[1] + 0.2, -37.6 + dl, 1.3, 1.3, ARGB("FFFFFF"))
+    }
+    if (m > 0.55) {                                                    ; сильно подтаял - с длинной капли срывается капелька
+        fk := Mod(t, 1700) / 1700, fy := -24 + fk * fk * 24
+        Ellipse(8.5, fy, 2.8, 3.4, [cream[1], cream[2], 2])
+    }
+}
+
+MascotSnowman(t) {
+    Ellipse(-32, -6, 64, 11, [ARGB("FFFFFF"), ARGB("BFD2E8"), 1])        ; сугроб
+    ; ручки-веточки (правая иногда машет)
+    wave := MW ? Sin(MSP) * 6 : (Mod(t, 6000) < 1500) ? Sin(t / 110) * 7 : 0   ; на ходу веточки машут в такт шагам
+    br := ARGB("5C3B1E")
+    ThickCurve([[-12.5, -55], [-22, -61], [-32, -68]], br, 1.9), ThickCurve([[-25, -63], [-28, -71]], br, 1.1), ThickCurve([[-29, -66], [-35, -66]], br, 0.9)
+    ThickCurve([[12.5, -55], [22, -62 - wave * 0.5], [32, -69 - wave]], br, 1.9), ThickCurve([[25, -64 - wave * 0.6], [28, -73 - wave]], br, 1.1)
+    ThickCurve([[29, -67 - wave], [35, -67 - wave]], br, 0.9)
+    ; три снежных кома: свет слева-сверху, голубая тень справа-снизу, крупинки снега
+    for BL in [[0, -21, 21], [0, -53, 15], [0, -78.5, 11]] {
+        Ellipse(BL[1] - BL[3], BL[2] - BL[3], BL[3] * 2, BL[3] * 2, [ARGB("FFFFFF"), ARGB("AFC4DE"), 2])
+        Ellipse(BL[1] - BL[3] * 0.8, BL[2] - BL[3] * 0.85, BL[3] * 1.1, BL[3] * 1.0, ARGB("FFFFFF", 150))
+        Loop 6 {
+            a := A_Index * 1.9 + BL[3], rr := BL[3] * (0.35 + 0.5 * Mod(A_Index * 0.37, 1))
+            Ellipse(BL[1] + Cos(a) * rr - 0.5, BL[2] + Sin(a) * rr - 0.5, 1, 1, ARGB("9CB3CF", 110))
+        }
+    }
+    coal := [ARGB("3A3A48"), ARGB("0F0F16"), 2]
+    for yy in [-58, -49.5, -28, -17]                                   ; угольки
+        FillCurve([[-1.8, yy - 1.4], [1.6, yy - 1.8], [2, yy + 1.2], [-1.2, yy + 1.8]], coal)
+    if MascotBlink(t, 4200, 140) {                                     ; моргает (и на каждый клик)
+        Line(-5.5, -81, -2.3, -81, ARGB("1A1A24"), 1.1), Line(2.3, -81, 5.5, -81, ARGB("1A1A24"), 1.1)
+    } else {
+        Ellipse(-5.4, -82.6, 3, 3.2, coal), Ellipse(2.4, -82.6, 3, 3.2, coal)
+        Ellipse(-4.6, -82.2, 0.9, 0.9, ARGB("FFFFFF", 200)), Ellipse(3.2, -82.2, 0.9, 0.9, ARGB("FFFFFF", 200))
+    }
+    ; морковка (v77): раз в ~9 с шатается, падает в сугроб, лежит и снова вырастает на носу
+    cp := Mod(t + 3000, 9000), cx := 0, cy := -77.65, ca := 0, cs := 1, gone := false
+    if (cp >= 5500 && cp < 5900)
+        ca := Sin((cp - 5500) / 35) * 14 * (cp - 5500) / 400               ; шатается
+    else if (cp >= 5900 && cp < 6500)
+        k := (cp - 5900) / 600, cx := k * 9, cy := -77.65 + k * k * 75.15, ca := k * 190, gone := true   ; летит вниз, кувыркаясь
+    else if (cp >= 6500 && cp < 8500)
+        cx := 9, cy := -2.5 - ((cp < 6700) ? Sin(3.14159 * (cp - 6500) / 200) * 2 : 0), ca := 190, gone := true   ; плюхнулась и лежит
+            , cs := (cp > 8200) ? 1 - (cp - 8200) / 300 : 1                ; тает в снегу
+    else if (cp >= 8500)
+        cs := (cp - 8500) / 500                                            ; вырастает обратно
+    if (cs > 0.03) {
+        rs := RotBegin(cx, cy, ca)
+        FillPoly([[0, -1.85 * cs], [0, 1.85 * cs], [11 * cs, 0.45 * cs]], [ARGB("FDBA74"), ARGB("EA580C"), 1])
+        Line(3 * cs, -1.35 * cs, 3.2 * cs, 1.35 * cs, ARGB("C2410C", 160), 0.5), Line(6 * cs, -0.75 * cs, 6.1 * cs, 1.05 * cs, ARGB("C2410C", 160), 0.5)
+        RotEnd(rs)
+    }
+    if gone                                                            ; без морковки - рот «о»
+        Ellipse(-1.6, -75, 3.2, 3.8, ARGB("1A1A24"))
+    else
+        Loop 5                                                         ; улыбка угольками
+            Ellipse(-4.6 + (A_Index - 1) * 2.3 - 0.6, -73 - Abs(A_Index - 3) * 0.7 - 0.6, 1.2, 1.2, ARGB("1A1A24"))
+    ; шарф в полоску с бахромой
+    c1 := MINI ? "60A5FA" : "EF4444", c2 := MINI ? "1D4ED8" : "B91C1C", c3 := MINI ? "3B82F6" : "DC2626", c4 := MINI ? "1E40AF" : "991B1B"   ; у мелкого шарф синий
+    Box(-12.5, -69.5, 25, 5.2, 2.6, [ARGB(c1), ARGB(c2), 1])
+    for xx in [-7, -1, 5]
+        Box(xx, -69.5, 2, 5.2, 0, ARGB("FFFFFF", 200))
+    sw := Sin(t / 450) * 2
+    FillPoly([[4, -67], [9.5, -67], [10.5 + sw, -53], [5 + sw, -53]], [ARGB(c3), ARGB(c4), 1])
+    Box(5 + sw * 0.8, -60, 5.2, 1.8, 0, ARGB("FFFFFF", 200))
+    Loop 4
+        Line(5.2 + sw + A_Index * 1.2, -53, 5.2 + sw + A_Index * 1.2, -50.5, ARGB(c3), 0.7)
+    ; цилиндр с бликом
+    Box(-14, -90.5, 28, 3.6, 1.8, [ARGB("3F3F55"), ARGB("111118"), 1])
+    Box(-8.5, -106, 17, 16.5, 2, [ARGB("2A2A3A"), ARGB("0E0E16"), 0])
+    Box(-8.5, -94.5, 17, 3, 0, ARGB(c3))
+    Box(-6.8, -105, 2.2, 10, 1.1, ARGB("FFFFFF", 45))
+}
+
+MascotSakura(t) {
+    Ellipse(-28, -6, 56, 11, [ARGB("86EFAC"), ARGB("15803D"), 1])        ; травка
+    for p in [[-18, -1.5, "F9A8D4"], [-9, 0.5, "FBCFE8"], [12, -0.5, "F472B6"], [20, 1, "FBCFE8"]]   ; опавшие лепестки
+        Ellipse(p[1] - 1.6, p[2] - 0.9, 3.2, 1.8, ARGB(p[3], 220))
+    ; ствол с корой
+    FillCurve([[-5.5, 0], [5.5, 0], [3.6, -20], [8.5, -40], [5.5, -43], [0.5, -30], [-5, -40], [-9, -38], [-3.2, -21]], [ARGB("8A5A3B"), ARGB("3F2416"), 0])
+    for L in [[-2.5, -3, -1.5, -18], [1.5, -5, 2, -16], [3.5, -24, 6.5, -36], [-3, -25, -6, -35]]
+        Line(L[1], L[2], L[3], L[4], ARGB("2A170D", 140), 0.6)
+    br := ARGB("4A2C1C")
+    ThickCurve([[4, -36], [11, -46], [17, -52]], br, 2.2), ThickCurve([[-4, -35], [-12, -45], [-18, -50]], br, 2.2)
+    ThickCurve([[1, -42], [0, -55], [2, -64]], br, 1.8), ThickCurve([[8, -44], [6, -56]], br, 1.3)
+    sw := Sin(t / 1400) * 2.6 + Sin(t / 520) * 0.7 + (MW ? -MW * 2.5 + Sin(MSP * 2) * 1.2 : 0)   ; на ходу крона отстаёт и трясётся
+    ; крона: облачка цветов - светлые сверху, темнее снизу; сзади темнее, спереди светлее
+    for i, c in [[0, -66, 15], [-14, -58, 12], [14, -59, 12], [-8, -76, 11], [9, -77, 11], [-21, -66, 8.5], [21, -67, 8.5]
+        , [0, -83, 9], [-12, -48, 8], [13, -49, 8], [-4, -55, 10], [6, -70, 10]] {
+        dx := sw * (1 + (-c[2] - 45) / 40)
+        back := i <= 7
+        Ellipse(c[1] - c[3] + dx, c[2] - c[3], c[3] * 2, c[3] * 2
+            , MINI ? [ARGB(back ? "FBE4F0" : "FFFFFF"), ARGB(back ? "E89AC0" : "F9C6DE"), 1]   ; у мелкой крона светлее, почти белая
+                   : [ARGB(back ? "F9A8D4" : "FFD6EA"), ARGB(back ? "DB2777" : "F472B6"), 1])
+    }
+    Loop 16 {                                                          ; отдельные цветочки поверх
+        a := A_Index * 2.39, rr := 4 + Mod(A_Index * 7.3, 17)
+        fx := Cos(a) * rr * 1.2 + sw * 1.5, fy := -66 + Sin(a) * rr * 0.9
+        Flower(fx, fy, 1.9 + Mod(A_Index, 3) * 0.35, ["FFFFFF", "FFE4F1", "FBCFE8"][Mod(A_Index, 3) + 1])
+    }
+}
+
+MascotPumpkin(t) {
+    fl := 0.72 + 0.28 * Sin(t / 90) * Sin(t / 37 + 1)                 ; свеча внутри мерцает
+    ; v77: раз в ~8 с широко улыбается и, пока улыбается, разгорается ярче
+    sp := Mod(t + 1500, 8000), sm := (sp < 450) ? sp / 450 : (sp < 2600) ? 1 : (sp < 3050) ? 1 - (sp - 2600) / 450 : 0
+    sm := sm * sm * (3 - 2 * sm)                                       ; плавно
+    Ellipse(-44, -60, 88, 70, ARGB("FFB020", 30 * fl))                 ; тёплое свечение
+    if (sm > 0.01)                                                     ; в улыбке - мягкий ореол: стопка кругов, к краю прозрачнее
+        Loop 8 {
+            f := 1.5 - A_Index * 0.11
+            Ellipse(-44 * f, -25 - 35 * f, 88 * f, 70 * f, ARGB("FFC845", 16 * sm * (0.6 + 0.4 * fl)))
+        }
+    Ellipse(-30, -4, 60, 8, ARGB("000000", 60))
+    ; хвостик и усик
+    FillCurve([[-2.6, -41], [2.6, -41], [3.6, -48], [6.5, -53], [3.8, -54], [0.6, -49], [-2.2, -46]], [ARGB("84A94C"), ARGB("3F5A1E"), 0])
+    Line(-0.5, -47, 2.5, -52, ARGB("C5D99A", 120), 0.5)
+    ThickCurve([[3, -45], [10, -49], [13, -45], [10, -42], [8, -45]], ARGB("4D7C0F"), 0.8)
+    Leaf(-6, -45, 5, -150, "65A30D")
+    ; дольки: сзади тёмные, спереди светлее; бороздки и блики
+    for L in [[-33, -38, 26, 37, 0.35], [7, -38, 26, 37, 0.35], [-26, -41, 26, 40, 0.15], [0, -41, 26, 40, 0.15], [-13, -42.5, 26, 42, 0]] {
+        Ellipse(L[1], L[2], L[3], L[4], MINI   ; мелкая тыква пожелтее
+            ? [MixARGB(ARGB("FDE68A"), ARGB("A16207"), L[5]), MixARGB(ARGB("F59E0B"), ARGB("854D0E"), L[5]), 2]
+            : [MixARGB(ARGB("FDBA74"), ARGB("9A3412"), L[5]), MixARGB(ARGB("EA580C"), ARGB("7C2D12"), L[5]), 2])
+        Arc(L[1] + L[3] * 0.18, L[2] + L[4] * 0.1, L[3] * 0.35, L[4] * 0.7, 160, 70, ARGB("FFEDD5", 90), 1)
+    }
+    Arc(-14, -42, 10, 41, 90, 180, ARGB("7C2D12", 110), 0.8), Arc(4, -42, 10, 41, 270, 180, ARGB("7C2D12", 110), 0.8)
+    ; вырезанное лицо: край мякоти и свет изнутри
+    glow := MixARGB(ARGB("F59E0B"), ARGB("FFF7D1"), Min(1, fl * 0.7 + sm * 0.45)), rim := MixARGB(ARGB("FCD34D"), ARGB("FFF3B0"), sm * 0.6)
+    ey := MascotBlink(t, 5200, 140) ? -29.6 : -35 + sm * 2.2          ; моргает: глаза-треугольники сплющиваются в щёлки; в улыбке щурится
+    eb := -28 - sm * 1.6                                               ; щёки поднимаются
+    for F in [[[-13.5, eb], [-5, eb + sm * 0.8], [-9.2, ey]], [[5, eb + sm * 0.8], [13.5, eb], [9.2, ey]], [[-2, -23], [2, -23], [0, -26.5]]] {
+        FillPoly(F, rim)
+        mx := (F[1][1] + F[2][1] + F[3][1]) / 3, my := (F[1][2] + F[2][2] + F[3][2]) / 3, G := []
+        for pt in F
+            G.Push([pt[1] * 0.78 + mx * 0.22, pt[2] * 0.78 + my * 0.22 + 0.4])
+        FillPoly(G, glow)
+    }
+    mouth := []                                                        ; в улыбке рот шире, уголки вверх, низ раскрывается
+    for pt in [[-15, -18], [-10.5, -14], [-6.5, -17], [-2, -13], [2, -17], [6.5, -13], [10.5, -17], [15, -18], [11, -9.5], [6, -7.5], [0, -9.5], [-6, -7.5], [-11, -9.5]] {
+        e := (pt[1] / 15) ** 2
+        mouth.Push([pt[1] * (1 + 0.16 * sm), pt[2] - sm * e * 5.5 + ((pt[2] > -13) ? sm * 2.8 * (1 - e) : 0)])
+    }
+    FillPoly(mouth, rim)
+    inner := []
+    for pt in mouth
+        inner.Push([pt[1] * 0.9, -13 + (pt[2] + 13) * 0.8 + 0.4])
+    FillPoly(inner, glow)
+    if (sm > 0.01)                                                     ; свет из прорезей ложится на кожуру
+        Ellipse(-22, -40, 44, 38, ARGB("FFE08A", 50 * sm * fl))
 }
 
 ; сработало комбо - края экрана мягко вспыхивают цветом темы
@@ -6882,6 +7345,15 @@ UiMove(wParam, lParam, msg, hwnd) {
         CPDragAt(ux, uy)
         return 0
     }
+    if KV.drag {                                   ; тянут клаву на мини-экране («Главная» › Клава и мышь)
+        if !GetKeyState("LButton", "P") {          ; отпустили где-то вне окна
+            KvDragEnd()
+            return 0
+        }
+        MsgXY(lParam, &ux, &uy)
+        KvDragAt(ux, uy)
+        return 0
+    }
     if !mouseIn {
         mouseIn := true
         tme := Buffer(24, 0)
@@ -6930,6 +7402,14 @@ UiDown(wParam, lParam, msg, hwnd) {
         CPDragAt(ux, uy)
         return 0
     }
+    if (ht.id = "kvpos" && IsObject(KVP)) {        ; клава на мини-экране: взял за неё - тянется за то место, мимо - прыгает центром под мышь
+        p := KVP, inK := ux >= p.kx && ux < p.kx + p.kw && uy >= p.ky && uy < p.ky + p.kh
+        KV.offx := inK ? ux - p.kx : p.kw / 2, KV.offy := inK ? uy - p.ky : p.kh / 2
+        KV.drag := true
+        DllCall("SetCapture", "Ptr", hwnd)
+        KvDragAt(ux, uy)
+        return 0
+    }
     if (ht.id = "grip" && !FULL) {
         pt := Buffer(8)
         DllCall("GetCursorPos", "Ptr", pt)
@@ -6956,6 +7436,10 @@ UiUp(wParam, lParam, msg, hwnd) {
         CP.drag := ""
         DllCall("ReleaseCapture")
         Invalidate()
+        return 0
+    }
+    if KV.drag {
+        KvDragEnd()
         return 0
     }
     MsgXY(lParam, &ux, &uy)
@@ -6994,7 +7478,8 @@ UiCursor(wParam, lParam, msg, hwnd) {
     if (!uiReady || hwnd != g.Hwnd || (lParam & 0xFFFF) != 1)   ; 1 - HTCLIENT
         return
     ht := HitAt(mouseX, mouseY)
-    id := (gripY != "" || (ht && ht.id = "grip")) ? 32645 : (ht && ht.fn) ? 32649 : 32512   ; ↕ / рука / стрелка
+    id := (gripY != "" || (ht && ht.id = "grip")) ? 32645 : (KV.drag || (ht && ht.id = "kvpos")) ? 32646
+        : (ht && ht.fn) ? 32649 : 32512           ; ↕ / ✥ (клава на мини-экране) / рука / стрелка
     DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", id, "Ptr"))
     return true
 }
@@ -8290,6 +8775,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [87, "На «Главной» — «Клава и мышь на экране»: поверх Roblox видно, какие клавиши и кнопки мыши ты жмёшь, как в роликах из TikTok. Стрелочка справа — двигать её по мини-экрану и менять размер. Котика в игре убрали — вернулись прежние фигурки по временам года. Визуалы в игре теперь в цвет макро: снег, лепестки, листья, искорки, огоньки по краю, звёзды и вспышки при комбо — оттенками цвета, который выбран в «Цвет». Если хочется прежних цветов темы — «Оформление → В игре → В цвет макро» выключить"],
     [86, "На «Главной» над «Зайти обратно» — FPS в игре: сколько кадров в секунду у Roblox прямо сейчас, цифра обновляется каждую секунду (зелёная от 60, жёлтая от 30, ниже — красная). Считает PresentMon, который ставится с драйвером AMD. В «Зайти обратно» теперь сервера за последние 24 часа (вчерашние с пометкой «вчера»), а те, что старше, убираются сами. Ещё на «Главной»: под «Сегодня» — неделя столбиками (время в игре за 7 дней, наведи на день — нажатия и комбо), в карточке FPS — нагрузка процессора и памяти, а на кнопке «Играть» — работают ли сейчас серверы Roblox"],
     [85,"На «Главной» — «Зайти обратно»: одной кнопкой на тот же сервер, где был в последний раз (после вылета или кика). Стрелочка справа раскрывает все сервера за сегодня — жми любой, и зайдёшь туда. Ниже «Сегодня»: сколько ты сегодня в игре, нажатий и комбо — с полуночи считается заново"],
     [84, "Новая вкладка «Главная» — она первая: большая кнопка «Играть» (как «Трап включён»), через что и куда заходить. Встроенную музыку Spotify убрали. Новый котик в игре — плоский, как наклейка: лежит за столом с клавой и мышкой. Жмёшь клавишу — хлопает левой лапой по клаве (пока держишь — лапа лежит), кликаешь — правой по мышке, в покое лапы подняты и видно розовые подушечки. Наряды по вайбам остались"],
@@ -8558,7 +9044,8 @@ UpdateLabels()
 SetTimer StatTick, 1000                   ; история нажатий для вкладки "Монитор"
 SetTimer AfkTick, 20000                   ; анти-АФК (сам ничего не делает, пока выключен)
 SetTimer OvTick, 300                      ; визуалы в игре: снег, листья, тянки поверх Roblox
-CatHookStart()                            ; котик в игре стучит лапкой на твои нажатия клавиш
+CatHookStart()                            ; хук клавиатуры для «Клавы и мыши на экране» (раньше - для котика)
+SetTimer KvTick, -500                     ; клава и мышь поверх Roblox (выключено - таймер сам встаёт)
 SetTimer FFStartDeploy, -4000             ; флаги без лаунчера: Roblox мог обновиться - разложить в новую папку
 HotIf ChatCond                            ; пауза в чате - только в окне Roblox; ~ - клавиши идут в игру как обычно
 for hk in ["~sc035", "~NumpadDiv"]        ; "/" (и на цифровом блоке) открывает чат
