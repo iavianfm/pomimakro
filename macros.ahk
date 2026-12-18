@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 87 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 88 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -1244,6 +1244,7 @@ SaveBinds() {
 ; не прерывается посередине чужим потоком, а хоткеи не ждут, пока дорисуется окно.
 g := Gui("-Caption +E0x80000 -DPIScale", "PomiTrap")
 g.OnEvent("Close", HidePanel)                 ; Alt+F4 - прячет, как раньше крестик
+g.OnEvent("DropFiles", PanelDrop)             ; перетащили картинку на панель - прицел шифтлока (Оформление → Шифтлок)
 g.OnEvent("Size", (gui, mm, *) => (mm != -1) ? Invalidate() : 0)   ; развернули из панели задач - дорисовать
 
 ; ---------- цвета ----------
@@ -3328,7 +3329,7 @@ DrawSettings(y) {
     Txt("Анти-АФК", x + 16, ry + 8, 230, 20, ARGB(TEXT1), 12.5)
     Txt("отошёл на 15 мин — прыгну, чтобы не кикнуло", x + 16, ry + 27, 260, 16, ARGB(TEXT3), 10.5)
     Toggle("afk", x + w - 14 - 40, ry + 15, AFK, () => ToggleAfk()
-        , "Roblox кикает через 20 мин без движения. Если ты не трогал мышь и клавиатуру 15 мин — на миг открою Roblox, прыгну и верну окно")
+        , "Roblox кикает через 20 мин без движения. Если 15 мин ничего не жмёшь в Roblox (даже если сидишь в другом окне) — на миг открою Roblox, прыгну и верну окно")
     ry += 52
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Запуск вместе с Windows", x + 16, ry + 8, 250, 20, ARGB(TEXT1), 12.5)
@@ -3503,7 +3504,7 @@ DrawDecor(y) {
 
     ; В ИГРЕ - поверх Roblox; своя тема, не зависит от панели
     y := Section("В ИГРЕ", y)
-    ch := 64 + 64 + 44 + 44 + 44 + 44 + 4
+    ch := 64 + 64 + 64 + 44 + 44 + 44 + 44 + 4
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 29)
     ry := y + 2
@@ -3521,6 +3522,14 @@ DrawDecor(y) {
     Seg("mascot", x + 14, ry + 30, w - 28, 28, ["Тянка", "Снеговик", "Сакура", "Пломбир", "Тыква", "Нет"]
         , [6, 1, 2, 3, 5, 4][MASCOT + 1], (j) => SetMascot([1, 2, 3, 5, 4, 0][j])
         , "Фигурка в Roblox внизу справа — рядом с «Summon Sea Beast» в Blox Fruits: тянка гуляет, у снеговика падает морковка, сакура качается, пломбир тает, тыква улыбается; при комбо подпрыгивает", 0, 10.5)
+    ry += 64
+    ; 18 дек: котик (v84-v86) вернулся - отдельной строкой, можно вместе с фигуркой (встаёт рядом); наряд по времени года
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Котик за клавой", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
+    Txt("хлопает на нажатия", x + 150, ry + 8, w - 166, 18, ARGB(TEXT3), 10.5, 0, 2)
+    Seg("gamecat", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
+        , [6, 1, 2, 3, 5, 4][GCAT + 1], (j) => SetGCat([1, 2, 3, 5, 4, 0][j])
+        , "Белый котик за столом с клавой и мышкой справа от хотбара: жмёшь клавишу — хлопает лапой по клаве, кликаешь — по мышке. Наряд: тянки — сердечки, зима — шапка и шарф, весна — венок из сакуры, лето — шляпа и очки, осень — шляпа ведьмы; «Нет» — без котика")
     ry += 64
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
@@ -3543,7 +3552,51 @@ DrawDecor(y) {
     Txt("как «Цвет» выше", x + 16 + TxtW("В цвет макро", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
     Toggle("gacc", x + w - 14 - 40, ry + 11, GACC, () => ToggleGAcc()
         , "Всё, что падает в Roblox, огоньки, звёзды и вспышки — оттенками цвета, выбранного в «Цвет»; выключено — цвета темы (снег белый, листья оранжевые…)")
-    return y + ch
+    y += ch + 18
+    return DrawShiftlock(x, y, w)
+}
+
+; ШИФТЛОК (18 дек): своя картинка вместо прицела шифтлока - скачал из гугла, перетащил на PomiTrap или «Выбрать картинку»
+DrawShiftlock(x, y, w) {
+    y := Section("ШИФТЛОК", y)
+    own := SL_SRC != "" && FileExist(SlSrcPath())
+    ch := 104 + 64 + 44 + 4
+    GlassCard(x, y, w, ch)
+    TyanUnder(x, y, w, ch, 47)
+    ; превью: «небо» из игры, прицел в настоящем размере по центру
+    pv := 80, px := x + 14, py := y + 12
+    Box(px, py, pv, pv, 12, [ARGB("5B8BD6"), ARGB("2F4F86"), 1], ARGB("FFFFFF", 40), 1)
+    if (im := SlPreview()) {
+        iw := 0, ih := 0
+        DllCall("gdiplus\GdipGetImageWidth", "Ptr", im, "UInt*", &iw)
+        DllCall("gdiplus\GdipGetImageHeight", "Ptr", im, "UInt*", &ih)
+        k := Min(1, (pv - 8) / Max(iw, ih, 1))           ; «Огромный» 64 пикс. в окошко 80 влезает как есть
+        DrawImg(im, px + (pv - iw * k) / 2, py + (pv - ih * k) / 2, iw * k, ih * k)
+    }
+    AddHit(px, py, pv, pv, "slprev", () => SlPick(), "Так прицел шифтлока выглядит в игре (в настоящем размере) · клик — выбрать другую картинку")
+    tx := px + pv + 12, tw := x + w - 14 - tx
+    Txt(own ? "Своя картинка" : "Родной прицел Roblox", tx, py, tw, 22, ARGB(TEXT1), 13, 1)
+    Txt("Скачай картинку из гугла и перетащи её на окно PomiTrap — или нажми кнопку ниже", tx, py + 22, tw, 36, ARGB(TEXT3), 10)
+    bw := own ? tw - 84 - 6 : tw
+    Btn("slpick", tx, py + 58, bw, 28, "Выбрать картинку", () => SlPick()
+        , "PNG, JPG, WEBP… любая картинка с компьютера — станет прицелом шифтлока", "primary")
+    if own
+        Btn("slreset", tx + bw + 6, py + 58, 84, 28, "Как было", () => SlReset(), "Вернуть родной прицел Roblox")
+    ry := y + 104
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Размер", x + 16, ry + 6, 150, 20, ARGB(own ? TEXT1 : TEXT3), 12.5)
+    Txt("«Обычный» — как родной прицел", x + 130, ry + 8, w - 146, 18, ARGB(TEXT3), 10.5, 0, 2)
+    Seg("slsize", x + 14, ry + 30, w - 28, 28, ["Мелкий", "Обычный", "Крупный", "Огромный"], SL_SIZE
+        , (j) => SlSetOpt("Size", j), "Обычный — как родной прицел (32 пикс.); мелкий 24, крупный 48, огромный 64")
+    ry += 64
+    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
+    Txt("Убрать фон", x + 16, ry, 230, 44, ARGB(own ? TEXT1 : TEXT3), 12.5)
+    Txt("белый, однотонный", x + 16 + TxtW("Убрать фон", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
+    Toggle("slbg", x + w - 14 - 40, ry + 11, SL_BG, () => SlSetOpt("Bg", !SL_BG)
+        , "У картинок из гугла часто белый фон — он станет прозрачным (если по краям картинки один цвет)")
+    y += ch + 6
+    Txt("ставится в " FFNm(FFCur().name) " · в игре — после перезапуска Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
+    return y + 18
 }
 
 ; конец вкладки "Настройки": о программе, сброс, выход, обновление
@@ -3924,6 +3977,8 @@ SearchIdx() {
         SItem("В цвет макро", "цвет визуалов в игре акцент roblox роблокс снег листья огоньки перекрасить оттенок", 6, "В ИГРЕ", "gacc", "Оформление › В игре"),
         SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 6, "В ИГРЕ", "gburst", "Оформление › В игре"),
         SItem("Фигурка в игре", "фигурка персонаж тянка снеговик сакура пломбир мороженое тыква зима весна лето осень хотбар summon sea beast blox fruits бф справа стоит", 6, "В ИГРЕ", "mascot", "Оформление › В игре"),
+        SItem("Шифтлок", "шифтлок shift lock shiftlock прицел курсор крестик картинка из гугла google своя png jpg", 6, "ШИФТЛОК", "slpick", "Оформление › Шифтлок"),
+        SItem("Котик за клавой", "котик кот кошка клава клавиатура мышка лапы хлопает стол в игре roblox роблокс наряд зима весна лето осень шапка шляпа венок очки", 6, "В ИГРЕ", "gamecat", "Оформление › В игре"),
         SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 6, "В ИГРЕ", "glively", "Оформление › В игре"),
         SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 6, "ОКНО И ПЛАШКИ", "lively", "Оформление › Окно и плашки"),
         SItem("Ссылки", "tiktok youtube chatgpt discord тикток ютуб дискорд", 3, "ССЫЛКИ", "", ST "Ссылки"),
@@ -4891,6 +4946,276 @@ FnAdd() {                                          ; свой шрифт: ско
     } catch as e
         return FFMsg("Не скопировался: " e.Message)
     FnSet("my:" fn)
+}
+
+; ---------- «Шифтлок» (Оформление, 18 дек): своя картинка вместо прицела шифтлока ----------
+; Прицел шифтлока - content\textures\MouseLockedCursor.png (у Roblox 32x32, рисуется в настоящем размере по центру экрана).
+; Как шрифт: кладём в Modifications текущего «Через» (FnMods), лаунчер сам копирует в Roblox при запуске.
+; Картинка (PNG/JPG/GIF/BMP через GDI+, WEBP/AVIF/HEIC - через WIC Windows) копируется в папку shiftlock рядом
+; с макросом - чтобы размер и «Убрать фон» можно было менять потом. Обработка: уменьшить до 256, убрать однотонный
+; фон заливкой от краёв (если углы одного цвета), обрезать пустые края, вписать по центру в квадрат 24/32/48/64.
+; macros.ini [Shiftlock]: Src (файл в папке shiftlock, "" - родной), Size 1..4, Bg 0/1. Метка своего - .pomimakro-shiftlock.
+global SL_SRC := IniRead(INI, "Shiftlock", "Src", ""), SL_SIZE := IniInt("Shiftlock", "Size", 2)
+global SL_BG := (IniRead(INI, "Shiftlock", "Bg", "1") != "0")
+if (SL_SIZE < 1 || SL_SIZE > 4)
+    SL_SIZE := 2
+SL_PX() => [24, 32, 48, 64][SL_SIZE]
+SlDir() => A_ScriptDir "\shiftlock"
+SlSrcPath() => SlDir() "\" SL_SRC
+SlDst() => FnMods() "\content\textures\MouseLockedCursor.png"
+SlExtOk(p) => RegExMatch(p, "i)\.(png|jpe?g|jfif|pjpeg|webp|gif|bmp|ico|tiff?|avif|heic)$")
+
+SlPick() {
+    FFBlur()
+    p := FileSelect(1, , "Выбери картинку для шифтлока"
+        , "Картинки (*.png; *.jpg; *.jpeg; *.jfif; *.webp; *.gif; *.bmp; *.ico; *.avif; *.heic)")
+    if (p != "")
+        SlSet(p)
+}
+; перетащили файлы на окно PomiTrap: первая картинка - в шифтлок
+PanelDrop(gui, ctrl, files, *) {
+    for f in files
+        if SlExtOk(f) {
+            try SearchGo(SItem("Шифтлок", "", 6, "ШИФТЛОК", "slprev", ""))   ; показать, куда встало: Оформление → Шифтлок
+            return SlSet(f)
+        }
+    Tip("Перетащи картинку (PNG, JPG, WEBP…) — она станет прицелом шифтлока")
+}
+SlSet(p) {
+    SplitPath p, , , &ext
+    im := SlLoadAny(p)
+    if !im
+        return SlMsg("Не открылась картинка — попробуй PNG или JPG")
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", im)
+    try {
+        DirCreate SlDir()
+        nm := "shiftlock." StrLower(ext)
+        if (p != SlDir() "\" nm)                       ; выбрал тот же файл из папки shiftlock - копировать на себя нельзя
+            FileCopy p, SlDir() "\" nm, 1
+    } catch as e
+        return SlMsg("Не скопировалась: " e.Message)
+    Loop Files SlDir() "\shiftlock.*"                  ; старые картинки другого формата
+        if (A_LoopFileName != nm)
+            try FileDelete A_LoopFileFullPath
+    global SL_SRC := nm
+    try IniWrite nm, INI, "Shiftlock", "Src"
+    SlApply()
+}
+SlSetOpt(k, v) {
+    global SL_SIZE, SL_BG
+    if (k = "Size")
+        SL_SIZE := v
+    else
+        SL_BG := v
+    try IniWrite v ? v : 0, INI, "Shiftlock", k
+    if (SL_SRC != "")
+        SlApply()
+    else
+        SlMsg("Сначала выбери картинку — перетащи её на PomiTrap")
+}
+SlReset() {
+    global SL_SRC := ""
+    try IniWrite "", INI, "Shiftlock", "Src"
+    dst := SlDst()
+    SplitPath dst, , &dd
+    if FileExist(dd "\.pomimakro-shiftlock")           ; убираем только свой прицел
+        try FileDelete dst
+    try FileDelete dd "\.pomimakro-shiftlock"
+    SlMsg("Шифтлок — родной · перезапусти Roblox")
+}
+SlMsg(s) {
+    Tip(s)
+    Invalidate()
+}
+SlApply() {
+    L := FFCur()
+    if !L.ok
+        return SlMsg(FFNm(L.name) " не установлен на этом ПК — шифтлок ставить некуда")
+    src := SlSrcPath(), dst := SlDst()
+    if !FileExist(src)
+        return SlMsg("Картинка шифтлока пропала — выбери снова")
+    SplitPath dst, , &dd
+    mark := dd "\.pomimakro-shiftlock"
+    try {
+        DirCreate dd
+        if (FileExist(dst) && !FileExist(mark) && !FileExist(SlDir() "\прежний из " L.name ".png"))   ; чужой - сберечь
+            FileCopy dst, SlDir() "\прежний из " L.name ".png"
+    }
+    if ((e := SlBuild(src, dst, SL_PX(), SL_BG)) != "")
+        return SlMsg("Шифтлок не поставился: " e)
+    try {
+        f := FileOpen(mark, "w", "UTF-8"), f.Write(SL_SRC), f.Close()
+    }
+    SlMsg("Шифтлок поставлен · перезапусти Roblox")
+}
+
+; что показать в превью: свой прицел или родной из Roblox (перечитывается, только если файл поменялся)
+SlPreview() {
+    static im := 0, key := ""
+    p := (SL_SRC != "" && FileExist(SlDst())) ? SlDst() : ""
+    if (p = "" && (cd := FnClientDir()) != "")
+        p := cd "\content\textures\MouseLockedCursor.png"
+    k := p "|" (p != "" && FileExist(p) ? FileGetTime(p) FileGetSize(p) : "")
+    if (k != key) {
+        if im
+            DllCall("gdiplus\GdipDisposeImage", "Ptr", im)
+        im := (p != "" && FileExist(p)) ? LoadImg(p) : 0, key := k
+    }
+    return im
+}
+
+; картинка любого формата -> GDI+ bitmap (0 - не вышло). GDI+ не умеет WEBP/AVIF/HEIC - их читает WIC Windows
+SlLoadAny(p) {
+    if (im := LoadImg(p))
+        return im
+    return SlLoadWic(p)
+}
+SlLoadWic(p) {
+    try {
+        fac := ComObject("{CACAF262-9370-4615-A13B-9F5539DA4C0A}", "{ec5ec8a9-c395-4314-9c77-54d7a935ff70}")
+        dec := 0, fr := 0, cv := 0
+        ComCall(3, fac, "WStr", p, "Ptr", 0, "UInt", 0x80000000, "Int", 0, "Ptr*", &dec)   ; CreateDecoderFromFilename
+        ComCall(13, dec, "UInt", 0, "Ptr*", &fr)                                         ; GetFrame(0)
+        ComCall(10, fac, "Ptr*", &cv)                                                    ; CreateFormatConverter
+        fmt := Buffer(16)                                                                ; GUID_WICPixelFormat32bppBGRA
+        DllCall("ole32\CLSIDFromString", "WStr", "{6fddc324-4e03-4bfe-b185-3d77768dc90f}", "Ptr", fmt)
+        ComCall(8, cv, "Ptr", fr, "Ptr", fmt, "Int", 0, "Ptr", 0, "Double", 0, "Int", 0)  ; Initialize
+        w := 0, h := 0
+        ComCall(3, cv, "UInt*", &w, "UInt*", &h)                                         ; GetSize
+        if (w < 1 || h < 1 || w * h > 40000000)
+            throw Error("size")
+        px := Buffer(w * h * 4)
+        ComCall(7, cv, "Ptr", 0, "UInt", w * 4, "UInt", px.Size, "Ptr", px)              ; CopyPixels
+        tmp := 0, im := 0
+        DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", w, "Int", h, "Int", w * 4, "Int", 0x26200A, "Ptr", px, "Ptr*", &tmp)
+        DllCall("gdiplus\GdipCloneBitmapAreaI", "Int", 0, "Int", 0, "Int", w, "Int", h, "Int", 0x26200A, "Ptr", tmp, "Ptr*", &im)
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", tmp)
+    } catch
+        im := 0
+    for o in [cv ?? 0, fr ?? 0, dec ?? 0]
+        if o
+            ObjRelease(o)
+    return im
+}
+
+; src -> PNG n x n в dst; "" - готово, иначе что не так
+SlBuild(src, dst, n, rmBg) {
+    im := SlLoadAny(src)
+    if !im
+        return "не открылась картинка"
+    iw := 0, ih := 0
+    DllCall("gdiplus\GdipGetImageWidth", "Ptr", im, "UInt*", &iw)
+    DllCall("gdiplus\GdipGetImageHeight", "Ptr", im, "UInt*", &ih)
+    k := Min(1, 256 / Max(iw, ih)), w := Max(1, Round(iw * k)), h := Max(1, Round(ih * k))
+    sm := SlCanvas(w, h, &g)                           ; уменьшенная копия - чтобы обработка шла быстро
+    DllCall("gdiplus\GdipDrawImageRectI", "Ptr", g, "Ptr", im, "Int", 0, "Int", 0, "Int", w, "Int", h)
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g), DllCall("gdiplus\GdipDisposeImage", "Ptr", im)
+    rc := Buffer(16), bd := Buffer(32, 0)
+    NumPut("Int", 0, "Int", 0, "Int", w, "Int", h, rc)
+    DllCall("gdiplus\GdipBitmapLockBits", "Ptr", sm, "Ptr", rc, "UInt", 3, "Int", 0x26200A, "Ptr", bd)
+    st := NumGet(bd, 8, "Int"), p0 := NumGet(bd, 16, "Ptr")
+    if rmBg
+        SlRemoveBg(p0, st, w, h)
+    x0 := w, y0 := h, x1 := -1, y1 := -1               ; обрезать прозрачные края
+    Loop h {
+        yy := A_Index - 1, row := p0 + yy * st
+        Loop w
+            if ((NumGet(row, (A_Index - 1) * 4, "UInt") >> 24) > 16) {
+                xx := A_Index - 1
+                x0 := Min(x0, xx), x1 := Max(x1, xx), y0 := Min(y0, yy), y1 := Max(y1, yy)
+            }
+    }
+    DllCall("gdiplus\GdipBitmapUnlockBits", "Ptr", sm, "Ptr", bd)
+    if (x1 < 0) {
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", sm)
+        return "картинка получилась пустой — выключи «Убрать фон»"
+    }
+    cw := x1 - x0 + 1, chh := y1 - y0 + 1, k := n / Max(cw, chh)
+    dw := cw * k, dh := chh * k
+    out := SlCanvas(n, n, &g)
+    DllCall("gdiplus\GdipDrawImageRectRect", "Ptr", g, "Ptr", sm, "Float", (n - dw) / 2, "Float", (n - dh) / 2, "Float", dw, "Float", dh
+        , "Float", x0, "Float", y0, "Float", cw, "Float", chh, "Int", 2, "Ptr", 0, "Ptr", 0, "Ptr", 0)
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g), DllCall("gdiplus\GdipDisposeImage", "Ptr", sm)
+    r := SlSavePng(out, dst)
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", out)
+    return r ? "" : "не записался файл (Roblox или лаунчер держит его?)"
+}
+SlCanvas(w, h, &g) {
+    bmp := 0, g := 0
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", w, "Int", h, "Int", 0, "Int", 0x26200A, "Ptr", 0, "Ptr*", &bmp)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &g)
+    DllCall("gdiplus\GdipGraphicsClear", "Ptr", g, "UInt", 0)
+    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", g, "Int", 7)       ; HighQualityBicubic
+    DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", g, "Int", 4)
+    DllCall("gdiplus\GdipSetCompositingQuality", "Ptr", g, "Int", 2)
+    return bmp
+}
+; однотонный фон (белый у картинок из гугла) -> прозрачный: заливка от краёв по цвету углов; края фигуры - полупрозрачные
+SlRemoveBg(p0, st, w, h) {
+    px(x, y) => NumGet(p0 + y * st + x * 4, "UInt")
+    cs := [px(0, 0), px(w - 1, 0), px(0, h - 1), px(w - 1, h - 1)]
+    for c in cs
+        if ((c >> 24) < 200)                            ; уже прозрачный PNG - не трогаем
+            return
+    for a in cs
+        for b in cs
+            if (SlDist(a, b) > 60)                      ; углы разные - фон не однотонный (фото) - не трогаем
+                return
+    r := 0, gg := 0, bb := 0
+    for c in cs
+        r += (c >> 16) & 255, gg += (c >> 8) & 255, bb += c & 255
+    bg := (Round(r / 4) << 16) | (Round(gg / 4) << 8) | Round(bb / 4)
+    TOL := 40, SOFT := 110
+    seen := Buffer(w * h, 0), stack := []
+    Loop w
+        stack.Push(A_Index - 1, (h - 1) * w + A_Index - 1)
+    Loop h
+        stack.Push((A_Index - 1) * w, (A_Index - 1) * w + w - 1)
+    while stack.Length {
+        i := stack.Pop()
+        if NumGet(seen, i, "UChar")
+            continue
+        x := Mod(i, w), y := i // w, a := p0 + y * st + x * 4, c := NumGet(a, "UInt")
+        if (SlDist(c, bg) > TOL) {
+            NumPut("UChar", 2, seen, i)                 ; край фигуры
+            continue
+        }
+        NumPut("UChar", 1, seen, i), NumPut("UInt", c & 0xFFFFFF, a)
+        if (x > 0)
+            stack.Push(i - 1)
+        if (x < w - 1)
+            stack.Push(i + 1)
+        if (y > 0)
+            stack.Push(i - w)
+        if (y < h - 1)
+            stack.Push(i + w)
+    }
+    Loop w * h                                          ; сглаживание: пиксели на краю, похожие на фон, - полупрозрачные
+        if (NumGet(seen, i := A_Index - 1, "UChar") = 2) {
+            a := p0 + (i // w) * st + Mod(i, w) * 4, c := NumGet(a, "UInt"), d := SlDist(c, bg)
+            if (d < SOFT)
+                NumPut("UInt", (Round(((c >> 24) & 255) * (d - TOL) / (SOFT - TOL)) << 24) | (c & 0xFFFFFF), a)
+        }
+}
+SlDist(a, b) => Max(Abs(((a >> 16) & 255) - ((b >> 16) & 255)), Abs(((a >> 8) & 255) - ((b >> 8) & 255)), Abs((a & 255) - (b & 255)))
+SlSavePng(bmp, path) {
+    static clsid := 0
+    if !clsid {
+        n := 0, sz := 0
+        DllCall("gdiplus\GdipGetImageEncodersSize", "UInt*", &n, "UInt*", &sz)
+        buf := Buffer(sz)
+        DllCall("gdiplus\GdipGetImageEncoders", "UInt", n, "UInt", sz, "Ptr", buf)
+        Loop n {
+            p := buf.Ptr + (A_Index - 1) * (48 + 7 * A_PtrSize)
+            if InStr(StrGet(NumGet(p, 32 + 3 * A_PtrSize, "Ptr"), "UTF-16"), "png") {
+                clsid := Buffer(16), DllCall("RtlMoveMemory", "Ptr", clsid, "Ptr", p, "Ptr", 16)
+                break
+            }
+        }
+    }
+    SplitPath path, , &dd
+    try DirCreate dd
+    return clsid && !DllCall("gdiplus\GdipSaveImageToFile", "Ptr", bmp, "WStr", path, "Ptr", clsid, "Ptr", 0)
 }
 
 ; ---- что пишется внизу панели ----
@@ -6003,6 +6328,17 @@ ToggleGLively() {
     Tip(GLIVELY ? "Живой экран в игре включён" : "Живой экран в игре выключен")
     Invalidate()
 }
+; «Котик за клавой» (18 дек вернули котика v84-v86 отдельной строкой, Main/GameCat): справа от хотбара, рядом с фигуркой.
+; GameCat - наряд: 0 нет котика, 1 тянки (сердечки), 2 зима, 3 весна, 4 осень, 5 лето (как CATV)
+global GCAT := IniInt("Main", "GameCat", 0)
+if (GCAT < 0 || GCAT > 5)
+    GCAT := 0
+SetGCat(v) {
+    global GCAT := v
+    try IniWrite v, INI, "Main", "GameCat"
+    SetTimer OvTick, -1
+    Invalidate()
+}
 ; «Вспышка при комбо»: сработало комбо - у курсора в игре разлетаются частицы темы (Main/GameBurst)
 global GBURST := (IniRead(INI, "Main", "GameBurst", 1) != "0")
 ; «Живая панель»: бегущий свет по рамке, блики, искорки от кликов (Main/Lively)
@@ -6081,7 +6417,7 @@ OvTick() {
     global DG, ovG, OVTINT := false                 ; (если прошлый кадр упал посреди рисования - панель не останется перекрашенной)
     Critical                                        ; кадр панели посреди рисования подменил бы DG - куски фигурки летели на панель
     hw := 0, s := OVL_SEA
-    if (!OVL && !MASCOT) {                          ; фигурка у хотбара работает и без падающих визуалов
+    if (!OVL && !MASCOT && !GCAT) {                 ; фигурка и котик у хотбара работают и без падающих визуалов
         OvHide(), OvFree()
         SetTimer OvTick, 300
         return
@@ -6147,9 +6483,12 @@ OvTick() {
         DG := OV.g
         DrawPart(p, s, true)
     }
-    if MASCOT {                                     ; фигурка справа от хотбара (у «Summon Sea Beast» в Blox Fruits)
+    if (MASCOT || GCAT) {                           ; фигурка и котик справа от хотбара (у «Summon Sea Beast» в Blox Fruits)
         DG := OV.g, OVTINT := false
-        OvMascot(t, w, h)
+        if MASCOT
+            OvMascot(t, w, h)
+        if GCAT
+            OvCat(t, w, h)
         OVTINT := GACC
         DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
         DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", OV.g, "Float", k, "Float", k, "Int", 0)
@@ -6379,6 +6718,272 @@ CatKeyDown(ih, vk, sc) {
 CatKeyUp(ih, vk, sc) {
     if CATIN.held.Has(sc)
         CATIN.held.Delete(sc)
+}
+
+; ---------- «Котик за клавой» (Оформление → В игре, Main/GameCat) ----------
+; 18 дек вернули плоского котика v84-v86 (код из macros.ahk.bak-before-oldmascots) - отдельно от «Фигурки в игре».
+; Лежит за столом, на столе клава и мышка. Жмёшь клавишу - левая лапа хлопает по клаве, кликаешь - правая по мышке;
+; сам кроме моргания и дыхания не двигается, при комбо подпрыгивает. Наряд - выбран в строке котика (GCAT -> CATV):
+; 1 тянки/выключено (просто белый), 2 зима (шапка, шарф), 3 весна (венок сакуры), 4 осень (шляпа ведьмы), 5 лето (шляпа, очки).
+; Рисуется в своих единицах: низ в (0, 0), вверх - минус, рост ~100.
+global CATV := 1
+OvCat(t, w, h) {
+    global CATV := Max(1, Min(5, GCAT))              ; наряд - выбран в строке «Котик за клавой»
+    mh := Min(170, Max(90, h * 0.1))                 ; рост как у фигурки (не H: в AHK H и h - одна переменная!)
+    S := mh / 100
+    hi := w - 210 - 55 * S                           ; справа - панель скиллов
+    cx := Min(w / 2 + 225 + 75 + 43 * h / 1440, hi)
+    if MASCOT                                        ; фигурка тоже стоит - котик правее (тянка гуляет на ±20 мм)
+        cx := Min(cx + 86 * h / 1440 + 40 * S + 55 * S, hi)
+    cx := Max(cx, w / 2 + 225 + 55 * S)              ; стол с клавой и мышкой - на хотбар не заходит
+    CatPoll(t)                                       ; твои клики ЛКМ/ПКМ
+    CatFig(t, cx, h, S)
+}
+
+CatFig(t, cx, base, S) {
+    hop := 0
+    if (OV.hop && (el := t - OV.hop) >= 0 && el < 450)
+        hop := Sin(3.14159 * el / 450) * 12
+    cs := CatState(t)
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", DG)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", cx, "Float", base - 2, "Int", 0)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", S, "Float", S, "Int", 0)
+    switch CATV {                                    ; что вокруг - по вайбу (за котиком, не по мордочке)
+        case 1:                                      ; сердечки над ушком
+            Loop 3 {
+                ph := Mod(t / 2600 + A_Index / 3, 1), a := Sin(ph * 3.14159)
+                Heart(28 + A_Index * 4 + Sin(t / 500 + A_Index) * 4, -96 - ph * 44, 3.2 + A_Index * 0.4
+                    , ARGB(["F472B6", "F9A8D4", "E879F9"][A_Index], 220 * a))
+            }
+        case 2:                                      ; снежок
+            Loop 7 {
+                ph := Mod(t / (2600 + A_Index * 350) + A_Index * 0.37, 1), a := Sin(ph * 3.14159)
+                Ellipse(Sin(A_Index * 12.3) * 46 + Sin(t / 800 + A_Index) * 4 - 1.3, -125 + ph * 95, 2.6, 2.6, ARGB("FFFFFF", 230 * a))
+            }
+        case 3:                                      ; лепестки сакуры
+            Loop 6 {
+                ph := Mod(t / (3000 + A_Index * 420) + A_Index * 0.29, 1), a := Sin(ph * 3.14159)
+                px := Sin(A_Index * 7.1) * 36 + ph * 22 + Sin(t / 600 + A_Index) * 5, py := -115 + ph * 85
+                rs := RotBegin(px, py, t / 6 + A_Index * 60, 0.5 + 0.5 * Abs(Cos(t / 400 + A_Index)))
+                Ellipse(-2.6, -1.5, 5.2, 3, ARGB(["FBCFE8", "F9A8D4", "F472B6"][Mod(A_Index, 3) + 1], 230 * a))
+                RotEnd(rs)
+            }
+        case 4:                                      ; осенние листья
+            Loop 5 {
+                ph := Mod(t / (3400 + A_Index * 460) + A_Index * 0.23, 1), a := Sin(ph * 3.14159)
+                Leaf(Sin(A_Index * 5.9) * 40 + Sin(t / 700 + A_Index) * 7, -120 + ph * 90, 3.4
+                    , t / 9 + A_Index * 70, ["F97316", "EA580C", "FBBF24", "DC2626", "D97706"][A_Index], 0.5 + 0.5 * Abs(Cos(t / 500 + A_Index)), a)
+            }
+        case 5:                                      ; солнечные блёстки
+            Loop 5 {
+                ph := Mod(t / (2200 + A_Index * 500) + A_Index * 0.31, 1), a := Sin(ph * 3.14159)
+                Star4(Sin(A_Index * 5.3) * 42 + Sin(t / 700 + A_Index) * 5, -60 - ph * 55, 2.2 + Mod(A_Index, 2) * 0.8
+                    , ARGB(["FDE047", "FFFFFF", "FBBF24"][Mod(A_Index, 3) + 1], 230 * a))
+            }
+    }
+    br := 1 + 0.015 * Sin(t / 520)                                    ; «дышит»
+    gs := CatXf(t, hop - Max(cs.dl, cs.dr) * 1.5, br)                 ; хлопнул - чуть подался вперёд
+    CatBody(t, 1, cs)
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", gs)
+    CatDesk(t, cs)
+    gs := CatXf(t, hop, br)
+    CatBody(t, 2, cs)
+    DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", gs)
+}
+
+; сдвиг котика: прыжок при комбо, дышит (вокруг низа); сам не качается
+CatXf(t, hop, br) {
+    gs := 0
+    DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &gs)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", DG, "Float", 0, "Float", -hop, "Int", 0)
+    DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", DG, "Float", 2 - br, "Float", br, "Int", 0)
+    return gs
+}
+
+; цвет подсветки клавы и мышки по вайбу
+CatGlow() => ["C084FC", "7DD3FC", "F9A8D4", "FB923C", "FBBF24"][Max(1, Min(5, CATV))]
+
+; плоский стиль: заливка и тёмная обводка
+global CAT_OL := 0xFF2B2238
+FlatEll(x, y, w, h, fill, lw := 2.2) {
+    Ellipse(x, y, w, h, fill)
+    EllipseLine(x, y, w, h, CAT_OL, lw)
+}
+FlatBox(x, y, w, h, r, fill, lw := 2.2) => Box(x, y, w, h, r, fill, CAT_OL, lw)
+FlatPoly(pts, fill, lw := 2.2, smooth := false) {
+    if fill {
+        if smooth
+            FillCurve(pts, fill)
+        else
+            FillPoly(pts, fill)
+    }
+    buf := Buffer(8 * pts.Length), pen := 0
+    for i, pt in pts
+        NumPut("Float", pt[1], "Float", pt[2], buf, (i - 1) * 8)
+    DllCall("gdiplus\GdipCreatePen1", "UInt", CAT_OL, "Float", lw, "Int", 0, "Ptr*", &pen)
+    DllCall("gdiplus\GdipSetPenLineJoin", "Ptr", pen, "Int", 2)
+    if smooth
+        DllCall("gdiplus\GdipDrawClosedCurve2", "Ptr", DG, "Ptr", pen, "Ptr", buf, "Int", pts.Length, "Float", 0.35)
+    else
+        DllCall("gdiplus\GdipDrawPolygon", "Ptr", DG, "Ptr", pen, "Ptr", buf, "Int", pts.Length)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+
+; мышку смотрим каждый кадр (хоткеи на ЛКМ/ПКМ мешали бы биндам и паузе в чате); тут же - лапы вниз/вверх
+CatPoll(t) {
+    c := CATIN, dt := c.last ? Max(0, Min(100, t - c.last)) : 0, c.last := t
+    l := GetKeyState("LButton", "P"), r := GetKeyState("RButton", "P")
+    if ((l && !c.ml) || (r && !c.mr))
+        c.mt := t, c.mb := (r && !c.mr) ? 2 : 1
+    c.ml := l, c.mr := r
+    kh := false
+    for sc, tm in c.held
+        if (t - tm < 700) {                             ; держит клавишу (давно без автоповтора - отпустили, мы не заметили)
+            kh := true
+            break
+        }
+    c.dl := (kh || t - c.kt < 120) ? Min(1, c.dl + dt / 25) : Max(0, c.dl - dt / 80)
+    c.dr := (l || r || t - c.mt < 120) ? Min(1, c.dr + dt / 25) : Max(0, c.dr - dt / 80)
+}
+
+; что котик делает сейчас - только от нажатий (CATIN)
+CatState(t) {
+    c := CATIN
+    return {dl: c.dl, dr: c.dr, kn: c.kn, ks: t - c.kt, ms: t - c.mt, mb: c.mb
+        , act: Max(c.dl, c.dr, 1 - Min(1, Min(t - c.kt, t - c.mt) / 1500))}
+}
+CatPawL(cs) => -22 + Sin(cs.kn * 12.9898) * 7          ; по какой клавише хлопнула левая
+
+; part 1 - хвост, тело, голова и наряд; part 2 - лапы (поверх стола)
+CatBody(t, part, cs) {
+    wh := ARGB("FFFFFF"), pinkC := ARGB("FFB3C6"), ol := CAT_OL
+    if (part = 2) {
+        for side in [-1, 1] {
+            k := (side < 0) ? cs.dl : cs.dr, k := k * k * (3 - 2 * k)
+            dx := (side < 0) ? CatPawL(cs) : 22.5, dy := (side < 0) ? -25 : -24.5
+            px := side * 35 + (dx - side * 35) * k, py := -46 + (dy + 46) * k
+            sx := side * 22
+            arm := [[sx, -44], [(sx + px) / 2 + side * 4, (-44 + py) / 2 - 2], [px, py]]
+            ThickCurve(arm, ol, 12), ThickCurve(arm, wh, 7.6)
+            if (k > 0.5) {                                             ; лапа на клаве/мышке - сверху, пальчики
+                FlatEll(px - 7.5, py - 4.5, 15, 9, wh)
+                Line(px - 2.2, py + 1.5, px - 2.2, py + 4, ol, 1.3), Line(px + 2.2, py + 1.5, px + 2.2, py + 4, ol, 1.3)
+                el := (side < 0) ? cs.ks : cs.ms
+                if (el < 160) {                                        ; хлопок - чёрточки вокруг
+                    a := 255 * (1 - el / 160)
+                    Line(px - 10, py - 5, px - 13.5, py - 8.5, ARGB("2B2238", a), 1.6)
+                    Line(px, py - 7.5, px, py - 12, ARGB("2B2238", a), 1.6)
+                    Line(px + 10, py - 5, px + 13.5, py - 8.5, ARGB("2B2238", a), 1.6)
+                }
+            } else {                                                   ; поднята - видно подушечки
+                FlatEll(px - 6.5, py - 6, 13, 12, wh)
+                Ellipse(px - 3.2, py - 0.8, 6.4, 4.8, pinkC)
+                for tx in [-3.6, 0, 3.6]
+                    Ellipse(px + tx - 1.5, py - 4.6 - (tx = 0 ? 0.9 : 0), 3, 2.8, pinkC)
+            }
+        }
+        return
+    }
+    ; хвост торчит из-за спины, виляет только пока ты жмёшь
+    tw := Sin(t / 260) * 4 * cs.act
+    tail := [[24, -30], [36, -38], [42 + tw, -52], [38 + tw * 1.4, -63]]
+    ThickCurve(tail, ol, 9.4), ThickCurve(tail, wh, 5)
+    ; ушки
+    for side in [-1, 1] {
+        FlatPoly([[side * 26, -70], [side * 20, -98], [side * 6, -84]], wh)
+        FillPoly([[side * 21.5, -76], [side * 19, -92], [side * 10.5, -84]], pinkC)
+    }
+    ; тело и голова - одним силуэтом (обводка снаружи, внутри стыка нет)
+    EllipseLine(-34, -58, 68, 54, ol, 4.4), EllipseLine(-27, -86, 54, 46, ol, 4.4)
+    Ellipse(-34, -58, 68, 54, wh), Ellipse(-27, -86, 54, 46, wh)
+    ; мордочка: смотрит на ту лапу, что хлопает
+    gx := (cs.dr - cs.dl) * 1.6
+    if (CATV != 5) {                                                 ; летом глаза за очками
+        for ex in [-10, 10] {
+            if MascotBlink(t, 4300, 150)
+                Arc(ex - 4, -67, 8, 5, 20, 140, ol, 2)
+            else {
+                Ellipse(ex - 3.2 + gx, -68, 6.4, 8, ol)
+                Ellipse(ex - 2.2 + gx, -67, 2.8, 2.8, wh)
+                Ellipse(ex - 0.2 + gx, -63.4, 2, 1.6, ARGB("60A5FA"))
+            }
+        }
+    }
+    Ellipse(-22, -60, 8, 4, ARGB("FB7185", 110)), Ellipse(14, -60, 8, 4, ARGB("FB7185", 110))   ; румянец
+    FillPoly([[-2.4, -60.5], [2.4, -60.5], [0, -58]], pinkC)                                      ; носик
+    Arc(-3.4, -59, 3.4, 3, 0, 180, ol, 1.5), Arc(0, -59, 3.4, 3, 0, 180, ol, 1.5)                ; ротик «ω»
+    for side in [-1, 1]                                                                           ; усы
+        Line(side * 19, -59, side * 33, -62, ol, 1.1), Line(side * 19, -56.5, side * 33, -55, ol, 1.1)
+    ; наряд по вайбу
+    switch CATV {
+        case 2:                                                    ; зима: шапка с помпоном и шарф
+            FlatEll(-6.5, -108, 13, 13, wh)
+            FlatPoly([[-22, -75], [-20, -87], [-11, -95], [0, -97.5], [11, -95], [20, -87], [22, -75]], ARGB("EF4444"), 2.2, true)
+            for xx in [-12, -4, 4, 12]
+                Line(xx * 0.8, -93, xx * 1.05, -80, ARGB("B91C1C"), 1.2)
+            FlatBox(-24.5, -81, 49, 8.5, 4.2, wh)
+            FlatPoly([[-19, -39], [-10, -39], [-9, -29], [-20, -29]], ARGB("EF4444"))
+            FlatBox(-28, -44, 56, 8, 4, ARGB("EF4444"))
+            for xx in [-18, -6, 6, 18]
+                Box(xx - 1.6, -43, 3.2, 6, 0, ARGB("FFFFFF", 220))
+        case 3:                                                    ; весна: венок из сакуры
+            Loop 7 {
+                an := (205 + (A_Index - 1) * 21.7) * 0.0174533
+                cfx := Cos(an) * 24, cfy := -63 + Sin(an) * 21
+                if (A_Index < 7)
+                    Leaf(Cos(an + 0.19) * 24.5, -63 + Sin(an + 0.19) * 21.5, 3.4, 205 + A_Index * 21.7 + 90, "65A30D")
+                Ellipse(cfx - 5.3, cfy - 5.3, 10.6, 10.6, ol)
+                Flower(cfx, cfy, 3.7, ["FFFFFF", "FBCFE8", "F9A8D4"][Mod(A_Index, 3) + 1])
+            }
+        case 4:                                                    ; осень: шляпа ведьмы
+            bend := Sin(t / 900) * 1.5
+            FlatEll(-34, -89, 68, 11, ARGB("6D28D9"))
+            FlatPoly([[-16, -84], [-12, -99], [-4, -112], [8 + bend, -124], [4, -111], [11, -98], [16, -84]], ARGB("7C3AED"), 2.2, true)
+            FlatBox(-16, -90, 32, 5.5, 1.5, ARGB("F97316"), 1.6)
+            Box(-3, -90.6, 6, 6.6, 1, 0, ARGB("FCD34D"), 1.4)
+        case 5:                                                    ; лето: очки и соломенная шляпа
+            for ex in [-10.5, 10.5] {
+                FlatBox(ex - 7, -70, 14, 9.5, 4, ARGB("1F2937"))
+                Line(ex - 4.5, -68, ex - 1.5, -64.5, ARGB("FFFFFF", 160), 1.4)
+            }
+            Line(-3.5, -66, 3.5, -66, ol, 2)
+            FlatEll(-36, -88, 72, 12, ARGB("FCD34D"))
+            FlatPoly([[-17, -83], [-16, -95], [-8, -100], [8, -100], [16, -95], [17, -83]], ARGB("FDE68A"), 2.2, true)
+            Box(-16.6, -88, 33.2, 5, 1.5, ARGB("F472B6"))
+            Flower(11, -85.5, 2.6, "FFFFFF")
+    }
+}
+
+; стол, клава и мышка: стоят на месте; клавиша под лапой и мышка вспыхивают цветом вайба
+CatDesk(t, cs) {
+    g := CatGlow()
+    FlatBox(-50, -30, 100, 16, 3, ARGB("EBCB9F"))                  ; столешница
+    FlatBox(-50, -15, 100, 15, 3, ARGB("C9996A"))                  ; передняя стенка
+    if (CATV = 4) {                                                ; осень: тыковка на краю стола
+        FlatEll(39, -37, 12, 10, ARGB("FB923C"))
+        Line(45, -36.5, 45, -27.5, ARGB("C2410C"), 1)
+        FlatBox(44, -40.5, 2.4, 4, 1, ARGB("65A30D"), 1.4)
+    }
+    ; клава
+    FlatBox(-42, -27, 40, 10, 2.5, ARGB("3A3350"))
+    lx := CatPawL(cs), lit := (cs.dl > 0.3 && cs.ks < 400) ? 1 - cs.ks / 400 : 0
+    for ky in [-25, -21.4] {
+        Loop 9 {
+            kx := -40.6 + (A_Index - 1) * 4.2
+            on := lit > 0.03 && Abs(kx + 1.7 - lx) < 4.5
+            Box(kx, ky, 3.4, 2.8, 0.8, on ? MixARGB(ARGB("6B6485"), ARGB(g), lit) : ARGB("6B6485"))
+        }
+    }
+    Box(-41, -18.4, 38, 1.2, 0.6, ARGB(g, 230))                    ; подсветка
+    ; коврик и мышка
+    FlatBox(6, -27, 32, 10.5, 3, ARGB("2B2540"), 1.8)
+    if (cs.dr > 0.3 && cs.ms < 400)                                ; клик - мышка светится
+        Ellipse(13, -30, 19, 15.5, ARGB(g, 150 * (1 - cs.ms / 400)))
+    FlatEll(16, -27, 13, 9.5, ARGB("4A4262"))
+    Line(22.5, -27, 22.5, -22.5, CAT_OL, 1.2)
+    Box(21.6, -26, 1.8, 3, 0.9, ARGB(g))
+    if (cs.dr > 0.3)
+        Box((cs.mb = 2) ? 23.2 : 17.4, -26.2, 4.6, 4, 1.8, ARGB(g, 200))
 }
 
 ; ---------- «Клава и мышь на экране» (16 дек, как в TikTok-роликах): поверх Roblox видно, что жмёшь ----------
@@ -7987,20 +8592,31 @@ ToggleChatPause() {
 }
 
 ; ---------- анти-АФК ----------
-; Раз в 20 с: Roblox запущен, ты не трогал мышь/клавиатуру AFK_SEC секунд и с прошлого прыжка прошло столько же -
+; Раз в 2 с: Roblox запущен, В САМОМ Roblox ничего не жали AFK_SEC секунд (и с прошлого прыжка столько же) -
 ; на миг переключаемся в Roblox, жмём пробел (прыжок) и возвращаем окно, которое было.
+; 18 дек: раньше ждал простоя всего компьютера - сидишь в Discord/YouTube, Roblox без нажатий, а прыжка нет -> кик.
+; Теперь считаем только нажатия в окне Roblox; но прыгаем, лишь когда ты 3 с ничего не жмёшь, чтобы не украсть
+; буквы, которые печатаешь в другом окне. От «Трап выключен» и от чата не зависит - у анти-АФК свой тумблер.
 AfkTick() {
-    global afkLast, afkCount
-    if (!AFK || !MASTER || A_IsSuspended || spamming || clicking || inChat || !(rb := WinExist("ahk_exe " RB_EXE)))
+    global afkLast, afkCount, inChat
+    static rbIn := A_TickCount                    ; когда последний раз жал что-то в Roblox
+    rb := WinExist("ahk_exe " RB_EXE)
+    if (rb && WinActive("ahk_id " rb) && A_TimeIdlePhysical < 2500)
+        rbIn := A_TickCount - A_TimeIdlePhysical
+    if (!rb)
+        rbIn := A_TickCount                       ; Roblox закрыт - отсчёт начнётся заново, когда зайдёшь
+    if (!AFK || A_IsSuspended || spamming || clicking || !rb)
         return
-    if (A_TimeIdlePhysical < AFK_SEC * 1000 || (afkLast && A_TickCount - afkLast < AFK_SEC * 1000))
+    if (A_TickCount - Max(rbIn, afkLast) < AFK_SEC * 1000 || A_TimeIdlePhysical < 3000)
         return
     afkLast := A_TickCount
     prev := WinExist("A")
     if (prev != rb) {
+        inChat := false                           ; ушёл из Roblox - чат там уже закрыт
         try WinActivate rb
         if !WinWaitActive(rb, , 2)
             return
+        Sleep 150                                 ; Roblox не сразу принимает клавиши после переключения
     }
     Send "{Blind}{Space down}"
     Sleep 60
@@ -8014,7 +8630,7 @@ AfkTick() {
 ToggleAfk() {
     global AFK := !AFK, afkLast := 0
     try IniWrite AFK ? 1 : 0, INI, "Main", "AntiAfk"
-    Tip(AFK ? "Анти-АФК: прыгну, если отойдёшь на 15 мин" : "Анти-АФК выключен")
+    Tip(AFK ? "Анти-АФК: прыгну, если 15 мин ничего не жмёшь в Roblox" : "Анти-АФК выключен")
     Invalidate()
 }
 
@@ -8775,6 +9391,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [88, "Анти-АФК теперь правда спасает от кика: раньше он ждал, пока весь компьютер простоит 15 минут, и если ты сидел в другом окне (Discord, YouTube), не прыгал — а Roblox кикал. Теперь считаются только нажатия в самом Roblox: 15 мин там ничего не жмёшь — на миг откроет Roblox, прыгнет и вернёт твоё окно (дождётся, пока ты 3 с ничего не печатаешь). Работает и при «Трап выключен», и если перед уходом открывал чат. Вернулся котик за клавой — теперь отдельно: «Оформление → В игре → Котик за клавой». Жмёшь клавишу — хлопает лапой по клаве, кликаешь — по мышке; наряд выбираешь там же: тянки, зима, весна, лето или осень. Можно вместе с фигуркой — встанет рядом. И новое — свой шифтлок: скачай любую картинку из гугла и перетащи её на окно PomiTrap (или «Оформление → Шифтлок → Выбрать картинку») — она станет прицелом шифтлока. Белый фон убирается сам, размер — от мелкого до огромного, «Как было» возвращает родной. В игре — после перезапуска Roblox"],
     [87, "На «Главной» — «Клава и мышь на экране»: поверх Roblox видно, какие клавиши и кнопки мыши ты жмёшь, как в роликах из TikTok. Стрелочка справа — двигать её по мини-экрану и менять размер. Котика в игре убрали — вернулись прежние фигурки по временам года. Визуалы в игре теперь в цвет макро: снег, лепестки, листья, искорки, огоньки по краю, звёзды и вспышки при комбо — оттенками цвета, который выбран в «Цвет». Если хочется прежних цветов темы — «Оформление → В игре → В цвет макро» выключить"],
     [86, "На «Главной» над «Зайти обратно» — FPS в игре: сколько кадров в секунду у Roblox прямо сейчас, цифра обновляется каждую секунду (зелёная от 60, жёлтая от 30, ниже — красная). Считает PresentMon, который ставится с драйвером AMD. В «Зайти обратно» теперь сервера за последние 24 часа (вчерашние с пометкой «вчера»), а те, что старше, убираются сами. Ещё на «Главной»: под «Сегодня» — неделя столбиками (время в игре за 7 дней, наведи на день — нажатия и комбо), в карточке FPS — нагрузка процессора и памяти, а на кнопке «Играть» — работают ли сейчас серверы Roblox"],
     [85,"На «Главной» — «Зайти обратно»: одной кнопкой на тот же сервер, где был в последний раз (после вылета или кика). Стрелочка справа раскрывает все сервера за сегодня — жми любой, и зайдёшь туда. Ниже «Сегодня»: сколько ты сегодня в игре, нажатий и комбо — с полуночи считается заново"],
@@ -9042,7 +9659,7 @@ ApplyBinds()
 UiInit()                                  ; панель - на прежнее место (если монитор на месте), иначе по центру
 UpdateLabels()
 SetTimer StatTick, 1000                   ; история нажатий для вкладки "Монитор"
-SetTimer AfkTick, 20000                   ; анти-АФК (сам ничего не делает, пока выключен)
+SetTimer AfkTick, 2000                    ; анти-АФК (следит за нажатиями в Roblox; прыгает, только если включён)
 SetTimer OvTick, 300                      ; визуалы в игре: снег, листья, тянки поверх Roblox
 CatHookStart()                            ; хук клавиатуры для «Клавы и мыши на экране» (раньше - для котика)
 SetTimer KvTick, -500                     ; клава и мышь поверх Roblox (выключено - таймер сам встаёт)
