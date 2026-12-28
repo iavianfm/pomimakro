@@ -1,4 +1,4 @@
-#Requires AutoHotkey v2.0
+﻿#Requires AutoHotkey v2.0
 #SingleInstance Force
 #NoTrayIcon
 ; Удаление pomimakro (ярлык «Удалить pomimakro» в меню «Пуск»). Запускается через pomimakro.exe из папки установки.
@@ -12,7 +12,7 @@ if (MsgBox("Удалить PomiTrap с этого компьютера?`n`nБи�
     . "его можно будет ввести снова после установки.", "Удаление PomiTrap", "YesNo Icon? 0x40000") != "Yes")
     ExitApp
 me := ProcessExist()
-try for p in ComObjGet("winmgmts:").ExecQuery("Select ProcessId, ExecutablePath from Win32_Process where Name='pomimakro.exe'")
+try for p in ComObjGet("winmgmts:").ExecQuery("Select ProcessId, ExecutablePath from Win32_Process where Name='pomimakro.exe' or Name='PomiRec.exe'")
     if (p.ProcessId != me && p.ExecutablePath != "" && InStr(p.ExecutablePath, DST "\") = 1)
         try ProcessClose p.ProcessId
 for f in [A_Desktop "\pomimakro.lnk", A_Desktop "\PomiTrap.lnk", A_Startup "\pomimakro.lnk"]
