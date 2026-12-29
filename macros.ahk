@@ -33,7 +33,7 @@ global CPS_LIST := [10, 20, 50, 100, 120]   ; варианты скорости 
 global INI := A_ScriptDir "\macros.ini"
 
 ; ---------- версия и обновления (сам модуль - внизу, "обновления") ----------
-global APP_VER    := 89 ; номер версии: при каждом выкладывании обновления +1
+global APP_VER    := 90 ; номер версии: при каждом выкладывании обновления +1
 global UPDATE_URL := "https://raw.githubusercontent.com/iavianfm/pomimakro/main/pomimakro-version.txt"    ; где лежит pomimakro-version.txt ("" - обновления не проверяются)
 
 ; ---------- доступ по ключу ----------
@@ -217,7 +217,9 @@ TrialLeft() {
 ; Окно входа. mode: "" - первый запуск (можно попробовать бесплатно), "expired" - пробное время вышло,
 ; "upgrade" - ввести ключ посреди пробы (закрыл - пробуешь дальше). Без ключа (кроме upgrade) закрыть = выход.
 AskKey(mode := "") {
-    static brush := 0
+    static brush := 0, closer := 0
+    if closer                                    ; окно ключа уже открыто - второе не нужно
+        closer()
     if !brush
         brush := DllCall("gdi32\CreateSolidBrush", "UInt", 0x351D25, "Ptr")    ; 251D35 (в BGR)
     W := 320
@@ -268,6 +270,7 @@ AskKey(mode := "") {
     kg.OnEvent("Close", Quit)
     kg.OnEvent("Escape", Quit)
     OnMessage(0x133, EdColor)                    ; тёмное поле ввода
+    closer := Done
     kg.Show()
     if av
         RoundCtl(av, 76)                         ; аватарка - кружком
@@ -327,10 +330,12 @@ AskKey(mode := "") {
         ExitApp
     }
     Done() {
+        closer := 0
         OnMessage(0x133, EdColor, 0)
         kg.Destroy()
     }
 }
+global capturing := ""                             ; хоткеи мыши смотрят на неё уже сейчас, пока открыто окно ключа
 CheckAccess()
 
 ; бинды по умолчанию. Клавиши хранятся скан-кодами (scXXX) - работают на любой раскладке.
@@ -514,6 +519,7 @@ global regKeys := []
 try TraySetIcon(A_ScriptDir "\pomimakro.ico", , true)   ; девочка с ушками (до 2 дек - котик, копия macros-icon.ico.bak-cat); true - чтобы иконка не менялась при паузе хоткеев
 
 SendMode "Input"
+A_MaxHotkeysPerInterval := 1000       ; зажатая клавиша + клики за 2 с набирали 70 - AHK показывал окно посреди боя
 SetKeyDelay -1, -1
 SetMouseDelay -1          ; без этого AHK может вставлять по 10 мс на каждый клик
 ProcessSetPriority "High"
@@ -621,7 +627,7 @@ ComboUp(i, *) => comboHeld[i] := false
 TapSecond() {
     global tapDownKey
     Critical                                      ; иначе комбо, влезшее между down и записью tapDownKey, оставляло скилл зажатым
-    if (A_TickCount > tapUntil) {
+    if (A_TickCount > tapUntil || (ONLY_RB && !RbOk())) {   ; ушёл из Roblox - второй скилл не должен печататься в другом окне
         SetTimer TapSecond, 0
         return
     }
@@ -732,15 +738,20 @@ Worker() {
                 upAt := 0, clickDownNow := ""
             }
         } else if (clicking && t >= nextClick) {
-            btn := B["cb"]
-            iv := 1000.0 / B["cps"]
-            clickDownNow := btn
-            Send "{Blind}{" btn " down}"
-            statClick += 1
-            upAt := t + iv / 2
-            nextClick += iv
-            if (t - nextClick > 50)         ; не догонять после лагов
+            iv := 1000.0 / B["cps"], overW := 0
+            try MouseGetPos , , &overW
+            if (overW = g.Hwnd) {           ; над самой панелью не кликаем: ПКМ стирал бинды, ЛКМ жал кнопки
                 nextClick := t + iv
+            } else {
+                btn := B["cb"]
+                clickDownNow := btn
+                Send "{Blind}{" btn " down}"
+                statClick += 1
+                upAt := t + iv / 2
+                nextClick += iv
+                if (t - nextClick > 50)     ; не догонять после лагов
+                    nextClick := t + iv
+            }
         }
         Sleep -1                            ; даём сработать хоткеям
         wake := t + 5
@@ -805,6 +816,34 @@ SpamUp(*) {
         StopSpam()
 }
 
+; перед окнами Windows (выбор файла, ввод имени): под ними цикл спама и автоклика стоит
+WorkStop() {
+    StopSpam(), StopClick(), StopCombos()
+}
+KeyPhys(code, def := false) {                      ; зажата ли; у редких клавиш кода в раскладке нет - GetKeyState с ними падает
+    try return GetKeyState(code, "P")
+    return def
+}
+; автоповтор зажатой клавиши? Раньше смотрели на паузу 350 мс, а Windows начинает повторять через 500 - F4 срабатывала дважды
+KeyRepeat(slot) {
+    static dn := Map()
+    code := B[slot]
+    if (code = "" || MOUSE_NAMES.Has(code))
+        return false
+    nm := B.Get(slot "n", "")                     ; цифровой блок: по скан-коду AHK видит Home вместо Numpad7 - смотрим и по имени
+    rep := dn.Has(code), dn[code] := A_TickCount
+    if rep
+        return true
+    SetTimer Chk, 30
+    return false
+    Chk() {
+        if (KeyPhys(code, A_TickCount - dn[code] < 700) || (nm != "" && KeyPhys(nm)))
+            return
+        dn.Delete(code)
+        SetTimer Chk, 0
+    }
+}
+
 ; ---------- автокликер ----------
 StartClick() {
     global clicking
@@ -828,6 +867,8 @@ StopClick() {
     if !clicking
         return
     clicking := false
+    if (clickDownNow != "")                       ; цикл может стоять под открытым окном - отпустить сразу (второе отпускание в цикле не мешает)
+        Send "{Blind}{" clickDownNow " up}"
     UpdateUI()
     if (B["cm"] = "toggle")
         Tip("Автоклик: выкл"), Snd("off")
@@ -1187,8 +1228,8 @@ TrigOk(hk) {
         trigDown.Delete(base)                   ; тоже здесь, а не в потоке - иначе серия быстрых нажатий путается
         return true
     }
-    if (searchOpen && SubStr(hk, 1, 1) != "*" && WinActive("ahk_id " g.Hwnd))   ; печатаешь в поиске - клавиши в поле, а не в бинды
-        return false
+    if (SubStr(hk, 1, 1) != "*" && (WinActive("ahk_id " g.Hwnd) ? (searchOpen || ffEdit != "") : WinActive("ahk_pid " ProcessExist())))
+        return false                                ; печатаешь в поиске, в поле флага или в нашем окошке - клавиши туда, а не в бинды
     ; Alt/Win - только для клавиатуры (мышь сюда попадает лишь в режиме "только в Roblox", её имя с "*")
     ok :=(SubStr(hk, 1, 1) = "*") || !(GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin"))
     if (ok && ONLY_RB && rowHk.Has(hk) && !RbOk())   ; не в игре - клавиша работает как обычно
@@ -1267,6 +1308,11 @@ global ACC_L := "", ACC_HI := "", TXT_ACCENT := "", ON_ACC := "FFFFFF"
 ; визуалы в игре в цвет макро (Оформление → В игре → «В цвет макро», Main/GameAccent); OVTINT - включается
 ; только на время рисования частиц/огоньков/вспышек поверх Roblox, тогда ARGB() перекрашивает через GameTint
 global GACC := (IniRead(INI, "Main", "GameAccent", 1) != "0"), OVTINT := false
+; 29 дек: свой цвет у «Что падает» и у «След за мышкой» (Main/GameFxCol, Main/GameTrailCol); пусто - как тема / «В цвет макро».
+; OVTINT = "#RRGGBB" (цвет макро) или "!RRGGBB" (выбран в ряду - оттенки ближе к нему); знак впереди - иначе "000000" было бы ложью
+global FX_COL := FxColRead("GameFxCol"), TR_COL := FxColRead("GameTrailCol")
+FxColRead(k) => RegExMatch(v := IniRead(INI, "Main", k, ""), "i)^[0-9A-F]{6}$") ? StrUpper(v) : ""
+FxTint(c) => (c != "") ? "!" c : GACC ? "#" ACC_USR : false
 ; 28 дек, тёмный вид: ACC_USR - цвет, который выбрали (им рисуется всё в игре), ACCENT - чем красится панель:
 ; почти чёрный на чёрной панели не виден, поэтому вместо него - белый
 global ACC_USR := ACCENT, GACC_L := "", GACC_HI := ""
@@ -1341,6 +1387,7 @@ global BASE_BMP := 0, BASE_G := 0, BGC_BMP := 0, BGC_G := 0, BASE_BUF := 0, SURF
 global DG := 0                                ; на чём сейчас рисуют функции ниже
 
 global uiReady := false, frameOn := false, lastFrame := 0
+global sizeStale := false                          ; размер уже сменили (на весь экран / обратно), а холст ещё старый
 global baseDirty := true, animBusy := false, needSurface := false, needBg := false
 global HITS := [], HITS_NEW := [], inContent := false, scrollNow := 0, contentH := 0
 global scrollTo := [0, 0, 0, 0, 0, 0, 0], cardR := Map(), chipR := Map(), fxT := Map(), FLAKES := []
@@ -1422,13 +1469,19 @@ MaxUiH() {
 
 ; монитор, на котором стоит панель (по середине окна)
 PanelMon() {
-    mon := MonitorGetPrimary(), cx := ""
+    mon := MonitorGetPrimary(), cx := "", cy := ""
     if uiReady {
-        WinGetPos(&wx, , &ww, , "ahk_id " g.Hwnd)
-        cx := wx + ww // 2
+        WinGetPos(&wx, &wy, &ww, &wh, "ahk_id " g.Hwnd)
+        cx := wx + ww // 2, cy := wy + wh // 2
     } else if IsInteger(px := IniRead(INI, "Main", "PosX", ""))   ; при запуске - монитор, где панель стояла
-        cx := Integer(px) + 20
+        cx := Integer(px) + 20, py := IniRead(INI, "Main", "PosY", ""), cy := IsInteger(py) ? Integer(py) + 20 : ""
     if (cx != "") {
+        if (cy != "")                              ; мониторы один над другим - смотреть и по высоте
+            Loop MonitorGetCount() {
+                MonitorGet(A_Index, &monL, &monT, &monR, &monB)
+                if (cx >= monL && cx < monR && cy >= monT && cy < monB)
+                    return A_Index
+            }
         Loop MonitorGetCount() {
             MonitorGetWorkArea(A_Index, &monL, , &monR)
             if (cx >= monL && cx < monR) {
@@ -1593,9 +1646,14 @@ ARGB(rgb, a := 255) => ((Min(255, Max(0, Round(a))) << 24) | Integer("0x" (OVTIN
 ; цвет частицы в игре -> оттенок акцента той же светлоты: белое остаётся белым, светлое - пастелью,
 ; тёмное - тёмным оттенком. У блёклого акцента (белый, серый) светлота тянется к его собственной.
 GameTint(c) {
-    static memo := Map(), acc := "", Ha := 0, Sa := 0, La := 0
-    if (acc != ACC_USR) {
-        memo := Map(), acc := ACC_USR
+    static memo := Map(), key := "", Ha := 0, Sa := 0, La := 0, pull := 0, all := Map()
+    if (key !== OVTINT) {                           ; за кадр цвет меняется (падает / след) - у каждого своя память
+        key := OVTINT, acc := SubStr(key, 2), pull := (SubStr(key, 1, 1) = "!") ? 0.65 : 0
+        if (all.Count > 24)
+            all.Clear()
+        if !all.Has(key)
+            all[key] := Map()
+        memo := all[key]
         r := Integer("0x" SubStr(acc, 1, 2)) / 255, g := Integer("0x" SubStr(acc, 3, 2)) / 255, b := Integer("0x" SubStr(acc, 5, 2)) / 255
         mx := Max(r, g, b), mn := Min(r, g, b), d := mx - mn
         La := (mx + mn) / 2
@@ -1611,7 +1669,7 @@ GameTint(c) {
     r := Integer("0x" SubStr(c, 1, 2)) / 255, g := Integer("0x" SubStr(c, 3, 2)) / 255, b := Integer("0x" SubStr(c, 5, 2)) / 255
     L := (Max(r, g, b) + Min(r, g, b)) / 2
     L := Min(L, 1 - 0.14 * Sa)                      ; чистый белый (снег, блики) - светлая пастель акцента, иначе снег не меняется
-    L += (La - L) * (1 - Sa) * 0.6
+    L += (La - L) * Max((1 - Sa) * 0.6, pull)
     ch := (1 - Abs(2 * L - 1)) * Sa, xx := ch * (1 - Abs(Mod(Ha, 2) - 1)), m := L - ch / 2   ; (не C: в AHK c и C - одна переменная)
     rgb := [[ch, xx, 0], [xx, ch, 0], [0, ch, xx], [0, xx, ch], [xx, 0, ch], [ch, 0, xx]][Min(5, Floor(Ha)) + 1]
     return memo[c] := Format("{:02X}{:02X}{:02X}", Round((rgb[1] + m) * 255), Round((rgb[2] + m) * 255), Round((rgb[3] + m) * 255))
@@ -1749,6 +1807,8 @@ DrawCover(im, x, y, w, h) {
     iw := 0, ih := 0, attr := 0
     DllCall("gdiplus\GdipGetImageWidth", "Ptr", im, "UInt*", &iw)
     DllCall("gdiplus\GdipGetImageHeight", "Ptr", im, "UInt*", &ih)
+    if (iw < 1 || ih < 1)
+        return
     sc := Max(w / iw, h / ih), dw := iw * sc, dh := ih * sc
     DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &attr)
     DllCall("gdiplus\GdipSetImageAttributesWrapMode", "Ptr", attr, "Int", 3, "UInt", 0, "Int", 0)   ; без тёмной каймы по краям
@@ -1762,13 +1822,15 @@ Font(size, wt := 0, fam := "") {
     static fonts := Map(), fams := Map()
     if (fam = "")
         fam := (wt = 1) ? "Segoe UI Semibold" : "Segoe UI"
+    if (SubStr(fam, 1, 5) = "file:")                  ; файл заменили - превью новое
+        fam .= FileStamp(SubStr(fam, 6))
     key := fam "|" size "|" wt
     if fonts.Has(key)
         return fonts[key]
     if !fams.Has(fam) {
         ff := 0
         if (SubStr(fam, 1, 5) = "file:")              ; шрифт прямо из файла (превью во «Флагах» › «Текст в игре»)
-            ff := FileFamily(SubStr(fam, 6))
+            ff := FileFamily(StrSplit(SubStr(fam, 6), "|")[1])
         else
             DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", fam, "Ptr", 0, "Ptr*", &ff)
         if (!ff && fam = "Segoe UI Semibold")
@@ -1787,19 +1849,28 @@ Font(size, wt := 0, fam := "") {
     fonts[key] := f
     return f
 }
-; семейство из файла шрифта (GDI+ private collection; .otf с CFF GDI+ не умеет - тогда 0)
+FileStamp(path) {                                  ; "|время|размер" - узнать, что файл заменили
+    try return "|" FileGetTime(path) "|" FileGetSize(path)
+    return ""
+}
+; семейство из файла шрифта (GDI+ private collection; .otf с CFF GDI+ не умеет - тогда 0).
+; Из памяти: открытый по имени файл GDI+ держит до выхода, и новый шрифт поверх него не ставился
 FileFamily(path) {
-    static cache := Map()
-    if cache.Has(path)
-        return cache[path]
-    col := 0, ff := 0, n := 0, got := 0
+    static cache := Map(), mem := []
+    key := path FileStamp(path)
+    if cache.Has(key)
+        return cache[key]
+    col := 0, ff := 0, n := 0, got := 0, b := 0
+    try b := FileRead(path, "RAW")
     DllCall("gdiplus\GdipNewPrivateFontCollection", "Ptr*", &col)
-    if (col && FileExist(path) && !DllCall("gdiplus\GdipPrivateAddFontFile", "Ptr", col, "WStr", path)) {
+    if (b && b.Size)
+        mem.Push(b)                                ; GDI+ читает шрифт прямо отсюда - память не отпускать
+    if (col && b && b.Size && !DllCall("gdiplus\GdipPrivateAddMemoryFont", "Ptr", col, "Ptr", b, "Int", b.Size)) {
         DllCall("gdiplus\GdipGetFontCollectionFamilyCount", "Ptr", col, "Int*", &n)
         if n
             DllCall("gdiplus\GdipGetFontCollectionFamilyList", "Ptr", col, "Int", 1, "Ptr*", &ff, "Int*", &got)
     }
-    return cache[path] := ff                       ; коллекцию не удаляем - семейство живёт в ней
+    return cache[key] := ff                        ; коллекцию не удаляем - семейство живёт в ней
 }
 
 ; align: 0 слева, 1 по центру, 2 справа; по высоте всегда по центру; не влезло - многоточие
@@ -1932,7 +2003,7 @@ Fx(row) {
 ; Поэтому период надо брать чуть МЕНЬШЕ нужного: 10 -> каждый тик (64 к/с), 20 -> через тик (32 к/с).
 ; Было 15 / 40: 15 часто проскакивал тик (кадры 16 и 31 мс вперемешку - рывки), 40 давал 47 мс (21 к/с).
 Frame() {
-    global frameOn, lastFrame, baseDirty, animBusy, needSurface, needBg
+    global frameOn, lastFrame, baseDirty, animBusy, needSurface, needBg, sizeStale
     if !PanelShown() {
         SetTimer Frame, 0
         frameOn := false, lastFrame := 0
@@ -1945,8 +2016,10 @@ Frame() {
         needBg := true
     }
     if needSurface {
-        needSurface := false, needBg := false
+        needSurface := false, needBg := false, sizeStale := false
         MakeSurface()
+        if (!FULL && gripY = "")                   ; пока тянут уголок - окно не двигать
+            FitPanel()
         baseDirty := true
     }
     if needBg {
@@ -1973,11 +2046,37 @@ Frame() {
         SetTimer Frame, period
 }
 
+; панель стала больше - целиком оставить на экране (раньше низ и правый край уходили за монитор)
+FitPanel() {
+    global ulwPt
+    if IsObject(ulwPt) {
+        wx := ulwPt[1], wy := ulwPt[2]
+        if (ulwPt.Length > 2)                      ; вышли из "на весь экран" - размер, который был до него
+            ww := ulwPt[3], wh := ulwPt[4]
+    } else
+        WinGetPos(&wx, &wy, &ww, &wh, "ahk_id " g.Hwnd)
+    if (IsSet(ww) && PX_W <= ww && PX_H <= wh)     ; не выросла - стоит, где поставили
+        return
+    MonitorGetWorkArea(PanelMon(), &wl, &wt, &wr, &wb)
+    nx := Max(wl, Min(wx, wr - PX_W)), ny := Max(wt, Min(wy, wb - PX_H))
+    if (nx = wx && ny = wy)
+        return
+    ulwPt := [nx, ny]
+    try IniWrite nx, INI, "Main", "PosX"
+    try IniWrite ny, INI, "Main", "PosY"
+}
+
 ; кадр = основа + анимация поверх -> на экран
+; sizeStale: размер уже сменили (на весь экран / обратно), а холст ещё старый - такой кадр не копировать и не показывать
 Compose() {
     global DG, ulwPt
+    wasC := A_IsCritical
+    Critical
+    if sizeStale
+        return Critical(wasC)
     DllCall("gdiplus\GdipFlush", "Ptr", BASE_G, "Int", 1)
     DllCall("RtlMoveMemory", "Ptr", SURF_BITS, "Ptr", BASE_BUF.Ptr, "UPtr", PX_W * PX_H * 4)
+    Critical wasC
     DG := FR_G
     PanelXf(DG)
     DrawOverlay()
@@ -1985,6 +2084,9 @@ Compose() {
     sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4), dst := 0
     NumPut("Int", PX_W, "Int", PX_H, sz)
     NumPut("UChar", 0, "UChar", 0, "UChar", Round(255 * (100 - OPAC) / 100), "UChar", 1, bl)   ; AC_SRC_OVER + общая прозрачность панели
+    Critical
+    if sizeStale
+        return Critical(wasC)
     if IsObject(ulwPt) {                           ; вошли/вышли из "на весь экран" - окно встаёт на новое место
         dst := Buffer(8)
         NumPut("Int", ulwPt[1], "Int", ulwPt[2], dst)
@@ -1992,6 +2094,7 @@ Compose() {
     }
     DllCall("UpdateLayeredWindow", "Ptr", g.Hwnd, "Ptr", 0, "Ptr", dst, "Ptr", sz, "Ptr", SURF_DC, "Ptr", src
         , "UInt", 0, "Ptr", bl, "UInt", 2)
+    Critical wasC
 }
 
 RenderBase() {
@@ -2031,7 +2134,7 @@ RenderBase() {
         ANCH[tab][secOpen][2] := yLast - ANCH[tab][secOpen][1]
     contentH := yEnd - VIEW_Y + 12
     mxs := Max(0, contentH - ViewH())
-    if (scrollTo[tab] > mxs) {                      ; панель стала выше / вкладка короче
+    if (scrollTo[tab] > mxs && !(FULL && MODAL = "mont")) {                      ; панель стала выше / вкладка короче
         scrollTo[tab] := mxs
         animBusy := true
     }
@@ -2434,6 +2537,7 @@ global RECD := {map: 0, p: 0, hp: 0, name: "PomiRec_" ProcessExist(), quit: fals
     , on: false, wait: 0, save: false, ms: 0, kb: 0, done: 0, prev: 0, pw: 640, ph: 360, tick: false, drawT: 0, diskT: 0
     , src: IniInt("Rec", "Src", 0) ? 1 : 0, fmt: IniInt("Rec", "Fmt", 0) ? 1 : 0, mic: IniInt("Rec", "Mic", 0) ? 1 : 0
     , keys: IniInt("Rec", "Keys", IniInt("Main", "KeyView", 0)) ? 1 : 0, kbm: [0, 0], kg: [0, 0], kw: 0, kh: 0, ksig: "", kt: false
+    , cam: false, camPos: Max(0, Min(3, IniInt("Rec", "CamPos", 3))), camSize: Max(0, Min(2, IniInt("Rec", "CamSize", 1))), camIdx: Max(0, Min(9, IniInt("Rec", "CamIdx", 0))), per: 100
     , list: [], scan: false, info: Map(), del: "", delT: 0}
 RecGet(i) => NumGet(RECD.p, i * 4, "Int")
 RecSet(i, v) => NumPut("Int", v, RECD.p, i * 4)
@@ -2457,15 +2561,15 @@ RecDir() {                                         ; Видео\PomiTrap (пап
     return dir
 }
 
-RecLaunch() {
+RecLaunch(wait := false) {                         ; wait - подождать, пока закроется прошлый (только по кнопке: иначе встанут бинды)
     R := RECD
     if RecAlive() {
         if !R.quit
             return true
-        if (DllCall("WaitForSingleObject", "Ptr", R.hp, "UInt", 1500) = 258)   ; ещё закрывается прошлый
+        if (!wait || DllCall("WaitForSingleObject", "Ptr", R.hp, "UInt", 1500) = 258)   ; ещё закрывается прошлый
             return false
     }
-    if (A_TickCount < R.noTill)
+    if (A_TickCount < R.noTill && !R.quit)         ; закрыли сами (ушли с вкладки) - запускать снова можно сразу
         return false
     exe := A_ScriptDir "\PomiRec.exe"
     if !FileExist(exe) {
@@ -2495,6 +2599,7 @@ RecLaunch() {
 RecPut() {                                         ; чего хотим от помощника
     R := RECD
     RecSet(0, RecGet(0) + 1)
+    RecSet(38, R.cam ? 1 : 0), RecSet(40, MODAL = "cam" ? 1 : 0), RecSet(41, R.camPos), RecSet(42, R.camSize), RecSet(45, R.camIdx)
     if RecBusy() && !R.wait
         return
     RecSet(3, R.src), RecSet(4, R.fmt), RecSet(5, R.mic)
@@ -2503,12 +2608,16 @@ RecPut() {                                         ; чего хотим от п
 
 RecWake() {
     if !RECD.tick
-        RECD.tick := true, SetTimer(RecTick, 100)
+        RECD.tick := true, RECD.per := 100, SetTimer(RecTick, 100)
 }
 
 RecTick() {
     R := RECD
-    shown := (uiReady && curTab = 2 && MODAL = "" && PanelShown())
+    if (MODAL != "cam" && !RecBusy())              ; окошко камеры закрыли и не пишем - камеру гасим
+        R.cam := false
+    if (R.per != (per := (MODAL = "cam") ? 30 : 100))
+        R.per := per, SetTimer(RecTick, per)
+    shown := (uiReady && curTab = 2 && (MODAL = "" || MODAL = "cam") && PanelShown())
     if !(shown || RecBusy()) {                     ; ушли с «Монитора» и не пишем - помощник не нужен
         SetTimer RecTick, 0
         R.tick := false
@@ -2518,7 +2627,7 @@ RecTick() {
     }
     if !RecAlive() {
         if (R.p && RecGet(16) = 4)
-            R.err := StrGet(R.p + 128, 200)
+            R.err := StrGet(R.p + 2700, 200)
         if (R.on || R.save)
             RecFail("Запись прервалась" (R.err != "" ? ": " R.err : ""))
         if (!RecLaunch() && R.wait)
@@ -2529,7 +2638,7 @@ RecTick() {
         return RecLaunch()
     RecPut()
     game := WinActive("ahk_exe " RB_EXE) || spamming || clicking
-    RecSet(6, R.pw), RecSet(7, R.ph), RecSet(10, !shown ? 0 : game ? 1000 : 90)   ; играешь - картинка раз в секунду, чтобы не мешать биндам
+    RecSet(6, R.pw), RecSet(7, R.ph), RecSet(10, !shown ? 0 : game ? 1000 : MODAL = "cam" ? 45 : 90)   ; играешь - картинка раз в секунду, чтобы не мешать биндам
     if (R.on || R.wait) {
         if !R.kt
             R.kt := true, SetTimer(RecKeys, 10)
@@ -2537,7 +2646,7 @@ RecTick() {
         RecKeys()
     st := RecGet(16)
     if (st = 4) {
-        R.err := StrGet(R.p + 128, 200)
+        R.err := StrGet(R.p + 2700, 200)
         RecSet(2, 0), RecSet(16, 1)
         return RecFail("Запись не вышла: " R.err)
     }
@@ -2629,9 +2738,85 @@ RecFail(s) {
     Tip(s, "warn"), Invalidate()
 }
 RecKey(*) {
-    if (A_ThisHotkey = A_PriorHotkey && A_TimeSincePriorHotkey < 350)   ; держат клавишу - не мигать
+    if KeyRepeat("rt")                              ; держат клавишу - не мигать
         return
+    (MODAL = "cam") ? CamStart() : RecToggle()
+}
+
+; ---- камера ----
+; Окошко «Камера»: живая картинка, угол и размер. «Начать запись» - пишется экран сразу с камерой поверх, одним роликом.
+; Камеру включает и гасит помощник; горит она только пока открыто окошко или идёт такая запись.
+CamOpen() {
+    global MODAL
+    if RecBusy()
+        return Tip("Сначала останови запись", "warn")
+    RECD.cam := true, RECD.err := "", RECD.noTill := 0, MODAL := "cam"
+    RecWake(), Invalidate()
+}
+CamStart() {
+    global MODAL
+    R := RECD
+    if (!RecAlive() || R.quit || RecGet(44) != 2)
+        return Tip((RecAlive() && RecGet(44) = 4) ? "Камера не работает — закрой окошко, чтобы снять без неё" : "Камера ещё включается", "warn")
     RecToggle()
+    if R.wait                                      ; не вышло (нет Roblox, мало места) - окошко остаётся
+        MODAL := "", Invalidate()
+}
+CamSet(key, v) {
+    RECD.%key% := v
+    try IniWrite v, INI, "Rec", key
+    if RECD.p
+        RecPut()
+    Invalidate()
+}
+DrawCam() {
+    R := RECD, w := FULL ? 520 : 348, k := ZK, st := 0
+    x := (UI_W - w) // 2, pw := w - 32, ph := Round(pw * 9 / 16), h := 52 + ph + 10 + 3 * 40 + 10 + 44 + 16
+    y := Max(HDR_H, Round((UI_H - h) / 2)), px := x + 16, py := y + 52
+    R.pw := Round(pw * k), R.ph := Round(ph * k)
+    ok := R.p && RecAlive() && !R.quit, cs := ok ? RecGet(44) : 0
+    GlassCard(x, y, w, h, 18)
+    Txt("Камера", px, y + 12, 90, 28, ARGB("FFFFFF"), 15.5, 1)
+    if (ok && cs = 2) {
+        many := RecGet(46) > 1
+        Txt(StrGet(R.p + 2200, 200) (many ? "  ›" : ""), px + 90, y + 13, pw - 90, 28, ARGB(TEXT2), 11.5, 0, 2)
+        if many
+            AddHit(px + 90, y + 10, pw - 90, 34, "camnext", () => CamSet("camIdx", Mod(RECD.camIdx + 1, Max(1, RecGet(46)))), "Другая камера")
+    }
+    Box(px, py, pw, ph, 10, ARGB("000000"))
+    iw := ok ? RecGet(20) : 0, ih := ok ? RecGet(21) : 0
+    if (cs = 2 && RecGet(47) && iw > 1 && ih > 1 && iw * ih * 4 <= (14 << 20) - 4096) {
+        z := Min(pw / iw, ph / ih)
+        DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
+        path := RRPath(px, py, pw, ph, 10)
+        DllCall("gdiplus\GdipSetClipPath", "Ptr", DG, "Ptr", path, "Int", 1)
+        DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+        BlitMem(R.p + 4096, iw, ih, px + (pw - iw * z) / 2, py + (ph - ih * z) / 2, iw * z, ih * z)
+        DllCall("gdiplus\GdipRestoreGraphics", "Ptr", DG, "UInt", st)
+    } else {
+        Icon(0xE714, px, py + ph / 2 - 44, pw, 40, ARGB(TEXT3), 24)
+        TxtWrap(cs = 4 ? StrGet(R.p + 1700, 200) : R.err != "" ? R.err : "Включаю камеру…", px + 16, py + ph / 2 + 2, pw - 32, 66, ARGB(TEXT2), 12, 0, 1)
+    }
+    Box(px, py, pw, ph, 10, 0, ARGB("FFFFFF", 40), 1)
+    ry := py + ph + 10
+    Txt("Угол", px, ry, 90, 40, ARGB(TEXT1), 12.5)
+    Seg("campos", px + pw - 200, ry + 6, 200, 28, ["↖", "↗", "↙", "↘"], R.camPos + 1, (j) => CamSet("camPos", j - 1), "В каком углу видео будет камера")
+    ry += 40
+    Line(px, ry, px + pw, ry, ARGB("FFFFFF", 14))
+    Txt("Размер", px, ry, 90, 40, ARGB(TEXT1), 12.5)
+    Seg("camsize", px + pw - 200, ry + 6, 200, 28, ["Мелкая", "Средняя", "Большая"], R.camSize + 1, (j) => CamSet("camSize", j - 1), "Сколько места камера займёт в видео")
+    ry += 40
+    Line(px, ry, px + pw, ry, ARGB("FFFFFF", 14))
+    Txt("Микрофон", px, ry, 120, 40, ARGB(TEXT1), 12.5)
+    Toggle("cammic", px + pw - 40, ry + 9, R.mic, () => RecOpt("Mic", R.mic ? 0 : 1), "Записывать и твой голос")
+    ry += 50
+    bw := Round(pw * 0.32)
+    Btn("camclose", px, ry, bw, 44, "Закрыть", () => CloseModal(), "Закрыть и выключить камеру")
+    bx := px + bw + 8, bw := pw - bw - 8, hv := HoverT("camgo"), s := "Начать запись", tw := TxtW(s, 14, 1), sx := bx + (bw - tw - 24) / 2, al := (cs = 2) ? 255 : 90
+    Box(bx, ry, bw, 44, 12, ARGB(MixColor(ACCENT, ON_ACC, 0.1 * hv), al))
+    Ellipse(sx, ry + 15, 14, 14, ARGB(RED, al))
+    Txt(s, sx + 23, ry, tw + 12, 44, ARGB(ON_ACC, al), 14, 1)
+    AddHit(bx, ry, bw, 44, "camgo", () => CamStart(), "Снять экран сразу с камерой — всё в одном видео" ShortKey("rt"))
 }
 RecToggle() {
     R := RECD
@@ -2643,8 +2828,8 @@ RecToggle() {
         return Tip("Сначала открой Roblox — или выбери «Весь экран»", "warn")
     if (RecFree() < 1000)
         return Tip("Мало места на диске для видео", "warn")
-    R.noTill := 0, R.err := "", R.ms := 0, R.kb := 0
-    if !RecLaunch()
+    R.noTill := 0, R.err := "", R.ms := 0, R.kb := 0, R.cam := (MODAL = "cam")
+    if !RecLaunch(true)
         return RecFail(R.err != "" ? R.err : "Не получилось начать запись — попробуй ещё раз")
     R.wait := A_TickCount
     RecPut(), RecSet(2, 1), RecWake(), Invalidate()
@@ -2685,14 +2870,19 @@ RecScan() {
     R.list := a, R.scan := true
 }
 RecInfoNext() {                                    ; длина и кадр-обложка - по одному ролику за раз
-    for it in RECD.list
-        if !RECD.info.Has(it.path) {
-            RECD.info[it.path] := RecInfo(it.path), Invalidate()
+    for it in RECD.list {
+        old := RECD.info.Get(it.path, 0)           ; длину только что записанного Windows отдаёт не сразу - ещё пара попыток
+        if (!old || (old.dur < 1 && old.n < 4 && A_TickCount - old.t > 1500)) {
+            o := RecInfo(it.path), o.n := old ? old.n + 1 : 1
+            if (old && old.im)
+                DllCall("gdiplus\GdipDisposeImage", "Ptr", old.im)
+            RECD.info[it.path] := o, Invalidate()
             return
         }
+    }
 }
 RecInfo(path) {
-    o := {dur: 0, im: 0}
+    o := {dur: 0, im: 0, n: 1, t: A_TickCount}
     SplitPath path, &nm, &dd
     try o.dur := Integer(ComObject("Shell.Application").NameSpace(dd).ParseName(nm).ExtendedProperty("System.Media.Duration")) // 10000
     iid := Buffer(16), f := 0, hb := 0, im := 0
@@ -2742,7 +2932,7 @@ RecWhen(t) {
 ; кадр из общей памяти на панель. Размер почти всегда уже подогнан помощником - тогда точка в точку, без пересчёта
 ; (обычный DrawImage с масштабом на большом кадре занимал ~100 мс). Звать внутри SaveGraphics/RestoreGraphics.
 BlitMem(ptr, iw, ih, x, y, w, h) {
-    if !Vis(y, h)
+    if (ptr < 65536 || !Vis(y, h))
         return
     bm := 0, pt := Buffer(16)
     NumPut("Float", x, "Float", y, "Float", x + w, "Float", y + h, pt)
@@ -2778,18 +2968,19 @@ DrawRec(y) {
         COLX := 14
         return y + 194 + lh + 18
     }
-    Anchor("rec", y, 264)
+    Anchor("rec", y, 314)
     y := RecCard(14, y, CNT_W, 180) + 10
     y := RecOpts(14, y, CNT_W) + 18
     return RecList(14, Section("МОИ ВИДЕО", y), CNT_W) + 18
 }
 RecCard(x, y, w, ph) {
-    R := RECD, h := 12 + ph + 12 + 48 + 12
+    R := RECD, h := 12 + ph + 12 + 48 + 12 + (FULL ? 0 : 50)
     GlassCard(x, y, w, h)
     px := x + 12, py := y + 12, pw := w - 24, k := ZK, st := 0, bm := 0
-    R.pw := Round(pw * k), R.ph := Round(ph * k)
+    if (MODAL != "cam")
+        R.pw := Round(pw * k), R.ph := Round(ph * k)
     Box(px, py, pw, ph, 10, ARGB("000000"))
-    iw := R.p ? RecGet(20) : 0, ih := R.p ? RecGet(21) : 0
+    iw := (R.p && !RecGet(47)) ? RecGet(20) : 0, ih := R.p ? RecGet(21) : 0
     if (iw > 1 && ih > 1 && iw * ih * 4 <= (14 << 20) - 4096 && !(RecGet(22) && !R.on)) {
         z := Min(pw / iw, ph / ih), dw := iw * z, dh := ih * z
         DllCall("gdiplus\GdipSaveGraphics", "Ptr", DG, "UInt*", &st)
@@ -2809,9 +3000,15 @@ RecCard(x, y, w, ph) {
         Ellipse(px + 20, py + 18, 8, 8, ARGB(RED))
         Txt(t, px + 34, py + 10, tw + 8, 24, ARGB("FFFFFF"), 12, 1)
     }
-    by := py + ph + 12, hv := HoverT("recgo"), mw := FULL ? 200 : 104
-    Btn("recmont", px + pw - mw, by, mw, 48, "Монтаж", () => MtOpen(), "Склеить ролики, разрезать, добавить текст и музыку")
-    pw -= mw + 8
+    by := py + ph + 12, hv := HoverT("recgo")
+    mw := FULL ? 150 : (pw - 8) / 2, mx := FULL ? px + pw - 2 * mw - 8 : px, my := FULL ? by : by + 56, mh := FULL ? 48 : 42
+    Btn("reccam", mx, my, mw, mh, "", () => CamOpen(), "Снять себя вместе с игрой: включится камера, и всё запишется одним видео")
+    tw := TxtW("Камера", 12.5, 1), sx := mx + (mw - tw - 26) / 2
+    Icon(0xE714, sx, my, 20, mh, ARGB(TEXT1), 13)
+    Txt("Камера", sx + 27, my, tw + 10, mh, ARGB(TEXT1), 12.5, 1)
+    Btn("recmont", mx + mw + 8, my, mw, mh, "Монтаж", () => MtOpen(), "Склеить ролики, разрезать, добавить текст и музыку")
+    if FULL
+        pw -= 2 * mw + 16
     s := R.on ? "Остановить запись" : R.save ? "Сохраняю видео…" : R.wait ? "Начинаю…" : "Начать запись"
     tw := TxtW(s, 15, 1), sx := px + (pw - tw - 26) / 2
     Box(px, by, pw, 48, 12, R.on ? ARGB(MixColor(RED, "FFFFFF", 0.12 * hv)) : ARGB(MixColor(ACCENT, ON_ACC, 0.1 * hv)))
@@ -3698,15 +3895,16 @@ FmtHours(sec) => (sec >= 3600) ? (sec // 3600) " ч " Mod(sec // 60, 60) " ми�
 WeekData() {
     static cache := 0, cT := 0
     if (!cache || A_TickCount - cT > 30000) {
-        cT := A_TickCount, cache := [], logs := LogDaySec()
+        cT := A_TickCount, nc := [], logs := LogDaySec()
         Loop 7 {
             d := FormatTime(DateAdd(A_Now, A_Index - 7, "Days"), "yyyyMMdd")
             v := IniRead(INI, "Days", d, ""), p := StrSplit(v, "|")
-            if (p.Length >= 3 && IsInteger(p[1]))
-                cache.Push({d: d, sec: Integer(p[1]), press: Integer(p[2]), combo: Integer(p[3]), est: false})
+            if (p.Length >= 3 && IsInteger(p[1]) && IsInteger(p[2]) && IsInteger(p[3]))
+                nc.Push({d: d, sec: Integer(p[1]), press: Integer(p[2]), combo: Integer(p[3]), est: false})
             else
-                cache.Push({d: d, sec: logs.Has(d) ? logs[d] : 0, press: -1, combo: -1, est: logs.Has(d)})
+                nc.Push({d: d, sec: logs.Has(d) ? logs[d] : 0, press: -1, combo: -1, est: logs.Has(d)})
         }
+        cache := nc
     }
     last := cache[7]                               ; сегодня - живые цифры
     if (last.d = TD_DATE)
@@ -4014,7 +4212,7 @@ DrawDecor(y) {
 
     ; В ИГРЕ - поверх Roblox; своя тема, не зависит от панели
     y := Section("В ИГРЕ", ColTo(2, y, 18)), x := COLX
-    ch := 64 + 64 + 64 + 64 + 44 + 44 + 44 + 44 + 4
+    ch := 98 + 64 + 64 + 98 + 44 + 44 + 44 + 44 + 4
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 29)
     ry := y + 2
@@ -4023,7 +4221,8 @@ DrawDecor(y) {
     Seg("gamefxsea", x + 14, ry + 30, w - 28, 28, ["Тянки", "Зима", "Весна", "Лето", "Осень", "Нет"]
         , !OVL ? 6 : (OVL_SEA = 5) ? 1 : OVL_SEA + 1, (j) => (j = 6) ? (OVL ? ToggleGameFx() : 0) : SetGameFxSea([5, 1, 2, 3, 4][j])
         , "Что падает на экране Roblox — своя тема, не зависит от панели; «Нет» — выключить визуалы в игре")
-    ry += 64
+    FxColRow("fall", x, ry + 68, w)
+    ry += 98
     ; фигурка - сразу под темой «В игре» (так попросили): тянка, снеговик, сакура, пломбир (MASCOT 5), тыква (MASCOT 4), нет
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Фигурка в игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
@@ -4046,8 +4245,9 @@ DrawDecor(y) {
 
     Seg("gtrail", x + 14, ry + 30, w - 28, 28, ["Искры", "Сердечки", "Лепестки", "Лента", "Нет"]
         , TRAIL ? TRAIL : 5, (j) => SetTrail(j = 5 ? 0 : j)
-        , "В Roblox за курсором тянется след: искры, сердечки, лепестки или светящаяся лента. Цвет — как у остальных визуалов («В цвет макро»)")
-    ry += 64
+        , "В Roblox за курсором тянется след: искры, сердечки, лепестки или светящаяся лента. Цвет — в ряду ниже")
+    FxColRow("trail", x, ry + 68, w)
+    ry += 98
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     Txt("Сколько", x + 16, ry, 100, 44, ARGB(vcl), 12.5)
     Seg("gamefxamt", x + w - 14 - 226, ry + 8, 226, 28, ["Мало", "Средне", "Много"], OVL_AMT
@@ -4068,39 +4268,10 @@ DrawDecor(y) {
     Txt("В цвет макро", x + 16, ry, 230, 44, ARGB(vcl), 12.5)
 
     Toggle("gacc", x + w - 14 - 40, ry + 11, GACC, () => ToggleGAcc()
-        , "Всё, что падает в Roblox, огоньки, звёзды и вспышки — оттенками цвета, выбранного в «Цвет»; выключено — цвета темы (снег белый, листья оранжевые…)")
+        , "Всё, что падает в Roblox, огоньки, звёзды и вспышки — оттенками цвета, выбранного в «Цвет»; выключено — цвета темы или те, что выбраны в рядах выше")
     y += ch + 18
     y := ColTo(3, y, 18), x := COLX
-    return DrawShiftlock(x, DrawXhair(x, y, w), w)
-}
-
-; ПРИЦЕЛ (28 дек): поверх Roblox по центру экрана; справа вверху карточки - как он выглядит
-DrawXhair(x, y, w) {
-    y := Section("ПРИЦЕЛ", y)
-    ch := 64 + 44 + 44 + 4
-    GlassCard(x, y, w, ch)
-    ry := y + 2, on := XH ? TEXT1 : TEXT3
-    Txt("Прицел в игре", x + 16, ry + 6, 200, 20, ARGB(TEXT1), 12.5)
-    if XH
-        XhPaint(x + w - 30, ry + 16, [6, 8, 10][XH_SIZE], XH, XH_COL != "" ? XH_COL : ACC_USR)
-    else
-        ry := ry
-    SegFit("xhair", x + 14, ry + 30, w - 28, 28, ["Точка", "Крестик", "Круг", "Сердце", "Томат", "+ Добавить", "Нет"]
-        , XH ? XH : 7, (j) => (j = 6) ? XhAdd() : SetXh(j = 7 ? 0 : j)
-        , (j) => (j = 6) ? "Своя картинка прицелом: PNG, JPG, WEBP… Белый фон уберётся сам" (XH = 6 ? " · ещё клик — выбрать другую" : "")
-            : "Прицел по центру экрана Roblox, кликам не мешает; «Нет» — без прицела")
-    ry += 64
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Размер", x + 16, ry, 100, 44, ARGB(on), 12.5)
-    Seg("xhsize", x + w - 14 - 226, ry + 8, 226, 28, ["Мелкий", "Средний", "Крупный"], XH_SIZE, (j) => SetXhSize(j), "Размер прицела в игре")
-    ry += 44
-    Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    Txt("Цвет", x + 16, ry, 60, 44, ARGB(on), 12.5)
-    cx := x + w - 14 - 9 * 27 + 5
-    Swatch("xhc0", cx, ry + 11, 20, ACC_USR, XH_COL = "", SetXhCol.Bind(""), "Как цвет макро — меняется вместе с ним")
-    for j, c in XH_COLS
-        Swatch("xhc" j, cx + j * 27, ry + 11, 20, c, XH_COL = c, SetXhCol.Bind(c), "Цвет прицела (томат и своя картинка — своих цветов)")
-    return y + ch + 18
+    return DrawShiftlock(x, y, w)
 }
 
 ; как Seg, но ширина кнопки - по тексту (семь вариантов в ряд); hint - функция от номера
@@ -4132,14 +4303,14 @@ SegFit(id, x, y, w, h, labels, cur, onPick, hint, fs := 10) {
     }
 }
 
-; ШИФТЛОК (18 дек): своя картинка вместо прицела шифтлока - скачал из гугла, перетащил на PomiTrap или «Выбрать картинку»
+; КУРСОР (18 дек): своя картинка вместо курсора - скачал из гугла, перетащил на PomiTrap или «Выбрать картинку»
 DrawShiftlock(x, y, w) {
-    y := Section("ШИФТЛОК", y)
+    y := Section("КУРСОР", y)
     kind := SlKind(), pic := !kind && SL_SRC != "" && FileExist(SlSrcPath()), own := kind || pic
     ch := 104 + 44 + 64 + 44 + 4
     GlassCard(x, y, w, ch)
     TyanUnder(x, y, w, ch, 47)
-    ; превью: «небо» из игры, прицел в настоящем размере по центру
+    ; превью: «небо» из игры, курсор в настоящем размере по центру
     pv := 80, px := x + 14, py := y + 12
     Box(px, py, pv, pv, 12, [ARGB("5B8BD6"), ARGB("2F4F86"), 1], ARGB("FFFFFF", 40), 1)
     if (im := SlPreview()) {
@@ -4151,17 +4322,17 @@ DrawShiftlock(x, y, w) {
         DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", DG, "Int", 7)
         DrawImg(im, px + (pv - iw * k) / 2, py + (pv - ih * k) / 2, iw * k, ih * k)
     }
-    AddHit(px, py, pv, pv, "slprev", () => SlPick(), "Так прицел шифтлока выглядит в игре (в настоящем размере) · клик — выбрать другую картинку")
+    AddHit(px, py, pv, pv, "slprev", () => SlPick(), "Так курсор выглядит в игре (в настоящем размере) · клик — выбрать другую картинку")
     tx := px + pv + 12, tw := x + w - 14 - tx
-    Txt(kind ? ["Точка", "Крестик", "Круг", "Сердце", "Томат"][kind] : pic ? "Своя картинка" : "Родной прицел Roblox", tx, py + 4, tw, 22, ARGB(TEXT1), 13, 1)
-    TxtWrap("Свою картинку можно просто перетащить на это окно", tx, py + 28, tw, 50, ARGB(TEXT3), 10)
+    Txt(kind ? ["Точка", "Крестик", "Круг", "Сердце", "Томат"][kind] : pic ? "Своя картинка" : "Родной курсор Roblox", tx, py + 4, tw, 22, ARGB(TEXT1), 13, 1)
+    TxtWrap("Виден в Roblox, когда включён шифтлок. Свою картинку можно перетащить на это окно", tx, py + 28, tw, 56, ARGB(TEXT3), 10)
     ry := y + 104
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
-    ; 28 дек: тот же выбор, что у прицела (вместо кнопок «Выбрать картинку» и «Как было»)
+    ; 28 дек: тот же выбор, что у курсора (вместо кнопок «Выбрать картинку» и «Как было»)
     SegFit("slseg", x + 14, ry + 8, w - 28, 28, ["Точка", "Крестик", "Круг", "Сердце", "Томат", "+ Добавить", "Нет"]
         , kind ? kind : pic ? 6 : 7, (j) => (j = 6) ? SlAdd() : (j = 7) ? SlReset() : SlSetKind(j)
-        , (j) => (j = 6) ? "Своя картинка вместо прицела шифтлока: PNG, JPG, WEBP…" (pic ? " · ещё клик — выбрать другую" : "")
-            : (j = 7) ? "Вернуть родной прицел шифтлока Roblox" : "Готовый прицел шифтлока · в игре — после перезапуска Roblox")
+        , (j) => (j = 6) ? "Своя картинка вместо курсора: PNG, JPG, WEBP…" (pic ? " · ещё клик — выбрать другую" : "")
+            : (j = 7) ? "Вернуть родной курсор Roblox" : "Готовый курсор · в игре — после перезапуска Roblox")
     ry += 44
     Line(x + 16, ry, x + w - 16, ry, ARGB("FFFFFF", 14))
     ; размер - ползунок 16..128 пикс. (тянуть мышкой) и −/+ по 2 пикс. (в первой версии v88 было 4 кнопки: 24/32/48/64)
@@ -4177,16 +4348,22 @@ DrawShiftlock(x, y, w) {
         Txt("белый, однотонный", x + 16 + TxtW("Убрать фон", 12.5) + 8, ry, 170, 44, ARGB(TEXT3), 10)
         Toggle("slbg", x + w - 14 - 40, ry + 11, SL_BG, () => SlSetOpt("Bg", !SL_BG)
             , "У картинок из гугла часто белый фон — он станет прозрачным (если по краям картинки один цвет)")
-    } else {                                       ; у готовых прицелов - цвет
+    } else {                                       ; у готовых курсоров - цвет
         Txt("Цвет", x + 16, ry, 60, 44, ARGB(kind ? TEXT1 : TEXT3), 12.5)
         cx := x + w - 14 - 9 * 27 + 5
-        Swatch("slc0", cx, ry + 11, 20, ACC_USR, SL_COL = "", SlSetCol.Bind(""), "Как цвет макро")
+        Swatch("slc0", cx, ry + 11, 20, UiAcc(ACC_USR), SL_COL = "", SlSetCol.Bind(""), "Как цвет макро")
         for j, c in XH_COLS
-            Swatch("slc" j, cx + j * 27, ry + 11, 20, c, SL_COL = c, SlSetCol.Bind(c), "Цвет прицела шифтлока (томат всегда красный)")
+            Swatch("slc" j, cx + j * 27, ry + 11, 20, c, SL_COL = c, SlSetCol.Bind(c), "Цвет курсора (томат всегда красный)")
     }
     y += ch + 6
-    Txt("В игре — после перезапуска Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
-    return y + 18
+    if !rbRunning {
+        Txt("Появится, когда зайдёшь в Roblox", x + 4, y, w - 8, 18, ARGB(TEXT3), 10.5, 0, 1)
+        return y + 18
+    }
+    ; Roblox читает картинку курсора только при запуске - перезайти на тот же сервер прямо отсюда
+    Btn("slgo", x, y + 4, w, 40, (ffRejoinT && A_TickCount - ffRejoinT < 4000) ? "Нажми ещё раз — перезайду" : "Показать в игре: перезайти"
+        , () => FFPlay(true), "Новый курсор Roblox берёт только при запуске: закрою его и верну тебя на тот же сервер")
+    return y + 48
 }
 
 ; конец вкладки "Настройки": о программе, сброс, выход, обновление
@@ -4535,6 +4712,7 @@ SearchIdx() {
         SItem("Микрофон в видео", "запись голос звук", 2, "recopt", "recmic", MN " › Запись"),
         SItem("Клавиша записи", "запись видео f9 горячие клавиши", 2, "recopt", "rt", MN " › Запись"),
         SItem("Клавиши в видео", "запись клава мышь нажатия показывать", 2, "recopt", "reckeys", MN " › Запись"),
+        SItem("Камера в видео", "вебка веб-камера лицо снимать себя запись", 2, "rec", "reccam", MN),
         SItem("Монтаж видео", "склеить разрезать текст музыка ролик редактор", 2, "rec", "recmont", MN),
         SItem("Мои видео", "запись ролики папка обрезать ножницы кусок", 2, "recvid", "recdir", MN),
         SItem("Скорость сейчас", "спам клики комбо в секунду", 2, "mon", "", MN),
@@ -4572,12 +4750,13 @@ SearchIdx() {
         SItem("Тема в игре", "визуалы roblox роблокс снег падают тянки зима весна лето осень", 6, "В ИГРЕ", "gamefxsea", "Оформление › В игре"),
         SItem("Выключить визуалы в игре", "снег на экране roblox роблокс частицы падают нет отключить убрать", 6, "В ИГРЕ", "gamefxsea", "Оформление › В игре"),
         SItem("Сколько визуалов", "мало средне много снег", 6, "В ИГРЕ", "gamefxamt", "Оформление › В игре"),
+        SItem("Цвет того, что падает", "цвет визуалов в игре снег сердечки листья лепестки перекрасить roblox роблокс", 6, "В ИГРЕ", "gamefxsea", "Оформление › В игре"),
+        SItem("Цвет следа за мышкой", "цвет след курсор мышь сердечки искры лента перекрасить", 6, "В ИГРЕ", "gtrail", "Оформление › В игре"),
         SItem("В цвет макро", "цвет визуалов в игре акцент roblox роблокс снег листья огоньки перекрасить оттенок", 6, "В ИГРЕ", "gacc", "Оформление › В игре"),
         SItem("Вспышка при комбо", "искры сердечки эффект у курсора roblox роблокс визуалы комбо взрыв", 6, "В ИГРЕ", "gburst", "Оформление › В игре"),
         SItem("Фигурка в игре", "фигурка персонаж тянка снеговик сакура пломбир мороженое тыква зима весна лето осень хотбар summon sea beast blox fruits бф справа стоит", 6, "В ИГРЕ", "mascot", "Оформление › В игре"),
         SItem("След за мышкой", "след курсор мышь мышка хвост искры сердечки лепестки лента визуалы roblox роблокс", 6, "В ИГРЕ", "gtrail", "Оформление › В игре"),
-        SItem("Прицел", "прицел точка крестик круг сердечко помидорка томат центр экрана crosshair кроссхейр цвет размер", 6, "ПРИЦЕЛ", "xhair", "Оформление › Прицел"),
-        SItem("Шифтлок", "шифтлок shift lock shiftlock прицел курсор крестик картинка из гугла google своя png jpg", 6, "ШИФТЛОК", "slseg", "Оформление › Шифтлок"),
+        SItem("Курсор (шифтлок)", "шифтлок shift lock shiftlock прицел курсор точка крестик круг сердечко помидорка томат картинка из гугла google своя png jpg crosshair", 6, "КУРСОР", "slseg", "Оформление › Курсор"),
         SItem("Котик за клавой", "котик кот кошка клава клавиатура мышка лапы хлопает стол в игре roblox роблокс наряд зима весна лето осень шапка шляпа венок очки", 6, "В ИГРЕ", "gamecat", "Оформление › В игре"),
         SItem("Живой экран в игре", "огоньки край экрана звезда падающая искорки клик roblox роблокс оживить визуалы", 6, "В ИГРЕ", "glively", "Оформление › В игре"),
         SItem("Живая панель", "анимации анимация бегущий свет рамка блик искорки клик оживить красиво", 6, "ОКНО И ПЛАШКИ", "lively", "Оформление › Окно и плашки"),
@@ -4753,7 +4932,12 @@ UiKey(wParam, lParam, msg, hwnd) {
         if (MODAL = "mont" && MtKey(wParam))
             return 0
         if (MODAL = "trim" && (wParam = 27 || wParam = 32)) {    ; обрезка: Esc - закрыть, пробел - играть / пауза
-            SetTimer((wParam = 32) ? TrPlay : CloseModal, -1)
+            if !TRM.save                           ; сохраняется - Esc не обрывает (для этого есть кнопка)
+                SetTimer((wParam = 32) ? TrPlay : CloseModal, -1)
+            return 0
+        }
+        if (MODAL = "cam" && wParam = 27) {                      ; камера: Esc - закрыть и погасить
+            SetTimer(CloseModal, -1)
             return 0
         }
         if (MODAL = "color" && (wParam = 27 || wParam = 13)) {   ; «Свой цвет»: Esc - отмена, Enter - готово
@@ -4765,7 +4949,8 @@ UiKey(wParam, lParam, msg, hwnd) {
             return 0
         }
         if (wParam = 0x7A || (wParam = 27 && FULL && MODAL = "")) {   ; F11 - на весь экран / обратно, Esc - выйти
-            SetTimer ToggleFull, -1
+            if !(lParam & 0x40000000)                 ; держат клавишу - не мигать туда-обратно
+                SetTimer ToggleFull, -1
             return 0
         }
         return
@@ -4805,8 +4990,12 @@ UiAct(wParam, lParam, msg, hwnd) {
         return
     if (!(wParam & 0xFFFF) && searchOpen)
         SetTimer CloseSearch, -1
+    if (!(wParam & 0xFFFF) && capturing != "")     ; ушёл в игру, не выбрав клавишу - следующая нажатая не должна стать биндом
+        SetTimer CancelCapture, -1
     if (!(wParam & 0xFFFF) && ffEdit != "")        ; ушёл с панели - набранное в поле флагов сохраняется
         SetTimer FFBlur, -1
+    if ((wParam & 0xFFFF) && uiReady && ffEdit = "" && (curTab = 4 || curTab = 7))   ; вернулись на панель - флаги могли поменять в Fishstrap
+        FFLoad(), Invalidate()
     if (FULL && !PIN)                              ; на весь экран: пока панель активна - поверх панели задач,
         SetTimer FullTop, -1                       ; ушёл в игру (Alt+Tab) - обычное окно, игру не закрывает
 }
@@ -4877,12 +5066,21 @@ FFRbExe() {                                        ; самая свежая
 FFParse(s) {                                       ; плоский JSON "Флаг": значение -> [[имя, значение], ...]
     out := [], pos := 1
     while (pos := RegExMatch(s, '"([A-Za-z0-9_]+)"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(true|false|-?\d+(?:\.\d+)?))', &m, pos)) {
-        v := (m[3] != "") ? m[3] : StrReplace(StrReplace(m[2], '\"', '"'), "\\", "\")
+        v := (m[3] != "") ? m[3] : FFUnesc(m[2])
         if (v = "true" || v = "false")
             v := StrTitle(v)                       ; как пишет Fishstrap: True / False
         out.Push([m[1], v]), pos += m.Len
     }
     return out
+}
+FFUnesc(s) {                                       ; \" \\ \/ и \u0026 (так Fishstrap пишет & + < >)
+    out := "", pos := 1
+    while RegExMatch(s, "\\(?:u([0-9A-Fa-f]{4})|(.))", &u, pos) {
+        out .= SubStr(s, pos, u.Pos - pos)
+            . (u[1] != "" ? Chr("0x" u[1]) : InStr("\/" Chr(34), u[2]) ? u[2] : u[0])
+        pos := u.Pos + u.Len
+    }
+    return out SubStr(s, pos)
 }
 FFJson() {
     s := "{"
@@ -4890,8 +5088,9 @@ FFJson() {
         s .= (i > 1 ? "," : "") "`r`n  " '"' f[1] '": "' StrReplace(StrReplace(f[2], "\", "\\"), '"', '\"') '"'
     return s (FF.Length ? "`r`n" : "") "}"
 }
+global FF_BAD := false                              ; файл флагов не прочитался (занят) - поверх него не писать
 FFLoad() {
-    global FF, FF_LOADED := true
+    global FF, FF_BAD, FF_LOADED := true
     L := FFCur(), p := L.json
     if !L.ok                                       ; лаунчера нет на ПК - список остаётся как был
         return
@@ -4903,11 +5102,11 @@ FFLoad() {
                 break
             }
     }
-    FF := []
-    try {
-        if (p != "" && FileExist(p))
-            FF := FFParse(FileRead(p, "UTF-8"))
-    }
+    try nf := (p != "" && FileExist(p)) ? FFParse(FileRead(p, "UTF-8")) : []
+    catch
+        return (FF_BAD := true, false)
+    FF := nf, FF_BAD := false
+    return true
 }
 FFWrite(p) {
     SplitPath p, , &dir
@@ -4924,6 +5123,10 @@ FFSave() {
     L := FFCur()
     if !L.ok {                                     ; папки лаунчера нет - ничего не создаём
         FFMsg(FFNm(L.name) " не установлен на этом ПК — выбери другой или нажми «Играть», открою, где скачать")
+        return false
+    }
+    if FF_BAD {
+        FFLoad(), FFMsg("Файл флагов был занят — попробуй ещё раз")
         return false
     }
     try {
@@ -4943,8 +5146,8 @@ FFStartDeploy() {                                  ; при старте мак�
     try FFProto()                                  ; Fishstrap, запущенный вручную, мог забрать ссылки «Играть» себе
     if FileExist(L.json)
         try {
-            FFLoad()
-            FFDeploy()
+            if FFLoad()
+                FFDeploy()
         }
 }
 
@@ -5037,8 +5240,13 @@ Strap(arg) {
         , '"clientVersionUpload"\s*:\s*"(version-[0-9a-f]+)"', &m) ? m[1] : ""
     dir := (ver != "") ? root "\" ver : ""
     if (dir != "" && !FileExist(dir "\RobloxPlayerBeta.exe"))
-        if ((err := RbInstall(ver, dir, st, pb, pids)) != "")
+    {
+        try err := RbInstall(ver, dir, st, pb, pids)
+        catch as e
+            err := e.Message
+        if (err != "")
             dir := ""
+    }
     if (dir = "") {                                ; нет сети / не скачалось - запустить ту, что уже есть
         bt := 0
         for d in RbDirs()
@@ -5071,7 +5279,7 @@ RbInstall(ver, dir, st, pb, pids) {               ; "" - готово, инач�
     base := "https://setup.rbxcdn.com/" ver "-"
     st.Value := "Новая версия Roblox — получаю список файлов…"
     L := StrSplit(Trim(RbGet(base "rbxPkgManifest.txt"), " `r`n"), "`n", " `r")
-    if (L[1] != "v0")
+    if (!L.Length || L[1] != "v0")
         return "нет списка файлов"
     pk := [], total := 0, i := 2
     while (i + 3 <= L.Length) {
@@ -5082,6 +5290,8 @@ RbInstall(ver, dir, st, pb, pids) {               ; "" - готово, инач�
     }
     if (!pk.Length || !total)
         return "пустой список файлов"
+    try if (DriveGetSpaceFree(SubStr(dir, 1, 3)) < total * 4 / 1048576)   ; архивы + распакованное: на полном диске Roblox вставал наполовину
+        return "мало места на диске — нужно " Round(total * 4 / 1073741824, 1) " ГБ"
     curl := A_WinDir "\System32\curl.exe", tar := A_WinDir "\System32\tar.exe"
     if !FileExist(tar)
         return "в Windows нет tar.exe — нужна Windows 10 1803 или новее"
@@ -5122,6 +5332,7 @@ RbInstall(ver, dir, st, pb, pids) {               ; "" - готово, инач�
             break
         Sleep 200
     }
+    pids.Length := 0                               ; всё докачано - при выходе закрывать нечего (номера могли достаться другим программам)
     for p in pk                                    ; сверка с md5 из списка; битый - ещё раз
         if (FileMd5(tmp "\zip\" p.n) != p.md5) {
             st.Value := "Докачиваю " p.n "…"
@@ -5133,7 +5344,8 @@ RbInstall(ver, dir, st, pb, pids) {               ; "" - готово, инач�
         st.Value := "Распаковываю… " i " из " pk.Length
         d := RTrim(tmp "\" p.d, "\")
         DirCreate d
-        RunWait '"' tar '" -xf "' tmp "\zip\" p.n '" -C "' d '"', , "Hide"
+        if RunWait('"' tar '" -xf "' tmp "\zip\" p.n '" -C "' d '"', , "Hide")   ; наполовину распакованный Roblox больше не чинился
+            return "не распаковался " p.n
         pb.Value := 850 + i * 150 // pk.Length
     }
     try DirDelete tmp "\zip", true
@@ -5182,12 +5394,17 @@ RbMods(dir) {
                 continue
             if (ownFont && s != own && rel ~= "i)^content\\fonts\\(CustomFont\.ttf|families\\)")
                 continue
+            ; наш курсор, оставшийся в модах Fishstrap, не брать: в PomiTrap мог быть выбран родной
+            if (s != own && rel ~= "i)^content\\textures\\(MouseLockedCursor\.png|\.pomimakro-shiftlock)$"
+                && FileExist(s "\content\textures\.pomimakro-shiftlock"))
+                continue
             files[rel] := A_LoopFileFullPath
         }
     lst := dir "\.pomimakro-mods.txt", prev := Map(), prev.CaseSense := "Off"
     try Loop Parse FileRead(lst, "UTF-8"), "`n", "`r"
         if (A_LoopField != "")
             prev[A_LoopField] := 1
+    s := ""
     for rel in prev                                ; мод убрали - вернуть файл Roblox
         if !files.Has(rel)
             try {
@@ -5196,8 +5413,9 @@ RbMods(dir) {
                     FileDelete dir "\.orig\" rel
                 } else
                     FileDelete dir "\" rel
-            }
-    s := ""
+            } catch
+                if FileExist(dir "\" rel)          ; файл занят (Roblox открыт) - вернуть в следующий раз
+                    s .= rel "`n"
     for rel, src in files {
         dst := dir "\" rel
         try {
@@ -5364,8 +5582,9 @@ FnCur() {                                          ; что стоит сейч�
 }
 FnHasCyr(path) {                                   ; есть ли в шрифте Ж и я (GDI, шрифт подключается только для нас)
     static cache := Map()
-    if cache.Has(path)
-        return cache[path]
+    key := path FileStamp(path)
+    if cache.Has(key)
+        return cache[key]
     ok := 1
     try {
         ff := FileFamily(path), nm := Buffer(64 * 2, 0)
@@ -5381,7 +5600,7 @@ FnHasCyr(path) {                                   ; есть ли в шрифт
             DllCall("gdi32\RemoveFontResourceExW", "WStr", path, "UInt", 0x10, "Ptr", 0)      ; подключали только на замер
         }
     }
-    return cache[path] := ok
+    return cache[key] := ok
 }
 
 FnGdiCap(path) {                                   ; высота прописной «H» в долях em (0 - не измерить)
@@ -5541,6 +5760,8 @@ FnSetSize(j) {
 }
 FnAdd() {                                          ; свой шрифт: скопировать в папку fonts и сразу поставить
     FFBlur()
+    g.Opt("+OwnDialogs")
+    WorkStop()
     p := FileSelect(1, , "Выбери шрифт (.ttf или .otf)", "Шрифты (*.ttf; *.otf)")
     if (p = "")
         return
@@ -5557,8 +5778,8 @@ FnAdd() {                                          ; свой шрифт: ско
     FnSet("my:" fn)
 }
 
-; ---------- «Шифтлок» (Оформление, 18 дек): своя картинка вместо прицела шифтлока ----------
-; Прицел шифтлока - content\textures\MouseLockedCursor.png (у Roblox 32x32, рисуется в настоящем размере по центру экрана).
+; ---------- «Шифтлок» (Оформление, 18 дек): своя картинка вместо курсора ----------
+; Курсор шифтлока - content\textures\MouseLockedCursor.png (у Roblox 32x32, рисуется в настоящем размере по центру экрана).
 ; Как шрифт: кладём в Modifications текущего «Через» (FnMods), лаунчер сам копирует в Roblox при запуске.
 ; Картинка (PNG/JPG/GIF/BMP через GDI+, WEBP/AVIF/HEIC - через WIC Windows) копируется в папку shiftlock рядом
 ; с макросом - чтобы размер и «Убрать фон» можно было менять потом. Обработка: уменьшить до 256, убрать однотонный
@@ -5586,7 +5807,7 @@ SlSlider(x, y, w, h) {
     Ellipse(kx - 8, cy - 8, 16, 16, [ARGB("FFFFFF"), ARGB("E9E4F5"), 1])
     EllipseLine(kx - 8, cy - 8, 16, 16, ARGB(ACC_L, 220), 1.2)
     SLD.x := x, SLD.w := w
-    AddHit(x - 8, y, w + 16, h, "slsz", 0, "Тяни — размер прицела от " SL_MIN " до " SL_MAX " пикс. · засечка — как родной (32)")
+    AddHit(x - 8, y, w + 16, h, "slsz", 0, "Тяни — размер курсора от " SL_MIN " до " SL_MAX " пикс. · засечка — как родной (32)")
 }
 SlDragAt(ux) {
     global SL_PX
@@ -5605,7 +5826,7 @@ SlDir() => A_ScriptDir "\shiftlock"
 SlSrcPath() => SlDir() "\" SL_SRC
 SlDst() => FnMods() "\content\textures\MouseLockedCursor.png"
 SlExtOk(p) => RegExMatch(p, "i)\.(png|jpe?g|jfif|pjpeg|webp|gif|bmp|ico|tiff?|avif|heic)$")
-; готовые прицелы (28 дек): Src = "kind:1".."kind:5" - те же фигуры, что у «Прицела» (XhPaint); Col - цвет, "" - цвет макро
+; готовые курсоры (28 дек): Src = "kind:1".."kind:5" - те же фигуры, что у «Курсора» (XhPaint); Col - цвет, "" - цвет макро
 global SL_COL := IniRead(INI, "Shiftlock", "Col", "")
 SL_COL := RegExMatch(SL_COL, "i)^[0-9A-F]{6}$") ? SL_COL : ""
 SlKind() => RegExMatch(SL_SRC, "^kind:([1-5])$", &m) ? Integer(m[1]) : 0
@@ -5649,7 +5870,9 @@ SlBuildKind(dst, n, kind, c) {
 
 SlPick() {
     FFBlur()
-    p := FileSelect(1, , "Выбери картинку для шифтлока"
+    g.Opt("+OwnDialogs")                           ; иначе окно выбора прячется под закреплённой панелью
+    WorkStop()
+    p := FileSelect(1, , "Выбери картинку для курсора"
         , "Картинки (*.png; *.jpg; *.jpeg; *.jfif; *.webp; *.gif; *.bmp; *.ico; *.avif; *.heic)")
     if (p != "")
         SlSet(p)
@@ -5658,10 +5881,10 @@ SlPick() {
 PanelDrop(gui, ctrl, files, *) {
     for f in files
         if SlExtOk(f) {
-            try SearchGo(SItem("Шифтлок", "", 6, "ШИФТЛОК", "slprev", ""))   ; показать, куда встало: Оформление → Шифтлок
+            try SearchGo(SItem("Курсор", "", 6, "КУРСОР", "slprev", ""))   ; показать, куда встало: Оформление → Шифтлок
             return SlSet(f)
         }
-    Tip("Перетащи картинку (PNG, JPG, WEBP…) — она станет прицелом шифтлока")
+    Tip("Перетащи картинку (PNG, JPG, WEBP…) — она станет курсором")
 }
 SlSet(p) {
     SplitPath p, , , &ext
@@ -5693,43 +5916,62 @@ SlSetOpt(k, v) {
     if (SL_SRC != "")
         SlApply()
     else
-        SlMsg("Сначала выбери прицел шифтлока — готовый или «Добавить»")
+        SlMsg("Сначала выбери курсор — готовый или «Добавить»")
 }
 SlReset() {
     global SL_SRC := ""
     try IniWrite "", INI, "Shiftlock", "Src"
     dst := SlDst()
     SplitPath dst, , &dd
-    if FileExist(dd "\.pomimakro-shiftlock")           ; убираем только свой прицел
+    if FileExist(dd "\.pomimakro-shiftlock")           ; убираем только свой курсор
         try FileDelete dst
     try FileDelete dd "\.pomimakro-shiftlock"
-    SlMsg("Шифтлок — родной · перезапусти Roblox")
+    SlMsg("Курсор — родной · перезапусти Roblox")
+}
+; сменили лаунчер («Через:») - курсор туда же; выбран родной - убрать там только свой
+SlSync() {
+    if (SL_SRC != "")
+        return SlApply(true)
+    dst := SlDst()
+    SplitPath dst, , &dd
+    if FileExist(dd "\.pomimakro-shiftlock") {
+        try FileDelete dst
+        try FileDelete dd "\.pomimakro-shiftlock"
+    }
+}
+SlAccent() {                                       ; сменили цвет макро - курсор «как цвет макро» перекрасить
+    if (SlKind() && SL_COL = "")
+        SlApply(true), Invalidate()
 }
 SlMsg(s) {
     Tip(s)
     Invalidate()
 }
-SlApply() {
+SlApply(quiet := false) {
     L := FFCur()
     if !L.ok
-        return SlMsg(FFNm(L.name) " не установлен на этом ПК — шифтлок ставить некуда")
+        return SlMsg(FFNm(L.name) " не установлен на этом ПК — курсор ставить некуда")
     src := SlSrcPath(), dst := SlDst()
     kind := SlKind()
     if (!kind && !FileExist(src))
-        return SlMsg("Картинка шифтлока пропала — выбери снова")
+        return SlMsg("Картинка курсора пропала — выбери снова")
     SplitPath dst, , &dd
     mark := dd "\.pomimakro-shiftlock"
     try {
         DirCreate dd
-        if (FileExist(dst) && !FileExist(mark) && !FileExist(SlDir() "\прежний из " L.name ".png"))   ; чужой - сберечь
+        if (FileExist(dst) && !FileExist(mark) && !FileExist(SlDir() "\прежний из " L.name ".png")) {   ; чужой - сберечь
+            DirCreate SlDir()
             FileCopy dst, SlDir() "\прежний из " L.name ".png"
-    }
-    if ((e := kind ? SlBuildKind(dst, SL_PX, kind, SL_COL != "" ? SL_COL : ACC_USR) : SlBuild(src, dst, SL_PX, SL_BG)) != "")
-        return SlMsg("Шифтлок не поставился: " e)
+        }
+    } catch as e
+        return SlMsg("Не сохранил прежний курсор: " e.Message)
+    if ((e := kind ? SlBuildKind(dst, SL_PX, kind, SL_COL != "" ? SL_COL : UiAcc(ACC_USR)) : SlBuild(src, dst, SL_PX, SL_BG)) != "")
+        return SlMsg("Курсор не поставился: " e)
     try {
         f := FileOpen(mark, "w", "UTF-8"), f.Write(SL_SRC), f.Close()
     }
-    SlMsg("Шифтлок поставлен · перезапусти Roblox")
+    if !quiet
+        SlMsg("Курсор поставлен · перезапусти Roblox")
 }
 
 ; что показать в превью: свой прицел или родной из Roblox (перечитывается, только если файл поменялся)
@@ -6000,8 +6242,8 @@ FFImportWin() {
     for c in [ok, no]
         DllCall("uxtheme\SetWindowTheme", "Ptr", c.Hwnd, "Str", "DarkMode_Explorer", "Ptr", 0)
     DllCall("uxtheme\SetWindowTheme", "Ptr", ed.Hwnd, "Str", "DarkMode_CFD", "Ptr", 0)
-    if FFParseAny(A_Clipboard).Length              ; в буфере уже флаги - сразу подставить
-        ed.Value := A_Clipboard
+    try if FFParseAny(clip := A_Clipboard).Length  ; в буфере уже флаги - сразу подставить
+        ed.Value := clip
     ok.OnEvent("Click", (*) => FFImportGo(w, ed, st))
     no.OnEvent("Click", (*) => w.Destroy())
     w.OnEvent("Escape", (*) => w.Destroy())
@@ -6021,7 +6263,9 @@ FFImportGo(w, ed, st) {
 }
 FFPaste() => FFImportWin()
 FFCopy() {
-    A_Clipboard := FFJson()
+    try A_Clipboard := FFJson()
+    catch
+        return FFMsg("Буфер обмена занят — попробуй ещё раз")
     FFMsg("JSON с флагами скопирован — можно кинуть другу")
 }
 FFClear() {
@@ -6045,6 +6289,7 @@ FFSetVia(name) {
     try FFProto()                                  ; ссылки «Играть» на сайте - туда же
     if (FN_ID != "")                               ; выбранный шрифт - в моды нового лаунчера
         try FnApply()
+    try SlSync()                                   ; и курсор
     if (!FileExist(L.json) && FF.Length) {         ; у нового пока нет флагов - переносим текущие
         if FFSave()
             FFMsg("Флаги перенесены в " name " (" FF.Length ")")
@@ -6103,7 +6348,8 @@ FFPlay(rejoin := false, srv := 0) {                ; rejoin - на сервер 
         Sleep 700
     }
     ffRestartT := 0, ffRejoinT := 0, ffRejoinJob := ""
-    if !FFSave()
+    ; каждая правка уже сохранена сразу; переписывать файл Fishstrap / Bloxstrap тут нельзя - флаги могли поменять в нём самом
+    if ((L.name = "pomimakro" || !FileExist(L.json)) && !FFSave())
         return
     uri := pid ? "roblox://experiences/start?placeId=" pid (job != "" ? "&gameInstanceId=" job : "") : ""
     L := FFCur()
@@ -6187,20 +6433,30 @@ FFKey(vk) {
 FFChar(c) {
     global ffBuf
     if (c = 22) {                                  ; Ctrl+V
-        clip := A_Clipboard
+        clip := ""
+        try clip := A_Clipboard
         if (ffEdit != "pid" && SubStr(ffEdit, 1, 4) != "val:" && RegExMatch(clip, "[:=]") && (add := FFParseAny(clip)).Length) {
             FFBlur()                               ; вставили флаги в поле - это импорт
             FFImportArr(add)
             return 0
         }
-        ffBuf .= StrSplit(Trim(clip, " `t`r`n"), "`n", "`r")[1]
+        clip := Trim(clip, " `t`r`n")
+        if (clip = "")                             ; в буфере картинка или пусто
+            return 0
+        if (ffEdit = "pid") {                      ; можно вставить и ссылку на игру целиком
+            if RegExMatch(clip, "i)(?:games/|placeId=)(\d+)", &pm)
+                ffBuf := pm[1]
+            else if RegExMatch(clip, "^\d+$")
+                ffBuf .= clip
+        } else
+            ffBuf .= StrSplit(clip, "`n", "`r")[1]
     } else if (c >= 32 && c != 127) {
         if (ffEdit = "pid" && (c < 48 || c > 57))
             return 0
         ffBuf .= (ffEdit = "pid") ? Chr(c) : FFLatin(Chr(c))   ; русская раскладка -> латиница по клавишам
     } else
         return 0
-    ffBuf := SubStr(ffBuf, 1, 120)
+    ffBuf := SubStr(ffBuf, 1, (ffEdit = "v" || SubStr(ffEdit, 1, 4) = "val:") ? 4000 : 120)   ; значения бывают длинные
     FFLive()
     return 0
 }
@@ -6229,6 +6485,7 @@ FFField(key, x, y, w, h, val, ph, hint) {
     if (s = "" && !ed)
         Txt(ph, x + 10, y, w - 16, h, ARGB(TEXT3), 11)
     else if ed {
+        s := SubStr(s, -200)                       ; больше в поле не влезает, а мерить длинное по букве - тормоза
         tw := TxtW(s "|", 11.5) - TxtW("|", 11.5)
         while (tw > w - 22 && StrLen(s) > 1)       ; длинное - видно конец
             s := SubStr(s, 2), tw := TxtW(s "|", 11.5) - TxtW("|", 11.5)
@@ -6435,7 +6692,7 @@ RjToggle(*) {
     Invalidate()
 }
 
-PlaceNm(p) => (p = FF_BLOX || p = "4442272183" || p = "7449423635") ? "Blox Fruits"
+PlaceNm(p) => (p = FF_BLOX || p = "4442272183" || p = "7449423635" || p = "85211729168715" || p = "79091703265657" || p = "100117331123089") ? "Blox Fruits"
     : (p = FF_PID && p != "") ? "твоя игра" : "игра " p
 
 ; сервера из логов Roblox (%LOCALAPPDATA%\Roblox\logs, их пишет любой лаунчер): {last: сервер или 0, today: [сервера за сегодня,
@@ -6459,16 +6716,27 @@ RbServers(fresh := false) {
             break
         f := StrSplit(ln, "`t"), p := f[3]
         used[p] := 1
-        if !(fc.Has(p) && fc[p].size = f[2]) {      ; новый или выросший лог - перечитать
-            txt := "", js := []
-            try txt := FileRead(p)
+        sz := f[2]
+        try sz := FileGetSize(p)                    ; у открытого игрой лога размер в списке папки старый - новый сервер не замечали
+        if !(fc.Has(p) && fc[p].size = sz) {        ; новый или выросший лог - прочитать, что добавилось
+            old := (fc.Has(p) && fc[p].end <= sz) ? fc[p] : {end: 0, js: []}
+            txt := "", js := old.js, end := old.end, okR := false
+            try {
+                fh := FileOpen(p, "r"), fh.Pos := end
+                bf := Buffer(Max(1, sz - end)), n := fh.RawRead(bf), fh.Close()
+                while (n > 0 && NumGet(bf, n - 1, "UChar") != 10)   ; последняя строка могла записаться не до конца
+                    n--
+                if n
+                    txt := StrGet(bf, n, "CP0"), end += n
+                okR := true
+            }
             pos := 1
             while (pos := RegExMatch(txt, "m)^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)[^\r\n]*! Joining game '([0-9a-fA-F-]{36})' place (\d+)", &m, pos)) {
                 loc := DateAdd(m[1] m[2] m[3] m[4] m[5] m[6], off, "Minutes")
                 js.InsertAt(1, {place: m[8], job: m[7], loc: loc})   ; новые - вперёд
                 pos += m.Len
             }
-            fc[p] := {size: f[2], js: js}
+            fc[p] := {size: okR ? sz : -1, end: end, js: js}
         }
         for j in fc[p].js {
             if (j.loc < cut)                        ; старше суток - не показываем
@@ -6487,7 +6755,7 @@ RbServers(fresh := false) {
     for j in out
         j.t := FormatTime(j.loc, "HH:mm"), j.day := (SubStr(j.loc, 1, 8) = today) ? "" : "вчера"
     if last
-        last.t := ((SubStr(last.loc, 1, 8) = today) ? "" : FormatTime(last.loc, "d MMM") " ") FormatTime(last.loc, "HH:mm")
+        last := last.Clone(), last.t := ((SubStr(last.loc, 1, 8) = today) ? "" : FormatTime(last.loc, "d MMM") " ") FormatTime(last.loc, "HH:mm")
     res := {last: last, today: out}
     return res
 }
@@ -7083,8 +7351,31 @@ ToggleLively() {
 ToggleGAcc() {
     global GACC := !GACC
     try IniWrite GACC ? 1 : 0, INI, "Main", "GameAccent"
+    if GACC                                         ; «всё в цвет макро» - свои цвета падающего и следа сбрасываются
+        SetFxCol("fall", ""), SetFxCol("trail", "")
     Tip(GACC ? "Визуалы в игре — в цвет макро" : "Визуалы в игре — цвета темы")
     Invalidate()
+}
+; свой цвет: which - "fall" (что падает, огоньки, вспышки) или "trail" (след за мышкой); "" - как было
+SetFxCol(which, c, *) {
+    global FX_COL, TR_COL
+    if (which = "trail")
+        TR_COL := c
+    else
+        FX_COL := c
+    try IniWrite c, INI, "Main", (which = "trail") ? "GameTrailCol" : "GameFxCol"
+    Invalidate()
+}
+; ряд цветов под «Что падает» и «След за мышкой»: как было, готовые, свой
+FxColRow(which, x, y, w) {
+    cur := (which = "trail") ? TR_COL : FX_COL, d := 20, st := (w - 36 - d) / (SWATCHES.Length + 1), custom := (cur != "")
+    Swatch(which "c0", x + 18, y, d, GACC ? UiAcc(ACC_USR) : "8A8A94", cur = "", SetFxCol.Bind(which, ""), GACC ? "Как цвет макро" : "Родные цвета")
+    Icon(0xE7A7, x + 18, y, d, d, ARGB(GACC ? ON_ACC : "FFFFFF"), 9)
+    for j, c in SWATCHES {
+        Swatch(which "c" j, x + 18 + j * st, y, d, c, cur = c, SetFxCol.Bind(which, c), (which = "trail") ? "Цвет следа за мышкой" : "Цвет того, что падает (и огоньков, и вспышек)")
+        custom := custom && (cur != c)
+    }
+    Swatch(which "cc", x + 18 + (SWATCHES.Length + 1) * st, y, d, "", custom, () => PickFxCustom(which), "Свой цвет")
 }
 ToggleGBurst() {
     global GBURST := !GBURST
@@ -7097,7 +7388,7 @@ ToggleGBurst() {
 global TRAIL := IniInt("Main", "GameTrail", 0)
 if (TRAIL < 0 || TRAIL > 4)
     TRAIL := 0
-global TRL := {pts: [], x: 0, y: 0, has: false}
+global TRL := {pts: [], x: 0, y: 0, has: false, last: 0}
 SetTrail(v) {
     global TRAIL := v
     TRL.pts := [], TRL.has := false
@@ -7128,24 +7419,20 @@ OvTrailStep(t, cx, cy, ok) {
         }
         return
     }
-    gap := 6.5
-    if (dist < gap)
+    if (dist < 6.5)
         return
-    n := Min(12, Floor(dist / gap))
-    Loop n {
-        f := A_Index / n
-        q := {x: TRL.x + dx * f + Random(-2.0, 2.0), y: TRL.y + dy * f + Random(-2.0, 2.0), t0: t, life: Random(420, 780)
-            , vx: Random(-9.0, 9.0), vy: Random(4.0, 20.0), rot: Random(0.0, 360.0), vr: Random(-200.0, 200.0)}
-        switch TRAIL {
-            case 1: q.r := Random(2.4, 4.6), q.c := ["FFFFFF", "FDE68A", OvCol(OVL_SEA)][Random(1, 3)]
-            case 2: q.r := Random(2.6, 4.2), q.c := ["F9A8D4", "F472B6", "E879F9"][Random(1, 3)]
-            case 3: q.r := Random(2.8, 4.8), q.c := ["FBCFE8", "F9A8D4", "FFE4F1", "F472B6"][Random(1, 4)]
-        }
-        TRL.pts.Push(q)
-    }
-    while (TRL.pts.Length > 110)
-        TRL.pts.RemoveAt(1)
     TRL.x := cx, TRL.y := cy
+    if (t - TRL.last < 160)                         ; не чаще ~6 штук в секунду: густой след слепил (29 дек)
+        return
+    TRL.last := t
+    q := {x: cx + Random(-2.0, 2.0), y: cy + Random(-2.0, 2.0), t0: t, life: Random(420, 780)
+        , vx: Random(-9.0, 9.0), vy: Random(4.0, 20.0), rot: Random(0.0, 360.0), vr: Random(-200.0, 200.0)}
+    switch TRAIL {
+        case 1: q.r := Random(2.4, 4.6), q.c := ["FFFFFF", "FDE68A", OvCol(OVL_SEA)][Random(1, 3)]
+        case 2: q.r := Random(2.6, 4.2), q.c := ["F9A8D4", "F472B6", "E879F9"][Random(1, 3)]
+        case 3: q.r := Random(2.8, 4.8), q.c := ["FBCFE8", "F9A8D4", "FFE4F1", "F472B6"][Random(1, 4)]
+    }
+    TRL.pts.Push(q)
 }
 OvTrailDraw(t) {
     if (TRAIL = 4) {
@@ -7192,61 +7479,10 @@ TrailRibbon(pts, t, hw, col) {
     DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
 }
 
-; ---------- «Прицел» (28 дек, Оформление → Прицел): по центру окна Roblox ----------
-; Свой маленький слой: перерисовывается, только когда поменяли вид или размер окна игры. Мышь проходит насквозь.
-; Main/Xhair: 0 нет, 1 точка, 2 крестик, 3 круг, 4 сердечко, 5 помидорка; XhairSize 1..3; XhairCol: "" - цвет макро
-global XH := IniInt("Main", "Xhair", 0), XH_SIZE := IniInt("Main", "XhairSize", 2), XH_COL := IniRead(INI, "Main", "XhairCol", "")
-XH := (XH >= 0 && XH <= 6) ? XH : 0
-if (XH = 6 && !FileExist(XhFile()))                 ; 6 - своя картинка (обработанная копия - shiftlock\xhair.png)
-    XH := 0
-XhFile() => SlDir() "\xhair.png"
-; «+ Добавить»: своя картинка уже есть - включить её; ещё клик (или её нет) - выбрать файл
-XhAdd() {
-    if (XH != 6 && FileExist(XhFile()))
-        return SetXh(6)
-    FFBlur()
-    p := FileSelect(1, , "Выбери картинку для прицела"
-        , "Картинки (*.png; *.jpg; *.jpeg; *.jfif; *.webp; *.gif; *.bmp; *.ico; *.avif; *.heic)")
-    if (p = "")
-        return
-    if ((e := SlBuild(p, XhFile(), 256, true)) != "")
-        return SlMsg("Прицел не поставился: " e)
-    SetXh(6)
-    SlMsg("Свой прицел поставлен")
-}
-XhStamp() => FileExist(XhFile()) ? FileGetTime(XhFile()) FileGetSize(XhFile()) : ""
-XhImg() {                                           ; перечитывается, только если файл поменялся
-    static im := 0, key := ""
-    if ((k := XhStamp()) != key) {
-        if im
-            DllCall("gdiplus\GdipDisposeImage", "Ptr", im)
-        im := (k != "") ? LoadImg(XhFile()) : 0, key := k
-    }
-    return im
-}
-XH_SIZE := (XH_SIZE >= 1 && XH_SIZE <= 3) ? XH_SIZE : 2
-XH_COL := RegExMatch(XH_COL, "i)^[0-9A-F]{6}$") ? XH_COL : ""
+; ---------- готовые курсоры шифтлока (Оформление → Курсор) ----------
+; Был ещё «Прицел» - отдельный слой поверх игры с теми же фигурами; 28 дек убран: выглядел вторым курсором и только путал.
 global XH_COLS := ["FFFFFF", "22C55E", "22D3EE", "3B82F6", "A855F7", "F472B6", "EF4444", "FACC15"]
-global XHW := {dc: 0, bm: 0, old: 0, bmp: 0, g: 0, d: 0, sig: "", px: 0, py: 0, shown: false}, xhG := 0
-SetXh(v) {
-    global XH := v
-    try IniWrite v, INI, "Main", "Xhair"
-    SetTimer XhTick, -1
-    Invalidate()
-}
-SetXhSize(j) {
-    global XH_SIZE := j
-    try IniWrite j, INI, "Main", "XhairSize"
-    SetTimer XhTick, -1
-    Invalidate()
-}
-SetXhCol(c, *) {
-    global XH_COL := c
-    try IniWrite c, INI, "Main", "XhairCol"
-    SetTimer XhTick, -1
-    Invalidate()
-}
-; прицел с центром cx, cy и радиусом r в текущий DG (и в игре, и превью на панели)
+; фигура с центром cx, cy и радиусом r в текущий DG
 XhPaint(cx, cy, r, kind, c) {
     dark := ARGB("000000", 170), col := ARGB(c), o := Max(0.8, r * 0.1)
     switch kind {
@@ -7277,82 +7513,7 @@ XhPaint(cx, cy, r, kind, c) {
             for ex in [-0.38, 0.38]
                 Ellipse(cx + r * ex - r * 0.11, cy - r * 0.2, r * 0.22, r * 0.32, ARGB("280410"))
             FillPoly([[cx - r * 0.26, cy + r * 0.2], [cx + r * 0.26, cy + r * 0.2], [cx + r * 0.16, cy + r * 0.44], [cx, cy + r * 0.52], [cx - r * 0.16, cy + r * 0.44]], ARGB("280410"))
-        case 6:
-            if (im := XhImg()) {
-                DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", DG, "Int", 7)
-                DrawImg(im, cx - r * 1.25, cy - r * 1.25, r * 2.5, r * 2.5)
-            }
     }
-}
-XhMake(d) {
-    XhFree()
-    bi := Buffer(40, 0), bits := 0, bmp := 0, gg := 0
-    NumPut("UInt", 40, "Int", d, "Int", -d, "UShort", 1, "UShort", 32, bi)
-    XHW.dc := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
-    XHW.bm := DllCall("CreateDIBSection", "Ptr", XHW.dc, "Ptr", bi, "UInt", 0, "Ptr*", &bits, "Ptr", 0, "UInt", 0, "Ptr")
-    XHW.old := DllCall("SelectObject", "Ptr", XHW.dc, "Ptr", XHW.bm, "Ptr")
-    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", d, "Int", d, "Int", d * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &bmp)
-    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &gg)
-    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gg, "Int", 4)
-    DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", gg, "Int", 4)
-    XHW.bmp := bmp, XHW.g := gg, XHW.d := d
-}
-XhFree() {
-    if !XHW.dc
-        return
-    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", XHW.g)
-    DllCall("gdiplus\GdipDisposeImage", "Ptr", XHW.bmp)
-    DllCall("SelectObject", "Ptr", XHW.dc, "Ptr", XHW.old)
-    DllCall("DeleteObject", "Ptr", XHW.bm)
-    DllCall("DeleteDC", "Ptr", XHW.dc)
-    XHW.dc := 0, XHW.d := 0, XHW.sig := ""
-}
-XhHide() {
-    if (xhG && XHW.shown)
-        xhG.Hide()
-    XHW.shown := false
-}
-XhTick() {
-    global DG, xhG
-    Critical                                        ; как в OvTick: кадр панели посреди рисования подменил бы DG
-    if !XH {
-        XhHide(), XhFree()
-        return                                      ; таймер встаёт - включат в «Оформлении»
-    }
-    hw := 0, x := y := w := h := 0
-    try hw := WinActive("ahk_exe " RB_EXE)          ; только поверх Roblox
-    if (hw && !DllCall("user32\IsIconic", "Ptr", hw))
-        try WinGetClientPos(&x, &y, &w, &h, "ahk_id " hw)
-    if (w < 200 || h < 150) {
-        XhHide()
-        SetTimer XhTick, 200
-        return
-    }
-    r := h / 1080 * [8, 12, 18][XH_SIZE], c := (XH_COL != "") ? XH_COL : ACC_USR
-    d := 2 * Ceil(r * 1.35 + 2), sig := XH "|" Round(r, 2) "|" c (XH = 6 ? "|" XhStamp() : "")
-    px := Round(x + w / 2 - d / 2), py := Round(y + h / 2 - d / 2)
-    if !xhG
-        xhG := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08080020 -DPIScale")   ; layered, не активируется, мышь насквозь
-    if (XHW.d != d || !XHW.dc)
-        XhMake(d)
-    if (sig != XHW.sig || px != XHW.px || py != XHW.py || !XHW.shown) {
-        if (sig != XHW.sig) {
-            sv := DG, DG := XHW.g
-            DllCall("gdiplus\GdipGraphicsClear", "Ptr", XHW.g, "UInt", 0)
-            XhPaint(d / 2, d / 2, r, XH, c)
-            DG := sv
-        }
-        if !XHW.shown {                             ; сначала показать: первый Show сам двигает и сжимает окно, картинка - после
-            xhG.Show("NA x" px " y" py " w" d " h" d)
-            XHW.shown := true
-        }
-        pt := Buffer(8), sz := Buffer(8), src := Buffer(8, 0), bl := Buffer(4)
-        NumPut("Int", px, "Int", py, pt), NumPut("Int", d, "Int", d, sz)
-        NumPut("UChar", 0, "UChar", 0, "UChar", 255, "UChar", 1, bl)
-        DllCall("UpdateLayeredWindow", "Ptr", xhG.Hwnd, "Ptr", 0, "Ptr", pt, "Ptr", sz, "Ptr", XHW.dc, "Ptr", src, "UInt", 0, "Ptr", bl, "UInt", 2)
-        XHW.sig := sig, XHW.px := px, XHW.py := py
-    }
-    SetTimer XhTick, 100
 }
 
 OvK() => A_ScreenDPI / 96 * 1.7                ; единица частиц на экране игры (крупнее, чем на панели)
@@ -7472,7 +7633,7 @@ OvTick() {
         OvTrailStep(t, cx / k, cy / k, cx >= 0 && cy >= 0 && cx < w && cy < h)
     }
     sv := DG
-    OVTINT := GACC                                  ; частицы, огоньки, вспышки - в цвет макро (фигурка - своими цветами)
+    OVTINT := FxTint(FX_COL)                        ; частицы, огоньки, вспышки - в цвет макро (фигурка - своими цветами)
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", OV.g, "UInt", 0)
     DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
     DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", OV.g, "Float", k, "Float", k, "Int", 0)
@@ -7486,7 +7647,7 @@ OvTick() {
             OvMascot(t, w, h)
         if GCAT
             OvCat(t, w, h)
-        OVTINT := GACC
+        OVTINT := FxTint(FX_COL)
         DllCall("gdiplus\GdipResetWorldTransform", "Ptr", OV.g)
         DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", OV.g, "Float", k, "Float", k, "Int", 0)
     }
@@ -7503,7 +7664,7 @@ OvTick() {
         DrawBursts(OV.bursts)
     }
     if (TRAIL && TRL.pts.Length) {
-        DG := OV.g
+        DG := OV.g, OVTINT := FxTint(TR_COL)
         OvTrailDraw(t)
     }
     DG := sv, OVTINT := false
@@ -7839,7 +8000,7 @@ CatPoll(t) {
     c.ml := l, c.mr := r
     kh := false
     for sc, tm in c.held
-        if (t - tm < 700) {                             ; держит клавишу (давно без автоповтора - отпустили, мы не заметили)
+        if (t - tm < 700 || (IsInteger(sc) && KeyPhys(Format("sc{:03X}", sc)))) {                             ; держит клавишу (давно без автоповтора - отпустили, мы не заметили)
             kh := true
             break
         }
@@ -8165,7 +8326,7 @@ KvTick() {
         KV.sig := sig, KV.px := px, KV.py := py
         if !KV.shown {
             kvG.Show("NA")
-            KV.shown := true
+            KV.shown := true, KV.px := ""           ; первый показ ставит окно по центру - следующий тик вернёт на место
         }
     }
     SetTimer KvTick, 10                             ; ~64 раза в секунду (таймер шагает по 15,6 мс)
@@ -8911,6 +9072,7 @@ OnMessage(0x200, UiMove)      ; WM_MOUSEMOVE
 OnMessage(0x201, UiDown)      ; WM_LBUTTONDOWN
 OnMessage(0x203, UiDown)      ; WM_LBUTTONDBLCLK - быстрый второй клик тоже клик
 OnMessage(0x202, UiUp)        ; WM_LBUTTONUP
+OnMessage(0x204, UiRDown)     ; WM_RBUTTONDOWN
 OnMessage(0x205, UiRUp)       ; WM_RBUTTONUP
 OnMessage(0x20A, UiWheel)     ; WM_MOUSEWHEEL
 OnMessage(0x2A3, UiLeave)     ; WM_MOUSELEAVE
@@ -9114,12 +9276,22 @@ UiUp(wParam, lParam, msg, hwnd) {
     return 0
 }
 
-UiRUp(wParam, lParam, msg, hwnd) {
+global rPressId := ""
+UiRDown(wParam, lParam, msg, hwnd) {
+    global rPressId
     if (!uiReady || hwnd != g.Hwnd)
         return
     MsgXY(lParam, &ux, &uy)
-    ht := HitAt(ux, uy)
-    if (ht && ht.rfn)
+    ht := HitAt(ux, uy), rPressId := ht ? ht.id : ""
+    return 0
+}
+UiRUp(wParam, lParam, msg, hwnd) {
+    global rPressId
+    if (!uiReady || hwnd != g.Hwnd)
+        return
+    MsgXY(lParam, &ux, &uy)
+    ht := HitAt(ux, uy), id := rPressId, rPressId := ""
+    if (ht && ht.rfn && ht.id = id)                ; нажали и отпустили на той же кнопке (автоклик мог нажать в игре, а отпустить тут)
         SetTimer ht.rfn, -1
     return 0
 }
@@ -9133,6 +9305,8 @@ UiWheel(wParam, lParam, msg, hwnd) {
             SetScale(Round(SCALE / 5) * 5 + (delta > 0 ? 5 : -5))
         return 0
     }
+    if (MODAL != "" || searchOpen)                 ; под окошком и списком поиска вкладку не крутить
+        return 0
     scrollTo[curTab] := Max(0, Min(scrollTo[curTab] - delta / 120 * 64, Max(0, contentH - ViewH())))
     Invalidate()
     return 0
@@ -9159,6 +9333,7 @@ UiMoved(wParam, lParam, msg, hwnd) {
 ; ---------- действия панели ----------
 SetTab(i, *) {
     global curTab := i, FF_LOADED
+    CancelCapture()
     FFBlur()
     if (i = 4 || i = 7)                           ; флаги / лаунчер могли поменять в Fishstrap - перечитать
         FF_LOADED := false
@@ -9178,7 +9353,7 @@ TogglePin(*) {
 ; Окно растягивается на весь монитор, где стоит панель; панель увеличивается и встаёт по центру,
 ; фон и всё, что падает, - на весь экран. Не запоминается: при следующем запуске - обычное окно.
 ToggleFull(*) {
-    global FULL, preFull, ulwPt, needSurface, partsSea, gripY
+    global FULL, preFull, ulwPt, needSurface, partsSea, gripY, sizeStale
     if !uiReady
         return
     if !PanelShown()
@@ -9187,9 +9362,10 @@ ToggleFull(*) {
         gripY := ""
         DllCall("ReleaseCapture")
     }
+    needSurface := true, sizeStale := true         ; раньше размеров: см. Compose
     if !FULL {
-        WinGetPos(&wx, &wy, , , g.Hwnd)
-        preFull := [wx, wy]
+        WinGetPos(&wx, &wy, &ww, &wh, g.Hwnd)
+        preFull := [wx, wy, ww, wh]
         FULL := true
         ComputeSize()                              ; узнать монитор и его угол (окно ещё на старом месте)
         ulwPt := [FS_X, FS_Y]
@@ -9198,7 +9374,7 @@ ToggleFull(*) {
         ComputeSize()                              ; размеры обычного окна - для частиц (Frame пересоздаст их раньше холста)
         ulwPt := IsObject(preFull) ? preFull : [FS_X + 40, FS_Y + 40]
     }
-    needSurface := true, partsSea := -1            ; холст другого размера, частицы - заново по новому холсту
+    needSurface := true, sizeStale := true, partsSea := -1   ; холст другого размера, частицы - заново по новому холсту
     Invalidate()
     if FULL {
         try WinActivate g                          ; чтобы сразу работали Esc / F11
@@ -9247,6 +9423,7 @@ SetAccent(c, *) {
     } else {
         try IniWrite c, INI, "Main", "Accent"
     }
+    SetTimer SlAccent, -300
     Invalidate()
 }
 
@@ -9256,10 +9433,19 @@ CR2RGB(cr) => Format("{:02X}{:02X}{:02X}", cr & 0xFF, (cr >> 8) & 0xFF, (cr >> 1
 
 ; свой цвет - своё тёмное окошко поверх панели (с v79; раньше - белое окно выбора цвета Windows):
 ; квадрат (насыщенность / яркость), полоска оттенка, готовые цвета, было/стало, цвет из буфера
-global CP := {h: 0, s: 0, v: 0, old: "", drag: ""}
+global CP := {h: 0, s: 0, v: 0, old: "", drag: "", to: ""}   ; to: "" - цвет макро, "fall" / "trail" - цвет в игре
 PickAccentCustom() {
     CPLoad(ACC_USR)
-    CP.old := ACC_USR, CP.drag := ""
+    CP.old := ACC_USR, CP.drag := "", CP.to := ""
+    CancelCapture()
+    ShowModal("color")
+}
+PickFxCustom(which) {
+    c := (which = "trail") ? TR_COL : FX_COL
+    if (c = "")
+        c := GACC ? ACC_USR : OvCol(OVL_SEA)
+    CPLoad(c)
+    CP.old := c, CP.drag := "", CP.to := which
     CancelCapture()
     ShowModal("color")
 }
@@ -9275,10 +9461,12 @@ CPSet(c, *) {
 CPDone() {
     c := CPCol()
     CloseModal()
-    SetAccent(c)
+    (CP.to = "") ? SetAccent(c) : SetFxCol(CP.to, c)
 }
 CPPaste() {
-    if RegExMatch(A_Clipboard, "#?\b([0-9A-Fa-f]{6})\b", &m)
+    clip := ""
+    try clip := A_Clipboard
+    if RegExMatch(clip, "#?\b([0-9A-Fa-f]{6})\b", &m)
         CPSet(StrUpper(m[1]))
     else
         Tip("В буфере нет цвета вида #8B5CF6")
@@ -9335,7 +9523,7 @@ DrawColorModal() {
     Ellipse(x + 16, y + 16, 44, 44, ARGB(c, 50))                       ; шапка: кружок с новым цветом
     Ellipse(x + 21, y + 21, 34, 34, [ARGB(MixColor(c, "FFFFFF", 0.2)), ARGB(c), 2])
     Txt("Свой цвет", x + 68, y + 16, w - 84, 26, [ARGB("FFFFFF"), ARGB(cl), 0], 16, 1)
-    Txt("кнопки, подсветка и рамка панели", x + 68, y + 40, w - 84, 18, ARGB(TEXT3), 11)
+    Txt((CP.to = "trail") ? "след за мышкой в игре" : (CP.to = "fall") ? "то, что падает в игре" : "кнопки, подсветка и рамка панели", x + 68, y + 40, w - 84, 18, ARGB(TEXT3), 11)
     ; квадрат: слева бледнее, справа ярче, книзу темнее
     sx := x + 16, sy := y + 72, sw := w - 32, sh := 140
     Box(sx, sy, sw, sh, 10, [ARGB("FFFFFF"), ARGB(hc), 0])
@@ -9393,6 +9581,7 @@ ChooseColorDlg(init) {
 
 PickBg() {
     global needBg
+    WorkStop()
     CancelCapture()          ; иначе в окне выбора файла не печатается (назначение клавиши глотает все нажатия)
     g.Opt("+OwnDialogs")
     f := FileSelect(1, , "Картинка для фона панели", "Картинки (*.png; *.jpg; *.jpeg; *.bmp; *.gif)")
@@ -9426,13 +9615,14 @@ ResetLook() {
         try IniDelete INI, "Main", key
     Loop Files A_ScriptDir "\custom-bg.*"
         try FileDelete A_LoopFileFullPath
+    SetTimer SlAccent, -300
     Invalidate()
 }
 
 ; общий выключатель: клавиша (F4) или большая кнопка вверху
 MasterDown(*) {
     ; зажатая клавиша повторяет нажатия - иначе макрос мигал бы вкл/выкл, пока держишь
-    if (A_ThisHotkey = A_PriorHotkey && A_TimeSincePriorHotkey < 350)
+    if KeyRepeat("mt")
         return
     ToggleMaster()
 }
@@ -9531,7 +9721,7 @@ FixConflicts() {
 }
 
 RenameProfile(i) {
-    CancelCapture()
+    CancelCapture(), WorkStop()
     g.Opt("+OwnDialogs")
     r := InputBox("Название профиля (например, фрукт), до 14 букв:", "PomiTrap", "w320 h130", PROF_NAMES[i])
     if (r.Result != "OK")
@@ -9573,6 +9763,7 @@ ImportBinds() {
             data[SubStr(ln, 1, p - 1)] := SubStr(ln, p + 1)
     if !data.Has("m1h")
         return Tip("Код битый — попроси скинуть ещё раз", "warn")
+    WorkStop()
     g.Opt("+OwnDialogs")
     if (MsgBox("Заменить бинды профиля «" PROF_NAMES[PROF] "» на те, что в коде?", "PomiTrap", "YesNo Icon? 0x40000") != "Yes")
         return
@@ -9717,9 +9908,7 @@ ToggleToasts() {
 
 ; клавиша смены профиля: зажатая клавиша повторяется - меняем только после паузы между нажатиями
 ProfDown(*) {
-    static last := 0
-    gap := A_TickCount - last, last := A_TickCount
-    if (gap > 300)
+    if !KeyRepeat("pt")
         SetProfile(Mod(PROF, 3) + 1)
 }
 
@@ -9950,11 +10139,12 @@ ResetBinds(*) {
 StartCapture(slot) {
     global capturing, ih
     CancelCapture()
+    WorkStop()            ; пока назначаем, хоткеи молчат - идущий спам было бы не выключить
     ReleaseHolds()        ; на паузе отпускание кнопок не ловится - иначе "держать" залипнет
     capturing := slot
     Suspend true          ; пока назначаем - макросы не срабатывают
     RefreshSettings()
-    ih := InputHook("T10")                 ; 10 с не нажал - отмена
+    ih := InputHook("T10 I")               ; 10 с не нажал - отмена
     ih.KeyOpt("{All}", "NS")               ; клавиша не уходит в игру/окно
     ih.OnKeyDown := CapKey
     ih.OnEnd := CapEnd
@@ -10068,6 +10258,7 @@ CheckUpdate(manual := false) {
         updReq.Send()
     } catch {
         updReq := 0
+        global updAuto := false
         UpdNoNet()
         if manual
             UpdBanner("Обновления", "Нет связи с сервером обновлений", "Ок")
@@ -10104,6 +10295,8 @@ UpdPoll() {
         try updReq.Abort()
     }
     updReq := 0
+    if (VidSaving() && !updManual && !updAuto)     ; сохраняется ролик - не мешать, следующая проверка через 5 минут
+        return
     info := (st = 200) ? ParseManifest(txt) : 0
     if (info && LIC = "key" && LIC_ID != "" && InStr("," info.revoked ",", "," LIC_ID ","))
         return KeyRevoked()
@@ -10341,11 +10534,13 @@ TrialTick() {
     if (left > 0)
         return
     SetTimer TrialTick, 0
-    StopSpam(), StopClick(), StopCombos()
+    StopSpam(), StopClick(), StopCombos(), RecHalt()
     global TRIAL_EXPIRED := true                  ; Unsuspend (напр. после назначения клавиши) не включит бинды
     Suspend true                                  ; пока ключа нет - бинды молчат
     Critical "Off"                                ; окно ключа должно отвечать на клики
     AskKey("expired")                             ; закрыл - выход, ввёл ключ - работаем дальше
+    if TRIAL                                      ; окно закрылось, а ключа нет
+        ExitApp
     TRIAL_EXPIRED := false
     Unsuspend()
     ReleaseHolds()
@@ -10353,6 +10548,9 @@ TrialTick() {
     Tip("Ключ принят — спасибо!", "on")
 }
 EnterKey() {                                       ; «Ввести ключ» посреди пробы
+    if TRIAL_EXPIRED                              ; окно ключа уже открыто - второе закрыло бы его и включило бинды без ключа
+        return
+    WorkStop()
     AskKey("upgrade")
     if !TRIAL {
         SetTimer TrialTick, 0
@@ -10393,7 +10591,7 @@ SetOutdated() {
     if OUTDATED
         return
     OUTDATED := true
-    StopSpam(), StopClick(), StopCombos()
+    StopSpam(), StopClick(), StopCombos(), RecHalt()
     Suspend true                                  ; все бинды молчат
     ShowModal("update", false)
     if (uiReady && !PanelShown()) {               ; панель - на экран, но фокус у игры не забираем
@@ -10412,7 +10610,7 @@ SetKeyOff(on) {
     KEY_OFF := on
     if on {
         try RegWrite LIC_ID, "REG_SZ", "HKCU\Software\pomimakro", "KeyOff"
-        StopSpam(), StopClick(), StopCombos()
+        StopSpam(), StopClick(), StopCombos(), RecHalt()
         Suspend true
         if !OUTDATED
             ShowModal("keyoff", false)
@@ -10453,6 +10651,7 @@ UpdateNow(*) {
 ; ---------- «Что нового» и знакомство (окно поверх панели) ----------
 global MODAL := "", MODAL_PG := 1
 global CHANGELOG := [
+    [90, "Свой цвет у того, что падает в игре, и у следа за мышкой — ряды с цветами в «Оформление → В игре». След за мышкой стал реже и не слепит. Исправлено много мелких ошибок. Камера в видео: на «Мониторе» под «Начать запись» — кнопка «Камера». Откроется окошко, где видно тебя; выбираешь угол и размер, жмёшь «Начать запись» — и экран с камерой пишутся сразу одним роликом. Камера горит, только пока открыто окошко или идёт такая запись. «Монтаж» — тут же рядом. Второй «Прицел» убран — теперь один «Курсор» в «Оформлении»: точка, крестик, круг, сердце, томат или своя картинка вместо курсора шифтлока, а кнопка под ним сразу перезаходит на твой сервер, чтобы он появился"],
     [89, "Запись экрана прямо в PomiTrap: на «Мониторе» видно твой экран, снизу кнопка «Начать запись» (или F9). Снимает Roblox или весь экран, обычное видео или сразу для TikTok 9:16, со звуком игры и, если включишь, с микрофоном. Готовые ролики — тут же, в «Мои видео»; ножницы рядом с роликом — обрезать и оставить только нужный кусок. «Монтаж» — собрать ролик из нескольких: разрезать, переставить, добавить текст и музыку, сделать обычным или 9:16. «Клавиши» — твоя клава и мышка прямо в видео. Новый тёмный вид: чистый чёрный фон без мути, выбранное сразу видно, сердечки летят позади карточек, меньше лишних подписей. Поиск — лупой в шапке (или Ctrl+F), в «Неделе» только дни, когда играл. На весь экран (F11) панель теперь широкая: три колонки, почти всё видно сразу. След за мышкой в Roblox: искры, сердечки, лепестки или светящаяся лента — «Оформление → В игре». Свой прицел по центру экрана: точка, крестик, круг, сердечко, помидорка или своя картинка («Добавить»), три размера и цвет на выбор — «Оформление → Прицел». У шифтлока теперь такой же выбор: готовый прицел любого цвета или своя картинка. Размер шифтлока теперь можно настроить точно: ползунок в «Оформление → Шифтлок» от 16 до 128 пикселей (тяни мышкой), кнопки − и + меняют по 2 пикселя. Засечка на ползунке — размер родного прицела. Превью меняется сразу, в игре — после перезапуска Roblox"],
     [88, "Анти-АФК теперь правда спасает от кика: раньше он ждал, пока весь компьютер простоит 15 минут, и если ты сидел в другом окне (Discord, YouTube), не прыгал — а Roblox кикал. Теперь считаются только нажатия в самом Roblox: 15 мин там ничего не жмёшь — на миг откроет Roblox, прыгнет и вернёт твоё окно (дождётся, пока ты 3 с ничего не печатаешь). Работает и при «Трап выключен», и если перед уходом открывал чат. Вернулся котик за клавой — теперь отдельно: «Оформление → В игре → Котик за клавой». Жмёшь клавишу — хлопает лапой по клаве, кликаешь — по мышке; наряд выбираешь там же: тянки, зима, весна, лето или осень. Можно вместе с фигуркой — встанет рядом. И новое — свой шифтлок: скачай любую картинку из гугла и перетащи её на окно PomiTrap (или «Оформление → Шифтлок → Выбрать картинку») — она станет прицелом шифтлока. Белый фон убирается сам, размер — от мелкого до огромного, «Как было» возвращает родной. В игре — после перезапуска Roblox"],
     [87, "На «Главной» — «Клава и мышь на экране»: поверх Roblox видно, какие клавиши и кнопки мыши ты жмёшь, как в роликах из TikTok. Стрелочка справа — двигать её по мини-экрану и менять размер. Котика в игре убрали — вернулись прежние фигурки по временам года. Визуалы в игре теперь в цвет макро: снег, лепестки, листья, искорки, огоньки по краю, звёзды и вспышки при комбо — оттенками цвета, который выбран в «Цвет». Если хочется прежних цветов темы — «Оформление → В игре → В цвет макро» выключить"],
@@ -10531,8 +10730,15 @@ global CHANGELOG := [
     [10, "Названия профилей, «Поделиться биндами», статистика за всё время"],
     [8, "Профили биндов 1/2/3, режим «Только в Roblox», звуки"]]
 
+VidSaving() => (MODAL = "trim" && TRM.save) || (MODAL = "mont" && MTG.save)
+RecHalt() {                                        ; бинды встают - запись остановить и сохранить: кнопку и F9 уже не нажать
+    if (RECD.on || RECD.wait)
+        RecStop()
+}
 ShowModal(m, show := true) {
     global MODAL, MODAL_PG
+    if (VidSaving() && m != "update" && m != "keyoff")
+        return Tip("Сначала дождись, пока сохранится видео", "warn")
     if (OUTDATED && m != "update")                ; пока не обновился - только окошко обновления
         m := "update"
     else if (KEY_OFF && !OUTDATED)                ; доступ отключён - только окошко про это
@@ -10571,7 +10777,11 @@ WelcomePages() => [
 ; Второй запуск PomiRec.exe в режиме edit: отдаёт кадры, играет со звуком и сохраняет кусок новым файлом (исходный цел).
 global TRM := {map: 0, p: 0, hp: 0, n: 0, path: "", ready: false, err: "", dur: 0, a: 0, b: 0, pos: 0, play: false
     , drag: "", bx: 0, bw: 1, pw: 640, ph: 360, prev: 0, pct: 0, save: false, t0: 0, strip: 0}
-TrGet(i) => NumGet(TRM.p, i * 4, "Int")
+; память просмотра отдаём через секунду: кадр панели мог как раз её рисовать
+FreeView(p, map) {
+    SetTimer () => (DllCall("UnmapViewOfFile", "Ptr", p), DllCall("CloseHandle", "Ptr", map)), -1000
+}
+TrGet(i) => TRM.p ? NumGet(TRM.p, i * 4, "Int") : 0
 TrSet(i, v) => NumPut("Int", v, TRM.p, i * 4)
 TrT(ms) => RecTime(Integer(ms)) "," Mod(Integer(ms) // 100, 10)
 
@@ -10603,7 +10813,7 @@ TrStop() {
     if !T.p
         return
     TrSet(1, 1)
-    DllCall("UnmapViewOfFile", "Ptr", T.p), DllCall("CloseHandle", "Ptr", T.map)
+    FreeView(T.p, T.map)
     if T.hp
         DllCall("CloseHandle", "Ptr", T.hp)
     T.p := 0, T.map := 0, T.hp := 0, T.drag := ""
@@ -10615,11 +10825,15 @@ TrTick() {
     TrSet(0, TrGet(0) + 1), TrSet(6, T.pw), TrSet(7, T.ph)
     st := TrGet(16)
     if (T.err = "" && (st = 4 || (T.hp && DllCall("WaitForSingleObject", "Ptr", T.hp, "UInt", 0) != 258)))
-        T.err := "Не вышло: " StrGet(T.p + 128, 200), T.save := false, T.play := false, Invalidate()
+        T.err := "Не вышло: " StrGet(T.p + 2700, 200), T.save := false, T.play := false, Invalidate()
     if (T.err != "")
         return
     if (TrGet(47) != T.strip)
         T.strip := TrGet(47), Invalidate()
+    if (!T.ready && st = 1 && TrGet(18) < 1) {     ; пустой ролик - делить не на что
+        T.err := "Видео пустое — обрезать нечего"
+        return Invalidate()
+    }
     if (!T.ready && st = 1)
         T.ready := true, T.dur := TrGet(18), T.a := 0, T.b := T.dur, TrSet(44, 0), TrSet(45, T.b), Invalidate()
     if !T.ready
@@ -10692,6 +10906,8 @@ TrDrop() {
 }
 TrBmp(off, w, h) {                                 ; картинка прямо из общей памяти
     bm := 0
+    if !TRM.p
+        return 0
     DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", w, "Int", h, "Int", w * 4, "Int", 0x22009, "Ptr", TRM.p + off, "Ptr*", &bm)
     return bm
 }
@@ -10766,7 +10982,7 @@ DrawTrim() {
 global MTG := {map: 0, p: 0, hp: 0, n: 0, clips: [], texts: [], music: 0, fmt: 0, sel: "", si: 0, pos: 0, play: false, ready: false, err: ""
     , drag: "", d0: 0, was: "", undo: [], dirty: false, prev: 0, pct: 0, save: false, pw: 640, ph: 360
     , bx: 0, bw: 1, by: 0, loaded: false, px: 0}
-MtGet(i) => NumGet(MTG.p, i * 4, "Int")
+MtGet(i) => MTG.p ? NumGet(MTG.p, i * 4, "Int") : 0
 MtSet(i, v) => NumPut("Int", v, MTG.p, i * 4)
 MtDir() => A_ScriptDir "\montage"
 MtLen() {
@@ -10811,6 +11027,9 @@ MtOpen() {
         M.loaded := true
         try MtParse(FileRead(MtDir() "\draft.txt", "UTF-8"))
     }
+    n := M.clips.Length, MtParse(MtSer())          ; ролик из черновика могли удалить - без него
+    if (M.clips.Length < n)
+        Tip("Часть видео из монтажа удалена — открыл без них", "warn")
     if (!FULL && UI_H < 680)                       ; в низкое окно редактор не влезет
         ToggleFull()
     M.sel := "", M.si := 0, M.err := "", M.save := false, M.play := false, M.drag := "", M.undo := []
@@ -10843,7 +11062,7 @@ MtFree() {
     if !M.p
         return
     MtSet(1, 1)
-    DllCall("UnmapViewOfFile", "Ptr", M.p), DllCall("CloseHandle", "Ptr", M.map)
+    FreeView(M.p, M.map)
     if M.hp
         DllCall("CloseHandle", "Ptr", M.hp)
     M.p := 0, M.map := 0, M.hp := 0
@@ -10885,13 +11104,13 @@ MtTick() {
         else
             try MtWrite()
         M.dirty := false, M.play := false, M.ready := false
-        MtSet(43, 0), MtSet(40, Integer(M.pos)), MtSet(50, MtGet(50) + 1), Invalidate()
+        MtSet(16, 0), MtSet(43, 0), MtSet(40, Integer(M.pos)), MtSet(50, MtGet(50) + 1), Invalidate()
     }
     if !M.p
         return
     MtSet(0, MtGet(0) + 1), MtSet(6, M.pw), MtSet(7, M.ph)
     if (M.err = "" && (MtGet(16) = 4 || !MtAlive())) {
-        M.err := "Не вышло: " StrGet(M.p + 128, 200), M.play := false, M.save := false
+        M.err := "Не вышло: " StrGet(M.p + 2700, 200), M.play := false, M.save := false
         return Invalidate()
     }
     if (M.err != "")
@@ -10927,6 +11146,8 @@ MtPlay() {
     M := MTG
     if (!M.ready || M.save || M.err != "" || !M.clips.Length || M.dirty)
         return
+    if (!M.play && M.pos >= MtLen() - 100)         ; стоим в конце - играть сначала
+        MtSeek(0)
     M.play := !M.play
     MtSet(43, M.play ? 1 : 0), Invalidate()
 }
@@ -10960,6 +11181,7 @@ MtAdd() {
     if MTG.save
         return
     g.Opt("+OwnDialogs")
+    WorkStop()
     fs := FileSelect("M1", RecDir(), "Какие видео добавить (можно несколько)", "Видео (*.mp4; *.mov; *.mkv; *.avi; *.wmv; *.m4v)")
     if fs.Length
         MtAddFiles(fs)
@@ -10967,7 +11189,7 @@ MtAdd() {
 MtAddFiles(fs) {
     M := MTG, was := MtSer(), bad := 0, at := (M.sel = "clip") ? M.si : M.clips.Length
     for f in fs {
-        if !RECD.info.Has(f)
+        if (!RECD.info.Has(f) || RECD.info[f].dur < 200)   ; только что записан - длина могла ещё не прочитаться
             RECD.info[f] := RecInfo(f)
         d := RECD.info[f].dur
         if (d < 200) {
@@ -11026,6 +11248,7 @@ MtShift(d) {
 }
 MtAsk(def) {                                       ; смайлики этот шрифт рисует квадратиком - убираем
     g.Opt("+OwnDialogs")
+    WorkStop()
     r := InputBox("Надпись в ролике:", "PomiTrap", "w360 h130", def)
     return (r.Result = "OK") ? Trim(SubStr(RegExReplace(r.Value, "[\r\n]+|[^\x{0000}-\x{FFFF}]|[\x{2600}-\x{27BF}\x{FE0F}\x{200D}]", " "), 1, 120)) : ""
 }
@@ -11051,6 +11274,7 @@ MtAddMusic() {
     if (M.save || !M.clips.Length)
         return M.save ? 0 : Tip("Сначала добавь видео", "warn")
     g.Opt("+OwnDialogs")
+    WorkStop()
     f := FileSelect(1, , "Музыка для ролика", "Музыка (*.mp3; *.m4a; *.wav; *.aac; *.wma; *.flac)")
     if (f != "")
         was := MtSer(), M.music := {path: f, vol: 50}, M.sel := "music", MtCommit(was)
@@ -11083,6 +11307,8 @@ MtSave() {
     MtSet(43, 0), MtSet(46, MtGet(46) + 1), Invalidate()
 }
 MtKey(vk) {
+    if (MTG.drag != "" || (MTG.save && vk != 0x7A))   ; тянут мышкой или сохраняется - клавиши ничего не портят
+        return vk != 0x7A
     fn := (vk = 27) ? CloseModal : (vk = 32) ? MtPlay : (vk = 46) ? MtDel : (vk = 0x53) ? MtSplit
         : (vk = 0x5A && GetKeyState("Ctrl")) ? MtUndo : (vk = 37) ? () => MtSeek(MTG.pos - 100) : (vk = 39) ? () => MtSeek(MTG.pos + 100) : 0
     if !fn
@@ -11100,12 +11326,14 @@ MtGrab(ux, uy) {
         M.play := false, MtSet(43, 0)
     t := Max(0, Min(len, (ux - M.bx) / M.bw * len)), near := 9 / M.bw * len, M.was := MtSer(), M.px := ux
     if (uy >= M.by + 53 && uy < M.by + 78) {       ; надписи
-        for i, x in M.texts
-            if (t >= x.t0 - near && t <= x.t1 + near) {
+        for i, x in M.texts {
+            s0 := Min(x.t0, len), s1 := Min(x.t1, len)     ; ролик укоротили - надпись за концом видна у края, её тоже можно взять
+            if (t >= s0 - near && t <= s1 + near) {
                 M.sel := "text", M.si := i, M.d0 := x.t0
-                M.drag := (Abs(t - x.t0) < near) ? "t0" : (Abs(t - x.t1) < near) ? "t1" : "tm"
+                M.drag := (Abs(t - s0) < near) ? "t0" : (Abs(t - s1) < near) ? "t1" : "tm"
                 return Invalidate()
             }
+        }
     } else if (uy >= M.by + 80 && M.music) {
         M.sel := "music", M.drag := "none"
         return Invalidate()
@@ -11327,7 +11555,7 @@ DrawMont() {
         Txt("Кликни кусок, надпись или музыку на дорожке", rx + 2, ry, sw, 28, ARGB(TEXT3), 11)
     ry := FULL ? py + ph - 40 : ry + 28 + gp
     b2 := (sw - 8) / 2
-    Btn("mtno", rx, ry, b2, FULL ? 40 : 34, "Закрыть", () => CloseModal(), "Монтаж останется черновиком — вернёшься и продолжишь (Esc)")
+    Btn("mtno", rx, ry, b2, FULL ? 40 : 34, M.save ? "Отмена" : "Закрыть", () => CloseModal(), M.save ? "Остановить сохранение — монтаж останется черновиком" : "Монтаж останется черновиком — вернёшься и продолжишь (Esc)")
     Btn("mtok", rx + b2 + 8, ry, b2, FULL ? 40 : 34, M.save ? "Сохраняю " M.pct "%" : "Сохранить видео", () => MtSave(), "Готовый ролик появится в «Моих видео»", "primary")
 }
 DrawModal() {
@@ -11350,6 +11578,8 @@ DrawModal() {
         DrawTrim()
     else if (MODAL = "mont")
         DrawMont()
+    else if (MODAL = "cam")
+        DrawCam()
     else
         DrawWelcome()
 }
@@ -11493,7 +11723,6 @@ SetTimer AfkTick, 2000                    ; анти-АФК (следит за �
 SetTimer OvTick, 300                      ; визуалы в игре: снег, листья, тянки поверх Roblox
 CatHookStart()                            ; хук клавиатуры для «Клавы и мыши на экране» (раньше - для котика)
 SetTimer KvTick, -500                     ; клава и мышь поверх Roblox (выключено - таймер сам встаёт)
-SetTimer XhTick, -600                     ; прицел поверх Roblox (выключен - таймер сам встаёт)
 SetTimer FFStartDeploy, -4000            ; флаги без лаунчера: Roblox мог обновиться - разложить в новую папку
 HotIf ChatCond                            ; пауза в чате - только в окне Roblox; ~ - клавиши идут в игру как обычно
 for hk in ["~sc035", "~NumpadDiv"]        ; "/" (и на цифровом блоке) открывает чат
@@ -11524,4 +11753,6 @@ if (IniRead(INI, "Main", "Welcomed", "") = "") {       ; первый запус
 }
 
 ; ---------- выход на всякий случай (не меняется в настройках) ----------
+#SuspendExempt
 ^!x::ExitApp
+#SuspendExempt false
